@@ -1,0 +1,4 @@
+user default off
+user edge_user on >{{EDGE_PASS}} ~sess:* ~ioc:events -@all +get +set +incr +expire +xadd
+user ioc_user on >{{IOC_PASS}} ~ioc:events -@all +xgroup +xreadgroup +xack +xinfo +xpending +xclaim
+user health_user on >health -@all +ping

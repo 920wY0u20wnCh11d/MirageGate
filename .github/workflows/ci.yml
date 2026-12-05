@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Go tests
+        run: go test ./ioc-engine/...
+      - name: Baker schema tests
+        run: |
+          python -m pip install -r baker/requirements.txt
+          python baker/bake.py --mode=deterministic --out=worlds --seeds=2
+      - name: Vector validate
+        run: docker run --rm -v ${{ github.workspace }}/configs/vector.yaml:/etc/vector/vector.yaml:ro timberio/vector:0.63.0-distroless-libc validate /etc/vector/vector.yaml

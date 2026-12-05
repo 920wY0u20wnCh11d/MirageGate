@@ -1,0 +1,10 @@
+.env
+configs/valkey.acl
+models/*.gguf
+worlds/
+__pycache__/
+.pytest_cache/
+*.pyc
+bin/
+dist/
+tmp/

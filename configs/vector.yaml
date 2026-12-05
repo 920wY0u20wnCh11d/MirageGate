@@ -1,0 +1,33 @@
+data_dir: /var/lib/vector
+
+sources:
+  ocsf_file:
+    type: file
+    include:
+      - /var/log/miragegate/ocsf-findings.ndjson
+    read_from: beginning
+
+transforms:
+  parse_ocsf:
+    type: remap
+    inputs: ["ocsf_file"]
+    source: |
+      . = parse_json!(.message)
+      .ingested_at = now()
+
+sinks:
+  console:
+    type: console
+    inputs: ["parse_ocsf"]
+    target: stdout
+    encoding:
+      codec: json
+
+  # splunk_hec:
+  #   type: splunk_hec_logs
+  #   inputs: ["parse_ocsf"]
+  #   endpoint: "https://splunk.example:8088"
+  #   token: "${SPLUNK_HEC_TOKEN}"
+  #   buffering:
+  #     type: disk
+  #     max_size: 536870912

@@ -1,0 +1,38 @@
+services:
+  baker:
+    build:
+      context: ./baker
+      target: deterministic
+    user: "10002:10002"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 4g
+    cpus: 4.0
+    network_mode: none
+    command: ["python", "bake.py", "--mode=deterministic", "--out=/out/worlds", "--seeds=4"]
+    volumes:
+      - ./worlds:/out/worlds:rw
+      - ./baker/ledger_schema.json:/app/ledger_schema.json:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+
+  baker-slm:
+    profiles: ["slm"]
+    build:
+      context: ./baker
+      target: slm
+    user: "10002:10002"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 4g
+    cpus: 4.0
+    network_mode: none
+    command: ["python", "bake.py", "--mode=slm", "--out=/out/worlds", "--models=/models", "--seeds=4"]
+    volumes:
+      - ./worlds:/out/worlds:rw
+      - ./models:/models:ro
+      - ./baker/ledger_schema.json:/app/ledger_schema.json:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m

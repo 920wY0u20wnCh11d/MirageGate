@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "organization_alias",
+    "seed",
+    "staging_host",
+    "version_banner",
+    "synthetic_jwt",
+    "synthetic_api_token",
+    "fake_issue_id",
+    "chain"
+  ],
+  "properties": {
+    "organization_alias": { "type": "string", "minLength": 3 },
+    "seed": { "type": "integer", "minimum": 1 },
+    "staging_host": { "type": "string", "pattern": "^[a-z0-9.-]+$" },
+    "version_banner": { "type": "string" },
+    "synthetic_jwt": { "type": "string", "pattern": "\\." },
+    "synthetic_api_token": { "type": "string", "minLength": 12 },
+    "fake_issue_id": { "type": "string", "pattern": "^MG-[0-9]{4}$" },
+    "chain": {
+      "type": "array",
+      "minItems": 3,
+      "items": { "type": "string" },
+      "contains": { "const": "/api/v2/debug/config" }
+    }
+  }
+}

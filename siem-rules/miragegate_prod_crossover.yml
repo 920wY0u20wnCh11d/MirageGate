@@ -1,0 +1,18 @@
+title: MirageGate T2+ Crossover To Production
+id: 5fcf6a26-f486-4fb9-99c6-11f4d6179be3
+status: experimental
+logsource:
+  category: webserver
+detection:
+  mirage:
+    source: miragegate
+    tier|contains:
+      - T2
+      - T3
+      - T4
+  prod:
+    source:
+      - waf
+      - auth
+  condition: mirage and prod
+level: critical

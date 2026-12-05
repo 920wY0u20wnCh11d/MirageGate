@@ -1,0 +1,130 @@
+services:
+  edge:
+    build:
+      context: ./edge
+    image: miragegate-edge:local
+    user: "10001:10001"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    env_file: .env
+    environment:
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USER: ${VALKEY_USER:-edge_user}
+      VALKEY_PASS: ${VALKEY_PASS}
+      MIRAGE_DRY_RUN: ${MIRAGE_DRY_RUN:-true}
+      MIRAGE_ALLOWLIST_CIDRS: ${MIRAGE_ALLOWLIST_CIDRS:-127.0.0.1/32}
+    ports:
+      - "${EDGE_BIND_IP:-0.0.0.0}:8080:8080"
+      - "${EDGE_BIND_IP:-0.0.0.0}:8443:8443"
+    volumes:
+      - ./worlds:/var/www/worlds:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+      - /var/run/openresty:rw,noexec,nosuid,nodev,size=4m
+    networks:
+      ingress_net:
+      edge_net:
+    depends_on:
+      - valkey
+
+  valkey:
+    image: valkey/valkey:9.2.1-alpine
+    user: "999:999"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 32
+    command: ["valkey-server", "/usr/local/etc/valkey/valkey.conf"]
+    volumes:
+      - ./configs/valkey.conf:/usr/local/etc/valkey/valkey.conf:ro
+      - ./configs/valkey.acl:/usr/local/etc/valkey/users.acl:ro
+      - valkey_data:/data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    networks:
+      edge_net:
+      ioc_net:
+
+  ioc-engine:
+    build:
+      context: ./ioc-engine
+    image: miragegate-ioc:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    env_file: .env
+    environment:
+      IOC_API_BEARER_TOKEN: ${IOC_API_BEARER_TOKEN}
+      VALKEY_HOST: valkey
+      VALKEY_PORT: "6379"
+      IOC_VALKEY_USER: ${IOC_VALKEY_USER:-ioc_user}
+      IOC_VALKEY_PASS: ${IOC_VALKEY_PASS}
+      WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET}
+      CONFIG_PATH: /etc/miragegate/config.yaml
+    ports:
+      - "${MGMT_BIND_IP:-127.0.0.1}:9090:9090"
+    volumes:
+      - sqlite_data:/var/lib/miragegate
+      - ocsf_logs:/var/log/miragegate
+      - ./configs/miragegate.example.yaml:/etc/miragegate/config.yaml:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    networks:
+      ioc_net:
+      siem_egress:
+    depends_on:
+      - valkey
+
+  vector:
+    image: timberio/vector:0.63.0-distroless-libc
+    user: "65532:65532"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 32
+    command: ["--config", "/etc/vector/vector.yaml"]
+    volumes:
+      - ./configs/vector.yaml:/etc/vector/vector.yaml:ro
+      - ocsf_logs:/var/log/miragegate:ro
+      - vector_buffer:/var/lib/vector
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    networks:
+      siem_egress:
+    depends_on:
+      - ioc-engine
+
+networks:
+  ingress_net:
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+  edge_net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.20.0/24
+  ioc_net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.30.0/24
+  siem_egress:
+    ipam:
+      config:
+        - subnet: 172.30.40.0/24
+
+volumes:
+  valkey_data:
+  sqlite_data:
+  ocsf_logs:
+  vector_buffer:
