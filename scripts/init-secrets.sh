@@ -1,14 +1,24 @@
 #!/bin/sh
+# Generate deployment secrets, render the Valkey ACL, render the edge config,
+# and create a self-signed TLS certificate for the decoy 8443 listener.
+#
+# Rotating secrets requires recreating the stack: "make down && make up".
 set -eu
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
 ACL_TMPL="$ROOT_DIR/configs/valkey.acl.tmpl"
 ACL_OUT="$ROOT_DIR/configs/valkey.acl"
+CFG_EXAMPLE="$ROOT_DIR/configs/miragegate.example.yaml"
+CFG_OUT="$ROOT_DIR/configs/miragegate.yaml"
+CERT_DIR="$ROOT_DIR/certs"
 
 gen_secret() {
-  tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40
+  # Hex keeps the value sed-safe and avoids SIGPIPE noise from head/tr.
+  openssl rand -hex 24
 }
+
+mkdir -p "$ROOT_DIR/configs" "$CERT_DIR" "$ROOT_DIR/worlds"
 
 if [ ! -f "$ENV_FILE" ]; then
   cp "$ROOT_DIR/.env.example" "$ENV_FILE"
@@ -17,28 +27,77 @@ fi
 set_kv() {
   key="$1"
   value="$2"
-  if grep -q "^${key}=" "$ENV_FILE"; then
-    sed -i "s#^${key}=.*#${key}=${value}#g" "$ENV_FILE"
+  if grep -q "^$key=" "$ENV_FILE"; then
+    # Generated secrets are alphanumeric, so a plain sed is safe.
+    sed -i "s#^$key=.*#$key=$value#g" "$ENV_FILE"
   else
     printf '%s=%s\n' "$key" "$value" >>"$ENV_FILE"
   fi
 }
 
-VALKEY_PASS="$(gen_secret)"
-IOC_VALKEY_PASS="$(gen_secret)"
-IOC_API_BEARER_TOKEN="$(gen_secret)"
-WEBHOOK_HMAC_SECRET="$(gen_secret)"
+EDGE_PASS="$(gen_secret)"
+IOC_PASS="$(gen_secret)"
+HEALTH_PASS="$(gen_secret)"
+API_TOKEN="$(gen_secret)"
+HMAC_SECRET="$(gen_secret)"
+SESSION_SALT="$(gen_secret)"
 
-set_kv VALKEY_PASS "$VALKEY_PASS"
-set_kv IOC_VALKEY_PASS "$IOC_VALKEY_PASS"
-set_kv IOC_API_BEARER_TOKEN "$IOC_API_BEARER_TOKEN"
-set_kv WEBHOOK_HMAC_SECRET "$WEBHOOK_HMAC_SECRET"
+set_kv VALKEY_PASS "$EDGE_PASS"
+set_kv IOC_VALKEY_PASS "$IOC_PASS"
+set_kv VALKEY_HEALTH_PASS "$HEALTH_PASS"
+set_kv IOC_API_BEARER_TOKEN "$API_TOKEN"
+set_kv WEBHOOK_HMAC_SECRET "$HMAC_SECRET"
+set_kv MIRAGE_SESSION_SALT "$SESSION_SALT"
 
-mkdir -p "$ROOT_DIR/configs"
+# Render the least-privilege ACL. Only alphanumeric secrets are substituted.
+umask 077
+# Valkey ACL files do not support comments; strip comments and blank lines.
 sed \
-  -e "s|{{EDGE_PASS}}|$VALKEY_PASS|g" \
-  -e "s|{{IOC_PASS}}|$IOC_VALKEY_PASS|g" \
-  "$ACL_TMPL" >"$ACL_OUT"
+  -e "s|{{EDGE_PASS}}|$EDGE_PASS|g" \
+  -e "s|{{IOC_PASS}}|$IOC_PASS|g" \
+  -e "s|{{HEALTH_PASS}}|$HEALTH_PASS|g" \
+  "$ACL_TMPL" | grep -Ev '^[[:space:]]*(#|$)' >"$ACL_OUT"
+
+# Deployment config: never overwrite an operator-edited file.
+if [ ! -f "$CFG_OUT" ]; then
+  cp "$CFG_EXAMPLE" "$CFG_OUT"
+fi
+
+# Render the JSON view consumed by the edge (Lua has no YAML parser).
+if command -v python3 >/dev/null 2>&1; then
+  python3 "$ROOT_DIR/scripts/render_edge_config.py" "$CFG_OUT" "$ROOT_DIR/configs/edge-config.json"
+else
+  echo "WARNING: python3 not found; edge falls back to built-in defaults." >&2
+fi
+
+# Self-signed decoy TLS certificate. Replace with your own in production and
+# keep certs/ out of version control.
+if [ ! -f "$CERT_DIR/tls.crt" ] || [ ! -f "$CERT_DIR/tls.key" ]; then
+  if command -v openssl >/dev/null 2>&1; then
+    openssl req -x509 -newkey rsa:2048 -sha256 -days 825 -nodes \
+      -keyout "$CERT_DIR/tls.key" -out "$CERT_DIR/tls.crt" \
+      -subj "/CN=miragegate.invalid" \
+      -addext "subjectAltName=DNS:miragegate.invalid,DNS:localhost,IP:127.0.0.1" \
+      >/dev/null 2>&1 || \
+    openssl req -x509 -newkey rsa:2048 -sha256 -days 825 -nodes \
+      -keyout "$CERT_DIR/tls.key" -out "$CERT_DIR/tls.crt" \
+      -subj "/CN=miragegate.invalid" >/dev/null 2>&1
+    chmod 0644 "$CERT_DIR/tls.crt"
+    chmod 0600 "$CERT_DIR/tls.key"
+  else
+    echo "ERROR: openssl is required to create certs/tls.crt and certs/tls.key" >&2
+    exit 1
+  fi
+fi
 
 chmod 0600 "$ENV_FILE" "$ACL_OUT"
-echo "Initialized .env and configs/valkey.acl"
+# Bind-mounted configs are read by non-root container UIDs; none contain secrets.
+for f in "$ROOT_DIR/configs/valkey.conf" "$ROOT_DIR/configs/vector.yaml" \
+         "$ROOT_DIR/configs/miragegate.e2e.yaml" \
+         "$CFG_OUT" "$ROOT_DIR/configs/edge-config.json"; do
+  if [ -f "$f" ]; then
+    chmod 0644 "$f"
+  fi
+done
+
+printf 'Initialized .env, configs/valkey.acl, configs/edge-config.json and %s/tls.{crt,key}\n' "$CERT_DIR"

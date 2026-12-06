@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to MirageGate are documented here. This project follows
+[Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-06
+
+Initial implementation of the design described in [design.md](design.md).
+
+### Added
+
+- Hardened four-container live stack: OpenResty edge, Valkey, Go IoC engine and
+  Vector, with a short-lived volume-ownership bootstrap.
+- Edge T0–T4 state machine with multi-signal escalation, stable actor identity,
+  IP-level tier floor, locked shadow worlds, deterministic T2 dead ends,
+  T1/T3 tarpits, T4 `ngx.exit(444)`, TLS 8443 and asynchronous Valkey
+  stream telemetry.
+- Air-gapped deterministic baker with strict JSON-Schema ledgers, coherent
+  templates, SHA-256 manifests, 0755/0644 output and optional llama.cpp SLM
+  slot filling with deterministic fallback.
+- Go IoC engine with SQLite WAL dedup/TTL, constant-time Bearer API, JSON/STIX
+  2.1/EDL feeds, HMAC-SHA256 webhooks with persisted exponential retries and
+  dead-lettering, SSRF/DNS-rebinding-safe dialer and OCSF v1.10.0 writer.
+- Vector OCSF validation router with disk-buffered Splunk, Elastic/OpenSearch,
+  Sentinel, Chronicle and OTLP sink templates.
+- Least-privilege Valkey ACL, read-only root filesystems, cap drops, network
+  segmentation, secret/cert generation, host DMZ firewall script and
+  non-root volume ownership handling.
+- Sigma OCSF/crossover rules plus Splunk, Elastic, Sentinel and Chronicle
+  correlation queries.
+- Go race tests, Python baker tests, Lua syntax checks, OpenResty/Vector/Compose
+  validation, full container E2E (T0–T4), runtime isolation checks, benchmark,
+  CI workflow and documentation.
+
+### Security
+
+- Dry-run and empty webhook targets are the defaults.
+- Allowlisted clients bypass scoring and emit no telemetry.
+- Telemetry is sanitized in both Lua and Go (ANSI/control/bidi/XSS/CRLF,
+  bounded lengths, validated IPs/tiers).
+- Webhooks are signed, redirect-free, proxy-free and dial-time address checked.
+- Decoy pages keep normal-DOM human exit links; `sitemap.xml` contains no
+  decoy routes; no exploit or prompt-injection payloads are served.
+
+### Verification
+
+- `go vet ./...` / `go test -race ./...`: pass.
+- Baker schema/coherence/permission tests: 9 pass.
+- Lua syntax, Vector validate, OpenResty `-t`, Compose validation: pass.
+- `make e2e`: 20 E2E checks + 25 isolation checks pass.
+- Benchmark: 141.4 MiB total live RSS; edge p95 0.44 ms; API p95 0.47 ms.
+
+[1.0.0]: https://github.com/miragegate/miragegate/releases/tag/v1.0.0

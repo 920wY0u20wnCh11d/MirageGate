@@ -1,4 +1,7 @@
-I’ll inspect the pasted requirements first and separate ambiguities, risks, and implementation gaps before suggesting or making any changes.
+> **Implementation status (2026-12-06):** every blocking item, security gap
+> and operability concern below has been resolved in the code and documented
+> with exact policies in [docs/DECISIONS.md](docs/DECISIONS.md). Verification
+> evidence is in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 # Critique
 

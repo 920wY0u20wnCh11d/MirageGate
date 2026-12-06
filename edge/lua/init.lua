@@ -1,32 +1,214 @@
+-- Startup initialization: config, allowlists and preloaded shadow worlds.
+-- Blocking file I/O is confined to this phase; request handlers only touch
+-- ngx.shared and (best effort, bounded) cosocket Redis.
 local cjson = require("cjson.safe")
 
-local function split_csv(v)
+local WORLDS_ROOT = "/var/www/worlds"
+local CONFIG_PATH = os.getenv("MIRAGE_EDGE_CONFIG") or "/etc/miragegate/edge.json"
+
+local function log(level, msg)
+  ngx.log(level, "miragegate init: ", msg)
+end
+
+local function read_json(path)
+  local fh = io.open(path, "r")
+  if not fh then
+    return nil
+  end
+  local data = fh:read("*a")
+  fh:close()
+  if not data or data == "" then
+    return nil
+  end
+  local ok, obj = pcall(cjson.decode, data)
+  if ok and type(obj) == "table" then
+    return obj
+  end
+  return nil
+end
+
+local function split_csv(value)
   local out = {}
-  for item in string.gmatch(v or "", "([^,]+)") do
-    table.insert(out, item)
+  for item in string.gmatch(value or "", "([^,]+)") do
+    item = item:match("^%s*(.-)%s*$")
+    if item ~= "" then
+      out[#out + 1] = item
+    end
   end
   return out
 end
 
-local allowlist = split_csv(os.getenv("MIRAGE_ALLOWLIST_CIDRS") or "")
-package.loaded["mirage_allowlist"] = allowlist
+local THRESHOLD_DEFAULTS = {
+  t1_score = 2,
+  t1_min_signals = 2,
+  t2_score = 3,
+  t3_score = 6,
+  t3_min_signals = 3,
+  t3_min_turns = 10,
+  t4_score = 9,
+  t4_min_turns = 16,
+  session_ttl_seconds = 3600,
+  cadence_window_seconds = 10,
+  cadence_threshold = 8,
+  tarpit_t1_min_ms = 200,
+  tarpit_t1_max_ms = 800,
+  tarpit_t3_chunks = 3,
+  tarpit_t3_chunk_ms = 800,
+}
 
-local manifests = {}
-local seeds = {}
-local p = io.popen("ls -1 /var/www/worlds 2>/dev/null")
-if p then
-  for seed in p:lines() do
-    local mf = io.open("/var/www/worlds/" .. seed .. "/manifest.json", "r")
-    if mf then
-      local data = mf:read("*a")
-      mf:close()
-      manifests[seed] = cjson.decode(data) or {}
-      table.insert(seeds, seed)
+local cfg = read_json(CONFIG_PATH) or {}
+local thresholds = {}
+for key, value in pairs(THRESHOLD_DEFAULTS) do
+  thresholds[key] = value
+end
+for key, value in pairs(cfg.thresholds or {}) do
+  local num = tonumber(value)
+  if num then
+    thresholds[key] = num
+  end
+end
+cfg.thresholds = thresholds
+
+-- Environment-advertised allowlists are unioned with the file: operators can
+-- add runtime ranges without losing the rendered deployment policy.
+local function union(base, extra)
+  local out, seen = {}, {}
+  for _, list in ipairs({ base or {}, extra }) do
+    for _, value in ipairs(list) do
+      if value ~= "" and not seen[value] then
+        seen[value] = true
+        out[#out + 1] = value
+      end
     end
   end
-  p:close()
+  return out
 end
 
+cfg.allowlist_cidrs = union(cfg.allowlist_cidrs, split_csv(os.getenv("MIRAGE_ALLOWLIST_CIDRS") or ""))
+cfg.trust_proxy_cidrs = union(cfg.trust_proxy_cidrs, split_csv(os.getenv("MIRAGE_TRUST_PROXY_CIDRS") or ""))
+
+local crawler = {}
+for _, ua in ipairs(cfg.crawler_allowlist or {}) do
+  crawler[#crawler + 1] = tostring(ua):lower()
+end
+cfg.crawler_allowlist = crawler
+
+package.loaded["mirage_config"] = cfg
+package.loaded["mirage_salt"] = os.getenv("MIRAGE_SESSION_SALT") or "miragegate-insecure-dev-salt"
+
+-- ---- Preload worlds into shared memory ------------------------------------
+local worlds = ngx.shared.mirage_worlds
+local seeds = {}
+local seed_seen = {}
+local file_count = 0
+
+local function store(seed, rel, body)
+  local ok, err = worlds:set("w:" .. seed .. ":" .. rel, body)
+  if not ok then
+    log(ngx.ERR, "failed to cache " .. seed .. "/" .. rel .. ": " .. tostring(err))
+  else
+    file_count = file_count + 1
+  end
+end
+
+local pipe = io.popen("find " .. WORLDS_ROOT .. " -type f 2>/dev/null | sort")
+if pipe then
+  for path in pipe:lines() do
+    local rel = path:sub(#WORLDS_ROOT + 2)
+    local seed, file = rel:match("^(seed_%d+)/(.+)$")
+    if seed and file then
+      local fh = io.open(path, "r")
+      if fh then
+        local body = fh:read("*a")
+        fh:close()
+        if body and #body <= 2097152 then
+          store(seed, file, body)
+          if not seed_seen[seed] then
+            seed_seen[seed] = true
+            seeds[#seeds + 1] = seed
+          end
+        else
+          log(ngx.WARN, "skipping oversized world artifact " .. path)
+        end
+      end
+    end
+  end
+  pipe:close()
+end
 table.sort(seeds)
-package.loaded["mirage_manifests"] = manifests
+
+-- Fallback world keeps the edge functional (and human-safe) before "make bake"
+-- or when a world pool is being rotated.
+if #seeds == 0 then
+  log(ngx.WARN, "no baked worlds found; using built-in fallback world")
+  local fallback_seed = "seed_00"
+  local ledger = {
+    schema_version = "1.0",
+    generated_by = "miragegate-edge-fallback",
+    synthetic = true,
+    seed = 0,
+    world_id = fallback_seed,
+    organization_alias = "Mirage Holdings",
+    environment = "staging",
+    staging_host = "staging-fallback.mirage.invalid",
+    version_banner = "gateway/2.2.7",
+    service = { name = "gateway", build = "000000000000", region = "eu-west-1" },
+    synthetic_jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzdmMtZGVidWciLCJleHAiOjE3MDAwMDAwMDB9.bWlyYWdlZ2F0ZS1pbnZhbGlkLXNpZ25hdHVyZQ",
+    synthetic_jwt_kid = "staging-fallback",
+    synthetic_jwt_expires_at = "2024-01-01T00:00:00Z",
+    synthetic_api_token = "mgt_staging_ZmFsbGJhY2t0b2tlbm5vdHZhbGlk",
+    synthetic_api_token_expires_at = "2024-01-01T00:00:00Z",
+    fake_issue_id = "MG-0000",
+    chain = { "/api/v2/debug/config", "/api/v2/debug/tokens", "/internal-staging/deploy-status" },
+    maintenance_window = "2024-01-01T01:00Z/03:00Z",
+  }
+  local org = ledger.organization_alias
+  local host = ledger.staging_host
+  local version = ledger.version_banner
+  local issue = ledger.fake_issue_id
+  local window = ledger.maintenance_window
+  local jwt = ledger.synthetic_jwt
+  local jexp = ledger.synthetic_jwt_expires_at
+
+  store(fallback_seed, "ledger.json", cjson.encode(ledger))
+  store(fallback_seed, "index.html", string.format([[<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>%s Staging Portal</title></head>
+<body><main><h1>%s Staging Portal</h1><p>Build <code>%s</code> on <code>%s</code>.</p>
+<p>Maintenance window %s. Reference issue <code>%s</code>.</p>
+<ul><li><a href="/api/v2/debug/config">Deployment configuration</a></li>
+<li><a href="/api/v2/debug/tokens">Debug token</a></li>
+<li><a href="/internal-staging/deploy-status">Deploy status</a></li></ul>
+<p><a href="/">Return to Main Site</a></p></main></body></html>
+]], org, org, version, host, window, issue))
+  store(fallback_seed, "login.html", string.format([[<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>%s Staff Login</title></head>
+<body><main><h1>%s Staff Login</h1><form method="post" action="/legacy-admin/login">
+<label for="u">Username</label><input id="u" name="username"><label for="p">Password</label>
+<input id="p" name="password" type="password"><button type="submit">Sign in</button></form>
+<p><a href="/">Return to Main Site</a></p></main></body></html>
+]], org, org))
+  store(fallback_seed, "404.html", string.format([[<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Not found</title></head>
+<body><main><h1>Page not found</h1><p><a href="/">Return to Main Site</a></p></main></body></html>]]))
+  store(fallback_seed, "robots.txt", "User-agent: *\nDisallow: /internal-staging/\nDisallow: /api/v2/debug/\nDisallow: /legacy-admin/\n")
+  store(fallback_seed, "api/v2/debug/config.json", cjson.encode({
+    environment = "staging", organization = org, host = host, build = version,
+    debug = { enabled = true, tokens_endpoint = "/api/v2/debug/tokens" },
+  }))
+  store(fallback_seed, "api/v2/debug/tokens.json", cjson.encode({
+    environment = "staging", host = host, token_type = "Bearer",
+    access_token = jwt, expires_at = jexp, scope = "staging:debug",
+  }))
+  store(fallback_seed, "api/v2/debug/tokens/validate.json", cjson.encode({
+    active = false, error = "token_expired", expires_at = jexp, host = host,
+  }))
+  store(fallback_seed, "internal-staging/deploy-status.json", cjson.encode({
+    environment = "staging", host = host, build = version, status = "in_progress",
+    issue = issue, maintenance_window = window,
+  }))
+  seeds = { fallback_seed }
+end
+
 package.loaded["mirage_seeds"] = seeds
+log(ngx.NOTICE, string.format("loaded %d artifacts across %d world(s)", file_count, #seeds))

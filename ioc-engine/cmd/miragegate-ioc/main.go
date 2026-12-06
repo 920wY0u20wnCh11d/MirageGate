@@ -1,12 +1,15 @@
+// Command miragegate-ioc consumes deception telemetry and exposes the Pull API.
 package main
 
 import (
 	"context"
+	"errors"
+	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -19,56 +22,112 @@ import (
 	"miragegate/ioc-engine/internal/webhook"
 )
 
+const version = "1.0.0"
+
 func main() {
-	cfgPath := getenv("CONFIG_PATH", "/etc/miragegate/config.yaml")
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		log.Fatalf("config load failed: %v", err)
+	healthCheck := flag.Bool("health-check", false, "probe the local /healthz endpoint and exit")
+	configPath := flag.String("config", envOr("CONFIG_PATH", "/etc/miragegate/config.yaml"), "read-only config file")
+	flag.Parse()
+
+	if *healthCheck {
+		os.Exit(runHealthCheck())
 	}
 
-	dbPath := filepath.Join("/var/lib/miragegate", "iocs.db")
+	logger := log.New(os.Stderr, "miragegate-ioc ", log.LstdFlags|log.LUTC)
+
+	token := os.Getenv("IOC_API_BEARER_TOKEN")
+	if len(token) < 16 || token == "change-me" {
+		logger.Fatal("IOC_API_BEARER_TOKEN is missing or too short; run scripts/init-secrets.sh")
+	}
+	hmacSecret := os.Getenv("WEBHOOK_HMAC_SECRET")
+	if len(hmacSecret) < 16 || hmacSecret == "change-me" {
+		logger.Fatal("WEBHOOK_HMAC_SECRET is missing or too short; run scripts/init-secrets.sh")
+	}
+	valkeyPass := os.Getenv("IOC_VALKEY_PASS")
+	if len(valkeyPass) < 16 || valkeyPass == "change-me" {
+		logger.Fatal("IOC_VALKEY_PASS is missing or too short; run scripts/init-secrets.sh")
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		logger.Fatalf("config: %v", err)
+	}
+	if listen := os.Getenv("IOC_LISTEN"); listen != "" {
+		cfg.API.Listen = listen
+	}
+
+	dbPath := envOr("SQLITE_PATH", "/var/lib/miragegate/iocs.db")
 	st, err := store.Open(dbPath)
 	if err != nil {
-		log.Fatalf("store open failed: %v", err)
+		logger.Fatalf("store: %v", err)
 	}
 	defer st.Close()
 
-	writer, err := ocsf.New("/var/log/miragegate/ocsf-findings.ndjson")
+	ocsfPath := envOr("OCSF_PATH", "/var/log/miragegate/ocsf-findings.ndjson")
+	writer, err := ocsf.New(ocsfPath)
 	if err != nil {
-		log.Fatalf("ocsf writer open failed: %v", err)
+		logger.Fatalf("ocsf writer: %v", err)
 	}
 	defer writer.Close()
 
 	redisClient := redis.NewClient(&redis.Options{
-		Addr:     getenv("VALKEY_HOST", "valkey") + ":" + getenv("VALKEY_PORT", "6379"),
-		Username: getenv("IOC_VALKEY_USER", "ioc_user"),
-		Password: os.Getenv("IOC_VALKEY_PASS"),
-		DB:       0,
+		Addr:         envOr("VALKEY_HOST", "valkey") + ":" + envOr("VALKEY_PORT", "6379"),
+		Username:     envOr("IOC_VALKEY_USER", "ioc_user"),
+		Password:     valkeyPass,
+		DB:           0,
+		DialTimeout:  2 * time.Second,
+		ReadTimeout:  3 * time.Second,
+		WriteTimeout: 3 * time.Second,
+		PoolSize:     4,
+		MaxRetries:   1,
 	})
+	defer redisClient.Close()
 
-	sender := webhook.NewSender(time.Duration(cfg.Webhooks.TimeoutSeconds)*time.Second, os.Getenv("WEBHOOK_HMAC_SECRET"))
-	cons := &consumer.Service{
-		Redis:    redisClient,
-		Store:    st,
-		Writer:   writer,
-		Webhook:  sender,
-		Targets:  cfg.Webhooks.Targets,
-		Cooldown: cfg.Cooldown(),
+	sender := webhook.NewSender(cfg.WebhookTimeout(), hmacSecret, cfg.Webhooks.AllowPrivateTargets)
+	service := &consumer.Service{
+		Redis:        redisClient,
+		Store:        st,
+		Writer:       writer,
+		Targets:      cfg.Webhooks.Targets,
+		Cooldown:     cfg.Cooldown(),
+		ConsumerName: "consumer-1",
+		Logger:       logger,
+	}
+	worker := &webhook.Worker{
+		Store:      st,
+		Sender:     sender,
+		MaxRetries: cfg.Webhooks.MaxRetries,
+		Base:       cfg.RetryBase(),
+		Interval:   time.Second,
+		Logger:     logger,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	go cons.Run(ctx)
-	go expireLoop(ctx, st, time.Duration(cfg.Feeds.IOCTTLHours)*time.Hour)
+	defer cancel()
+	go service.Run(ctx)
+	go worker.Run(ctx)
+	go expireLoop(ctx, st, cfg.IOCTTL(), logger)
 
-	srv := &http.Server{
-		Addr:    ":9090",
-		Handler: (&api.Server{Store: st, Token: os.Getenv("IOC_API_BEARER_TOKEN")}).Routes(),
+	apiServer := &api.Server{
+		Store:   st,
+		Token:   token,
+		Version: version,
+		MaxEDL:  cfg.Feeds.EDLMaxEntries,
+		IOCTTL:  cfg.IOCTTL(),
 	}
-
+	srv := &http.Server{
+		Addr:              cfg.API.Listen,
+		Handler:           apiServer.Routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    8 << 10,
+	}
 	go func() {
-		log.Printf("ioc-engine listening on :9090")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+		logger.Printf("listening on %s (version %s)", cfg.API.Listen, version)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Fatalf("listen: %v", err)
 		}
 	}()
 
@@ -76,28 +135,49 @@ func main() {
 	signal.Notify(sigch, syscall.SIGINT, syscall.SIGTERM)
 	<-sigch
 	cancel()
-	shutdownCtx, c := context.WithTimeout(context.Background(), 5*time.Second)
-	defer c()
-	_ = srv.Shutdown(shutdownCtx)
+	shutdownCtx, done := context.WithTimeout(context.Background(), 8*time.Second)
+	defer done()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Printf("shutdown: %v", err)
+	}
+	redisClient.Close()
+	logger.Print("stopped")
 }
 
-func expireLoop(ctx context.Context, st *store.Store, ttl time.Duration) {
-	t := time.NewTicker(5 * time.Minute)
-	defer t.Stop()
+func expireLoop(ctx context.Context, st *store.Store, ttl time.Duration, logger *log.Logger) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			_ = st.Expire(ctx, ttl)
+		case <-ticker.C:
+			if err := st.Expire(ctx, ttl); err != nil && ctx.Err() == nil {
+				logger.Printf("expire: %v", err)
+			}
 		}
 	}
 }
 
-func getenv(k, d string) string {
-	v := os.Getenv(k)
-	if v == "" {
-		return d
+func runHealthCheck() int {
+	url := envOr("IOC_HEALTH_URL", "http://127.0.0.1:9090/healthz")
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "health check failed: %v\n", err)
+		return 1
 	}
-	return v
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(os.Stderr, "health check status %d\n", resp.StatusCode)
+		return 1
+	}
+	return 0
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

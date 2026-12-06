@@ -1,0 +1,73 @@
+# SIEM Integration
+
+MirageGate emits OCSF v1.10.0 `Detection Finding` NDJSON and exposes an
+authenticated EDL and STIX 2.1 bundle. The rules in this directory are starters;
+the crossover rule assumes your SIEM can enrich production WAF/auth events with
+the MirageGate actor tier.
+
+## 1. Ship the OCSF findings
+
+Enable one disk-buffered sink in `configs/vector.yaml` (Splunk HEC,
+Elastic/OpenSearch, Azure Sentinel, Chronicle or OTLP). Vector validates
+`class_uid == 2004` and adds `ingested_at` / `event_source`.
+
+## 2. Publish the EDL to the SIEM
+
+Poll the Pull API with the bearer token:
+
+```sh
+curl -fsS -H "Authorization: Bearer $IOC_API_BEARER_TOKEN" \
+  http://127.0.0.1:9090/api/v1/feeds/edl.txt > miragegate_edl.txt
+```
+
+Ship it as a lookup/watchlist named `miragegate_edl` with one column
+`ip`. Use `min_tier=T2` if you want T2 actors in the crossover set.
+
+## 3. Correlation examples
+
+### Splunk
+
+```spl
+index=prod (sourcetype=waf OR sourcetype=auth)
+    [ | inputlookup miragegate_edl.csv
+      | fields ip
+      | rename ip AS src_ip
+      | format ]
+| stats count min(_time) as first_seen max(_time) as last_seen by src_ip, index, sourcetype
+| where count > 0
+```
+
+### Elastic / OpenSearch EQL
+
+```eql
+sequence by source.ip with maxspan=5m
+  [ any where event.dataset == "miragegate.finding" and miragegate.tier in ("T2","T3","T4") ]
+  [ any where event.dataset in ("waf","auth") ]
+```
+
+### Microsoft Sentinel (KQL)
+
+```kusto
+let mirage = _GetWatchlist('MirageGateEDL')
+    | project ip = tostring(column_ifexists('ip', ''));
+CommonSecurityLog
+| where DeviceEventCategory in ("waf", "auth")
+| where SourceIP in (mirage)
+| project TimeGenerated, SourceIP, RequestURL, DeviceAction
+```
+
+### Google Chronicle (UDM)
+
+Join `principal.ip` from WAF/AUTH findings against the EDL reference
+list, then alert when `miragegate.tier` is T2+ for the same principal
+within 5 minutes.
+
+## 4. Response playbook
+
+1. Confirm the actor IP is not an authorized scanner or NAT peer.
+2. Check the EDL/STIX record for tier, seed and session signals.
+3. Keep the IP in the EDL and block at the WAF/edge.
+4. Rotate the shadow-world pool if the actor demonstrated T2 awareness
+   (rotation hint).
+5. Preserve OCSF findings and webhook payloads for the incident record; do not
+   store raw untrusted fields without the sanitization already applied.

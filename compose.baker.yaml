@@ -1,38 +1,66 @@
+name: miragegate-baker
+
+# Air-gapped batch baker. No network namespace, no capabilities, read-only
+# rootfs, and model weights are never baked into the image.
+
 services:
   baker:
     build:
       context: ./baker
       target: deterministic
+    image: miragegate-baker:local
     user: "10002:10002"
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
+    network_mode: none
     mem_limit: 4g
     cpus: 4.0
-    network_mode: none
-    command: ["python", "bake.py", "--mode=deterministic", "--out=/out/worlds", "--seeds=4"]
+    pids_limit: 64
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      HOME: /tmp
     volumes:
       - ./worlds:/out/worlds:rw
-      - ./baker/ledger_schema.json:/app/ledger_schema.json:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
+    command:
+      - python
+      - bake.py
+      - --mode=deterministic
+      - --out=/out/worlds
+      - --seeds=4
+      - --clean
 
   baker-slm:
     profiles: ["slm"]
     build:
       context: ./baker
       target: slm
+    image: miragegate-baker-slm:local
     user: "10002:10002"
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
+    network_mode: none
     mem_limit: 4g
     cpus: 4.0
-    network_mode: none
-    command: ["python", "bake.py", "--mode=slm", "--out=/out/worlds", "--models=/models", "--seeds=4"]
+    pids_limit: 64
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      HOME: /tmp
     volumes:
       - ./worlds:/out/worlds:rw
       - ./models:/models:ro
-      - ./baker/ledger_schema.json:/app/ledger_schema.json:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
+    command:
+      - python
+      - bake.py
+      - --mode=slm
+      - --out=/out/worlds
+      - --models=/models
+      - --seeds=4
+      - --clean

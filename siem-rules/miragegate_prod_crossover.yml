@@ -1,18 +1,36 @@
-title: MirageGate T2+ Crossover To Production
+title: MirageGate T2+ Actor Crosses Into Production
 id: 5fcf6a26-f486-4fb9-99c6-11f4d6179be3
 status: experimental
+description: >
+  Critical alert when an IP that MirageGate has classified at T2 or above
+  generates a request against a production WAF or authentication log source.
+  The production log must carry the MirageGate tier (via EDL/watchlist
+  enrichment) in miragegate.tier. See README.md for the enrichment join.
+references:
+  - https://github.com/miragegate/miragegate
+author: MirageGate
+date: 2026/12/06
+modified: 2026/12/06
+tags:
+  - attack.discovery
+  - attack.defense-evasion
+  - attack.command-and-control
 logsource:
   category: webserver
 detection:
-  mirage:
-    source: miragegate
-    tier|contains:
+  prod_request:
+    event.dataset:
+      - waf
+      - auth
+  mirage_actor:
+    miragegate.tier:
       - T2
       - T3
       - T4
-  prod:
-    source:
-      - waf
-      - auth
-  condition: mirage and prod
+  condition: prod_request and mirage_actor
+falsepositives:
+  - Authorized penetration tests whose source ranges were not allowlisted in
+    MirageGate.
+  - NAT/proxy egress sharing an IP with a validated T2+ actor (review before
+    blocking).
 level: critical

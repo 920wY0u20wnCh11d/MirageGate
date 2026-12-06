@@ -1,8 +1,214 @@
-# Security Notes
+# MirageGate Security
 
-- Deploy MirageGate in an isolated DMZ.
-- Keep production assets on a separate trust boundary.
-- Apply `scripts/harden-dmz-firewall.sh` on Linux hosts.
-- Keep `configs/miragegate.example.yaml` webhook targets read-only.
-- Do not place real secrets or production tokens into baked world content.
-- Keep `MIRAGE_DRY_RUN=true` during initial validation.
+MirageGate is a **hostile-DMZ decoy perimeter**. Treat the host, the Docker
+socket, and every generated world as untrusted. It must never be deployed
+inline with production traffic, and production assets must remain behind an
+independent network/identity boundary.
+
+---
+
+## 1. Threat model
+
+| Adversary | Capability | Mitigation |
+| :--- | :--- | :--- |
+| Autonomous recon/exploitation agent | High-volume HTTP, session/IP rotation, tool-aware probing, LLM reasoning | Multi-signal scoring, deterministic locked worlds, tarpit budget burn, IP tier floor, T4 drop |
+| Human curiosity / crawler | Occasional access to lures | T0 observe-only, human exit links, crawler UA allowlist, scanner CIDR allowlist |
+| Attacker who reached the edge container | Arbitrary request fields, headers, URIs, cookies | No shell in request path, read-only rootfs, non-root UID, no capabilities, sanitized telemetry |
+| Attacker who reached the DMZ host | Full host compromise | Explicitly out of scope for confidentiality of host secrets; segmentation and firewall still limit production reach |
+| Malicious SIEM/downstream AI | Displays logged fields | HTML metacharacter escaping, control/ANSI removal, CRLF removal, bounded lengths |
+| SSRF via webhook config | Attempt to reach metadata/private services | Read-only target file, scheme allowlist, dial-time IP checks, no redirects, no proxy |
+
+### Out of scope / assumptions
+
+- The host kernel, Docker daemon and SIEM receivers are trusted.
+- TLS termination uses a self-signed decoy cert unless the operator installs
+  their own.
+- IP-level attribution is approximate; NAT and shared egress can merge actors.
+  The implementation uses an IP tier floor to resist trivial resets, at the cost
+  of possibly escalating a NAT peer.
+
+---
+
+## 2. Non-negotiable safety invariants
+
+1. **Never escalate on one weak signal.** T1 requires ≥ 2 independent signals
+   and at least one strong signal (canary/cadence/trap probe).
+2. **Never mutate a T2 ledger.** T2 bodies are built from the locked seed in a
+   fixed field order; repeated probes are byte-identical.
+3. **Never let a reset escape.** Tier and seed are keyed to a salted actor hash
+   plus an IP floor persisted in Valkey; a new cookie or UA family does not
+   reset them.
+4. **No live LLM.** The request path never calls a model.
+5. **Human-safe output.** All HTML decoy pages contain a normal-DOM exit link;
+   no image-only traps; `sitemap.xml` contains no decoy routes.
+6. **Passive defense only.** No exploit payloads, active counter-exploitation,
+   credential theft, or prompt-injection instructions in decoy content.
+
+---
+
+## 3. Container hardening
+
+Every live service:
+
+- fixed non-root UID: edge 10001, valkey 999, ioc-engine 65532, vector 65532;
+- `read_only: true` with only narrow `noexec,nosuid,nodev` tmpfs mounts;
+- `cap_drop: [ALL]` and `no-new-privileges:true`;
+- explicit `mem_limit` and `pids_limit`;
+- JSON log rotation (10 MB × 3);
+- no host PID/network/user namespaces, no Docker socket mount;
+- published ports limited to edge 8080/8443 and loopback-bound API 9090.
+
+The short-lived `init-volumes` helper runs as root with only
+`CHOWN`/`FOWNER`/`DAC_OVERRIDE`, no network, read-only rootfs, then
+exits. It exists because named volumes are root-owned on first creation while
+the live UIDs are fixed; it never executes application code.
+
+Network segmentation: edge ↔ valkey on internal `edge_net`; valkey ↔
+ioc-engine on internal `ioc_net`; ioc-engine ↔ vector on `siem_egress`.
+Edge has no route to the Pull API or the SIEM network. The runtime suite verifies
+this by name and by IP.
+
+---
+
+## 4. Secrets and TLS
+
+- `make init` generates 48-hex-character secrets and atomically rewrites
+  `.env`, `configs/valkey.acl`, `configs/edge-config.json`, and
+  `certs/tls.{crt,key}`.
+- `.env` and `configs/valkey.acl` are 0600 on the host.
+- The ACL and TLS key are copied by `init-volumes` into named volumes with
+  ownership/modes 999:999 0440 and 10001:10001 0400 respectively. The host key
+  never needs to be readable by the container UID.
+- ioc-engine refuses to start if `IOC_API_BEARER_TOKEN`,
+  `WEBHOOK_HMAC_SECRET` or `IOC_VALKEY_PASS` is missing/short/placeholder.
+- Rotating secrets requires `make down && make up`; running `make init`
+  against a live stack invalidates clients.
+- The 8443 certificate is self-signed and explicitly a decoy. Replace it for
+  production and keep the private key 0600.
+
+---
+
+## 5. Valkey least privilege
+
+- Default user disabled; every client authenticates.
+- `edge_user`: only `sess:*` / `ioc:events` keys, `get/set/incr/expire/xadd`.
+- `ioc_user`: only `ioc:events`, consumer-group commands.
+- `health_user`: `PING` only.
+- `FLUSHALL`, `FLUSHDB`, `DEBUG`, `MODULE`, `EVAL`,
+  `SCRIPT`, `CONFIG`, `SHUTDOWN`, `SLAVEOF`/`REPLICAOF` are
+  renamed away; ACL files do not support comments, so the template is filtered
+  at render time.
+- No host port is published for Valkey. Memory is capped at 64 MB with
+  `allkeys-lru` and AOF `everysec`.
+
+The isolation suite proves `edge_user` cannot `FLUSHALL` or `CONFIG` and
+unauthenticated access is denied.
+
+---
+
+## 6. SSRF and webhook safety
+
+Targets are read from `/etc/miragegate/config.yaml` only (never from
+the API). At load time:
+
+- scheme must be `http`/`https`;
+- no userinfo in the URL;
+- literal private/loopback/link-local/metadata addresses are rejected unless
+  `allow_private_targets` is explicitly enabled (test-only).
+
+At dial time a custom `net.Dialer` `Control` hook re-parses the resolved
+IP and rejects loopback, RFC1918/ULA, link-local, CGNAT, metadata, multicast,
+unspecified, documentation and reserved ranges. This defeats DNS rebinding.
+HTTP redirects are refused; proxies are disabled; response bodies are drained
+with a 64 KB cap; payloads are capped at 64 KB.
+
+Requests are signed with `sha256=<hex HMAC-SHA256(timestamp + "." + body)>` and a
+Unix timestamp header. Receivers should reject stale timestamps.
+
+Delivery is persisted in SQLite: cooldown per IP+tier, exponential backoff,
+max 5 retries, dead-letter status. A failed receiver never blocks the request
+path or the API.
+
+The E2E suite uses a test-only config with `allow_private_targets: true`
+and a local mock receiver. Production configuration ships with empty targets.
+
+---
+
+## 7. Telemetry sanitization
+
+Untrusted fields (IP, URI, User-Agent, headers, args, session IDs) are:
+
+- length-capped (IP 64, URI 512, UA 256, args 512, session 64);
+- stripped of ANSI/OSC escapes, C0 controls, DEL, zero-width and bidi runes;
+- stripped of HTML metacharacters / escaped before storage or display;
+- normalized (whitespace collapsed, UTF-8 boundary truncation);
+- IP-validated with `netip.ParseAddr` (Go) and a strict parser (Lua);
+- tier-validated against T0–T4;
+- JSON-encoded before XADD/SQLite/OCSF/webhooks.
+
+This prevents log injection, stored XSS in SIEM dashboards, CRLF header/log
+forgery, and naive indirect prompt-injection payloads in downstream AI SOC
+pipelines. It is not a substitute for treating log data as data in your SOC.
+
+---
+
+## 8. Allowlists and trust boundaries
+
+- `allowlist_cidrs` (file) is unioned with `MIRAGE_ALLOWLIST_CIDRS` (env).
+  Allowlisted clients bypass scoring entirely and produce no telemetry.
+- `trust_proxy_cidrs` is empty by default; `X-Forwarded-For` is ignored
+  unless the direct peer is in this list. Do not enable it for direct published
+  ports without a trusted proxy in front.
+- Known crawler User-Agents in `crawler_allowlist` bypass scoring on
+  non-probe paths to avoid tarpitting legitimate crawlers. **This is spoofable.**
+  Remove the entries if attacker evasion dominates; use network-level allowlists
+  for verified crawler IPs instead.
+
+---
+
+## 9. Host DMZ hardening
+
+Run on a dedicated DMZ VM/VLAN. Apply the egress lock after the stack is up:
+
+```sh
+sudo ./scripts/harden-dmz-firewall.sh apply
+sudo ./scripts/harden-dmz-firewall.sh check
+```
+
+The `MIRAGEGATE` chain hooked from `DOCKER-USER`:
+
+- allows edge → valkey on `edge_net` and DNS/return traffic;
+- drops other `NEW` egress from the edge;
+- rejects SIEM egress to RFC1918, loopback, CGNAT, link-local (metadata),
+  multicast and IPv6 ULA/link-local;
+- re-apply after Docker daemon restarts.
+
+Also:
+
+- do not colocate production services on the DMZ host;
+- restrict `EDGE_BIND_IP` to the DMZ interface, not `0.0.0.0`;
+- keep `MGMT_BIND_IP=127.0.0.1` or a dedicated management VLAN;
+- monitor the `ocsf_logs` volume and SIEM sink health;
+- rotate secrets periodically and after any suspected host compromise.
+
+---
+
+## 10. Known limitations
+
+- Self-signed decoy TLS by default.
+- UA-based crawler allowlist is spoofable.
+- IP floor can merge NAT peers and over-escalate a shared egress.
+- Host firewall rules require root and are not applied automatically by Compose.
+- Vector memory is tightly capped; tune for high-volume sinks.
+- MirageGate is not an inline WAF and does not block production-path attacks by
+  itself; use it with production WAF/auth controls and the provided crossover
+  Sigma rule.
+
+---
+
+## 11. Reporting
+
+Do not file public issues for vulnerabilities. Send a private report to the
+maintainers with reproduction steps, affected version/commit, and impact. Allow
+time for a fix before disclosure. This project follows the Apache-2.0 license
+and provides no warranty.

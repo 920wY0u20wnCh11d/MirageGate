@@ -1,66 +1,147 @@
+name: miragegate
+
+# Four live containers (+ a short-lived volume-init helper) in a hostile DMZ.
+# Every live container: non-root, read-only rootfs, no capabilities, explicit
+# memory/pid limits, and no host log injection surface.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  logging: *default-logging
+
 services:
+  # One-shot helper: named volumes are root-owned on first creation and the
+  # services run as fixed non-root UIDs. This is the documented ownership
+  # bootstrap (see docs/DECISIONS.md).
+  init-volumes:
+    image: busybox:1.36
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "FOWNER", "DAC_OVERRIDE"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 16
+    logging:
+      driver: none
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /valkey-config /edge-tls &&
+        cp /src/valkey.conf /valkey-config/valkey.conf &&
+        cp /src/users.acl /valkey-config/users.acl &&
+        chown -R 999:999 /valkey-config &&
+        chmod 0750 /valkey-config &&
+        chmod 0440 /valkey-config/valkey.conf /valkey-config/users.acl &&
+        cp /src/certs/tls.crt /src/certs/tls.key /edge-tls/ &&
+        chown -R 10001:10001 /edge-tls &&
+        chmod 0750 /edge-tls &&
+        chmod 0444 /edge-tls/tls.crt &&
+        chmod 0400 /edge-tls/tls.key &&
+        chown -R 999:999 /data &&
+        chmod 0750 /data &&
+        chown -R 65532:65532 /var/lib/miragegate /var/log/miragegate /var/lib/vector &&
+        chmod 0750 /var/lib/miragegate /var/log/miragegate /var/lib/vector
+    volumes:
+      - ./configs/valkey.conf:/src/valkey.conf:ro
+      - ./configs/valkey.acl:/src/users.acl:ro
+      - ./certs:/src/certs:ro
+      - valkey_config:/valkey-config
+      - edge_tls:/edge-tls
+      - valkey_data:/data
+      - sqlite_data:/var/lib/miragegate
+      - ocsf_logs:/var/log/miragegate
+      - vector_buffer:/var/lib/vector
+    restart: "no"
+
   edge:
+    <<: *hardening
     build:
       context: ./edge
     image: miragegate-edge:local
     user: "10001:10001"
-    read_only: true
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     pids_limit: 64
-    env_file: .env
     environment:
       VALKEY_HOST: ${VALKEY_HOST:-valkey}
       VALKEY_PORT: ${VALKEY_PORT:-6379}
       VALKEY_USER: ${VALKEY_USER:-edge_user}
       VALKEY_PASS: ${VALKEY_PASS}
       MIRAGE_DRY_RUN: ${MIRAGE_DRY_RUN:-true}
-      MIRAGE_ALLOWLIST_CIDRS: ${MIRAGE_ALLOWLIST_CIDRS:-127.0.0.1/32}
+      MIRAGE_ALLOWLIST_CIDRS: ${MIRAGE_ALLOWLIST_CIDRS:-}
+      MIRAGE_TRUST_PROXY_CIDRS: ${MIRAGE_TRUST_PROXY_CIDRS:-}
+      MIRAGE_SESSION_SALT: ${MIRAGE_SESSION_SALT}
+      MIRAGE_EDGE_CONFIG: /etc/miragegate/edge.json
     ports:
       - "${EDGE_BIND_IP:-0.0.0.0}:8080:8080"
       - "${EDGE_BIND_IP:-0.0.0.0}:8443:8443"
     volumes:
       - ./worlds:/var/www/worlds:ro
+      - ./configs/edge-config.json:/etc/miragegate/edge.json:ro
+      - edge_tls:/etc/miragegate/tls:ro
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=16m
-      - /var/run/openresty:rw,noexec,nosuid,nodev,size=4m
-    networks:
-      ingress_net:
-      edge_net:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+      - /var/run/openresty:rw,noexec,nosuid,nodev,size=4m,mode=1777
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
     depends_on:
-      - valkey
+      valkey:
+        condition: service_started
+    networks:
+      - ingress_net
+      - edge_net
 
   valkey:
+    <<: *hardening
     image: valkey/valkey:9.2.1-alpine
     user: "999:999"
-    read_only: true
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
     mem_limit: 96m
     pids_limit: 32
+    environment:
+      VALKEY_HEALTH_PASS: ${VALKEY_HEALTH_PASS}
     command: ["valkey-server", "/usr/local/etc/valkey/valkey.conf"]
     volumes:
-      - ./configs/valkey.conf:/usr/local/etc/valkey/valkey.conf:ro
-      - ./configs/valkey.acl:/usr/local/etc/valkey/users.acl:ro
+      - valkey_config:/usr/local/etc/valkey:ro
       - valkey_data:/data
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - valkey-cli --user health_user --pass "$$VALKEY_HEALTH_PASS" --no-auth-warning ping | grep -q PONG
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    stop_grace_period: 30s
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
     networks:
-      edge_net:
-      ioc_net:
+      - edge_net
+      - ioc_net
 
   ioc-engine:
+    <<: *hardening
     build:
       context: ./ioc-engine
     image: miragegate-ioc:local
     user: "65532:65532"
-    read_only: true
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     pids_limit: 64
-    env_file: .env
     environment:
       IOC_API_BEARER_TOKEN: ${IOC_API_BEARER_TOKEN}
       VALKEY_HOST: valkey
@@ -69,26 +150,36 @@ services:
       IOC_VALKEY_PASS: ${IOC_VALKEY_PASS}
       WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET}
       CONFIG_PATH: /etc/miragegate/config.yaml
+      SQLITE_PATH: /var/lib/miragegate/iocs.db
+      OCSF_PATH: /var/log/miragegate/ocsf-findings.ndjson
+      IOC_HEALTH_URL: http://127.0.0.1:9090/healthz
     ports:
       - "${MGMT_BIND_IP:-127.0.0.1}:9090:9090"
     volumes:
+      - ./configs/miragegate.yaml:/etc/miragegate/config.yaml:ro
       - sqlite_data:/var/lib/miragegate
       - ocsf_logs:/var/log/miragegate
-      - ./configs/miragegate.example.yaml:/etc/miragegate/config.yaml:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m
-    networks:
-      ioc_net:
-      siem_egress:
+    healthcheck:
+      test: ["CMD", "/miragegate-ioc", "--health-check"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 15s
     depends_on:
-      - valkey
+      init-volumes:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
+    networks:
+      - ioc_net
+      - siem_egress
 
   vector:
+    <<: *hardening
     image: timberio/vector:0.63.0-distroless-libc
     user: "65532:65532"
-    read_only: true
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     pids_limit: 32
     command: ["--config", "/etc/vector/vector.yaml"]
@@ -98,27 +189,34 @@ services:
       - vector_buffer:/var/lib/vector
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m
-    networks:
-      siem_egress:
     depends_on:
-      - ioc-engine
+      init-volumes:
+        condition: service_completed_successfully
+      ioc-engine:
+        condition: service_started
+    networks:
+      - siem_egress
 
 networks:
   ingress_net:
+    driver: bridge
     ipam:
       config:
         - subnet: 172.30.10.0/24
   edge_net:
+    driver: bridge
     internal: true
     ipam:
       config:
         - subnet: 172.30.20.0/24
   ioc_net:
+    driver: bridge
     internal: true
     ipam:
       config:
         - subnet: 172.30.30.0/24
   siem_egress:
+    driver: bridge
     ipam:
       config:
         - subnet: 172.30.40.0/24
@@ -128,3 +226,5 @@ volumes:
   sqlite_data:
   ocsf_logs:
   vector_buffer:
+  valkey_config:
+  edge_tls:

@@ -4,22 +4,132 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  verify:
+  go:
+    name: Go (race, vet, fmt)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ioc-engine
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: "1.27"
+          cache-dependency-path: ioc-engine/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: go vet
+        run: go vet ./...
+      - name: go test -race
+        run: go test -race ./...
+
+  python:
+    name: Baker schema and human-safety tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
-      - name: Go tests
-        run: go test ./ioc-engine/...
-      - name: Baker schema tests
+          python-version: "3.13"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -r baker/requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Bake deterministic worlds
+        run: python baker/bake.py --mode=deterministic --out="$RUNNER_TEMP/worlds" --seeds=4 --clean
+      - name: Validate every ledger against the schema
         run: |
-          python -m pip install -r baker/requirements.txt
-          python baker/bake.py --mode=deterministic --out=worlds --seeds=2
+          python - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, "baker")
+          import bake
+          schema = bake.load_schema()
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "worlds"
+          for path in sorted(root.glob("seed_*/ledger.json")):
+              bake.validate_world(json.loads(path.read_text()), schema)
+              print("valid", path)
+          PY
+
+  lua:
+    name: Lua syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile every Lua module with the pinned OpenResty LuaJIT
+        run: ./scripts/lint-lua.sh
+
+  config:
+    name: Vector, OpenResty and Compose validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate secrets, ACL, edge config and certs
+        run: ./scripts/init-secrets.sh
+      - name: Compose config
+        run: |
+          docker compose -f compose.yaml config -q
+          docker compose -f compose.baker.yaml config -q
+          docker compose -f compose.yaml -f compose.e2e.yaml --profile e2e config -q
       - name: Vector validate
-        run: docker run --rm -v ${{ github.workspace }}/configs/vector.yaml:/etc/vector/vector.yaml:ro timberio/vector:0.63.0-distroless-libc validate /etc/vector/vector.yaml
+        run: |
+          docker run --rm -v "$PWD/configs/vector.yaml:/etc/vector/vector.yaml:ro" \
+            timberio/vector:0.63.0-distroless-libc validate /etc/vector/vector.yaml
+      - name: OpenResty config test
+        run: make test-edge
+      - name: Shell syntax
+        run: sh -n scripts/*.sh
+
+  integration:
+    name: Container E2E (T0-T4), isolation, benchmark
+    runs-on: ubuntu-latest
+    needs: [go, python, lua, config]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Init and bake
+        run: |
+          ./scripts/init-secrets.sh
+          make bake
+      - name: Full E2E + isolation
+        run: make e2e
+      - name: Benchmark
+        run: make benchmark
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose -f compose.yaml -f compose.e2e.yaml --profile e2e logs --no-color || true
+
+  scan:
+    name: Container and config security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy configuration scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: "0"
+      - name: Trivy secret scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: "1"
+      - name: Trivy dependency report
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "0"

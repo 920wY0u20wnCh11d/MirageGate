@@ -1,46 +1,208 @@
+// Package config loads the read-only MirageGate configuration.
 package config
 
 import (
+	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
+type Thresholds struct {
+	T1Score           int `yaml:"t1_score"`
+	T1MinSignals      int `yaml:"t1_min_signals"`
+	T2Score           int `yaml:"t2_score"`
+	T3Score           int `yaml:"t3_score"`
+	T3MinSignals      int `yaml:"t3_min_signals"`
+	T3MinTurns        int `yaml:"t3_min_turns"`
+	T4Score           int `yaml:"t4_score"`
+	T4MinTurns        int `yaml:"t4_min_turns"`
+	SessionTTLSeconds int `yaml:"session_ttl_seconds"`
+	CadenceWindowSecs int `yaml:"cadence_window_seconds"`
+	CadenceThreshold  int `yaml:"cadence_threshold"`
+	TarpitT1MinMS     int `yaml:"tarpit_t1_min_ms"`
+	TarpitT1MaxMS     int `yaml:"tarpit_t1_max_ms"`
+	TarpitT3Chunks    int `yaml:"tarpit_t3_chunks"`
+	TarpitT3ChunkMS   int `yaml:"tarpit_t3_chunk_ms"`
+	IPCooldownMinutes int `yaml:"ip_cooldown_minutes"`
+}
+
+type Webhooks struct {
+	Targets             []string `yaml:"targets"`
+	TimeoutSeconds      int      `yaml:"timeout_seconds"`
+	MaxRetries          int      `yaml:"max_retries"`
+	RetryBaseSeconds    int      `yaml:"retry_base_seconds"`
+	AllowPrivateTargets bool     `yaml:"allow_private_targets"`
+}
+
+type Feeds struct {
+	IOCTTLHours   int `yaml:"ioc_ttl_hours"`
+	EDLMaxEntries int `yaml:"edl_max_entries"`
+}
+
+type API struct {
+	Listen string `yaml:"listen"`
+}
+
 type Config struct {
-	Thresholds struct {
-		IPCooldownMinutes int `yaml:"ip_cooldown_minutes"`
-	} `yaml:"thresholds"`
-	Webhooks struct {
-		Targets        []string `yaml:"targets"`
-		TimeoutSeconds int      `yaml:"timeout_seconds"`
-	} `yaml:"webhooks"`
-	Feeds struct {
-		IOCTTLHours int `yaml:"ioc_ttl_hours"`
-	} `yaml:"feeds"`
+	Thresholds     Thresholds `yaml:"thresholds"`
+	AllowlistCIDRs []string   `yaml:"allowlist_cidrs"`
+	CrawlerAllow   []string   `yaml:"crawler_allowlist"`
+	TrustProxy     []string   `yaml:"trust_proxy_cidrs"`
+	Webhooks       Webhooks   `yaml:"webhooks"`
+	Feeds          Feeds      `yaml:"feeds"`
+	API            API        `yaml:"api"`
 }
 
 func Load(path string) (Config, error) {
-	cfg := Config{}
+	var cfg Config
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return cfg, err
+		return cfg, fmt.Errorf("read config: %w", err)
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("parse config: %w", err)
+	}
+	applyDefaults(&cfg)
+	if err := cfg.Validate(); err != nil {
 		return cfg, err
-	}
-	if cfg.Thresholds.IPCooldownMinutes == 0 {
-		cfg.Thresholds.IPCooldownMinutes = 30
-	}
-	if cfg.Webhooks.TimeoutSeconds == 0 {
-		cfg.Webhooks.TimeoutSeconds = 5
-	}
-	if cfg.Feeds.IOCTTLHours == 0 {
-		cfg.Feeds.IOCTTLHours = 24
 	}
 	return cfg, nil
 }
 
+func applyDefaults(c *Config) {
+	t := &c.Thresholds
+	if t.T1Score == 0 {
+		t.T1Score = 2
+	}
+	if t.T1MinSignals == 0 {
+		t.T1MinSignals = 2
+	}
+	if t.T2Score == 0 {
+		t.T2Score = 3
+	}
+	if t.T3Score == 0 {
+		t.T3Score = 6
+	}
+	if t.T3MinSignals == 0 {
+		t.T3MinSignals = 3
+	}
+	if t.T3MinTurns == 0 {
+		t.T3MinTurns = 10
+	}
+	if t.T4Score == 0 {
+		t.T4Score = 9
+	}
+	if t.T4MinTurns == 0 {
+		t.T4MinTurns = 16
+	}
+	if t.SessionTTLSeconds == 0 {
+		t.SessionTTLSeconds = 3600
+	}
+	if t.CadenceWindowSecs == 0 {
+		t.CadenceWindowSecs = 10
+	}
+	if t.CadenceThreshold == 0 {
+		t.CadenceThreshold = 8
+	}
+	if t.TarpitT1MinMS == 0 {
+		t.TarpitT1MinMS = 200
+	}
+	if t.TarpitT1MaxMS == 0 {
+		t.TarpitT1MaxMS = 800
+	}
+	if t.TarpitT3Chunks == 0 {
+		t.TarpitT3Chunks = 3
+	}
+	if t.TarpitT3ChunkMS == 0 {
+		t.TarpitT3ChunkMS = 800
+	}
+	// ip_cooldown_minutes is intentionally not defaulted: 0 is a valid
+	// test-only value. Shipped production config sets 30 explicitly.
+
+	if c.Webhooks.TimeoutSeconds == 0 {
+		c.Webhooks.TimeoutSeconds = 5
+	}
+	if c.Webhooks.MaxRetries == 0 {
+		c.Webhooks.MaxRetries = 5
+	}
+	if c.Webhooks.RetryBaseSeconds == 0 {
+		c.Webhooks.RetryBaseSeconds = 5
+	}
+	if c.Feeds.IOCTTLHours == 0 {
+		c.Feeds.IOCTTLHours = 24
+	}
+	if c.Feeds.EDLMaxEntries == 0 {
+		c.Feeds.EDLMaxEntries = 10000
+	}
+	if c.API.Listen == "" {
+		c.API.Listen = ":9090"
+	}
+}
+
+func (c Config) Validate() error {
+	for _, cidr := range append(append([]string{}, c.AllowlistCIDRs...), c.TrustProxy...) {
+		if _, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err != nil {
+			return fmt.Errorf("invalid CIDR %q: %w", cidr, err)
+		}
+	}
+	for _, raw := range c.Webhooks.Targets {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("invalid webhook target %q: %w", raw, err)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return fmt.Errorf("webhook target %q must use http or https", raw)
+		}
+		if u.Host == "" || u.User != nil {
+			return fmt.Errorf("webhook target %q must have a host and no userinfo", raw)
+		}
+		if !c.Webhooks.AllowPrivateTargets {
+			if addr, err := netip.ParseAddr(u.Hostname()); err == nil && isBlocked(addr) {
+				return fmt.Errorf("webhook target %q resolves to a blocked address", raw)
+			}
+		}
+	}
+	if c.Webhooks.TimeoutSeconds < 1 || c.Webhooks.TimeoutSeconds > 120 {
+		return fmt.Errorf("webhook timeout_seconds must be between 1 and 120")
+	}
+	if c.Webhooks.MaxRetries < 0 || c.Webhooks.MaxRetries > 20 {
+		return fmt.Errorf("webhook max_retries must be between 0 and 20")
+	}
+	if c.Feeds.IOCTTLHours < 1 || c.Feeds.IOCTTLHours > 8760 {
+		return fmt.Errorf("ioc_ttl_hours must be between 1 and 8760")
+	}
+	if c.Feeds.EDLMaxEntries < 1 || c.Feeds.EDLMaxEntries > 1000000 {
+		return fmt.Errorf("edl_max_entries must be between 1 and 1000000")
+	}
+	if c.Thresholds.T3MinTurns < 1 || c.Thresholds.T4MinTurns <= c.Thresholds.T3MinTurns {
+		return fmt.Errorf("tier turn thresholds are inconsistent")
+	}
+	return nil
+}
+
+func isBlocked(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() || addr.IsMulticast()
+}
+
 func (c Config) Cooldown() time.Duration {
 	return time.Duration(c.Thresholds.IPCooldownMinutes) * time.Minute
+}
+
+func (c Config) WebhookTimeout() time.Duration {
+	return time.Duration(c.Webhooks.TimeoutSeconds) * time.Second
+}
+
+func (c Config) RetryBase() time.Duration {
+	return time.Duration(c.Webhooks.RetryBaseSeconds) * time.Second
+}
+
+func (c Config) IOCTTL() time.Duration {
+	return time.Duration(c.Feeds.IOCTTLHours) * time.Hour
 }

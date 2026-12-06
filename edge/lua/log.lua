@@ -1,36 +1,71 @@
-local redis = require("resty.redis")
+-- Asynchronous telemetry: XADD to the Valkey stream and persist a session
+-- snapshot. Runs in ngx.timer.at(0) so the request path never blocks on Redis.
 local cjson = require("cjson.safe")
+local redis = require("resty.redis")
+local state = require("utils.state")
+
+-- resty.redis only auto-generates methods for a small common command set.
+-- Register the stream command we need (Redis Streams API).
+redis.add_commands("xadd")
+
+local ctx = ngx.ctx.mirage
+if not ctx or ctx.allow then
+  return
+end
 
 local function emit(premature, payload)
   if premature then
     return
   end
-  local r = redis:new()
-  r:set_timeout(100)
-  local ok = r:connect(os.getenv("VALKEY_HOST") or "valkey", tonumber(os.getenv("VALKEY_PORT") or "6379"))
-  if not ok then
+  local r = state.connect(100)
+  if not r then
+    ngx.shared.mirage_cache:incr("telemetry_errors", 1, 0, 60)
     return
   end
-  local user = os.getenv("VALKEY_USER")
-  local pass = os.getenv("VALKEY_PASS")
-  if user and pass and #user > 0 then
-    r:auth(user, pass)
+  local encoded = cjson.encode(payload)
+  if type(encoded) ~= "string" then
+    pcall(r.set_keepalive, r, 1000, 100)
+    return
   end
-  r:xadd("ioc:events", "MAXLEN", "~", 50000, "*", "payload", cjson.encode(payload))
-  r:set_keepalive(5000, 20)
+  local ok = pcall(r.xadd, r, "ioc:events", "MAXLEN", "~", 50000, "*", "payload", encoded)
+  if not ok then
+    ngx.shared.mirage_cache:incr("telemetry_errors", 1, 0, 60)
+  end
+  state.save_ip(r, ctx.ip, ctx.tier, ctx.ttl or 3600)
+  if ctx.tier >= 1 then
+    state.save(r, ctx.actor_key, {
+      tier = ctx.tier,
+      seed = ctx.seed,
+      turns = ctx.turns,
+      probes = ctx.probe_count,
+      first_seen = ctx.first_seen,
+      last_seen = ngx.time(),
+    }, ctx.ttl or 3600)
+  end
+  pcall(r.set_keepalive, r, 1000, 100)
 end
 
-local ctx = ngx.ctx.mirage
-if not ctx then
-  return
-end
-ngx.timer.at(0, emit, {
-  tier = ctx.tier,
+local payload = {
+  tier = ctx.tier_name,
+  tier_num = ctx.tier,
   score = ctx.score,
+  independent = ctx.independent,
+  signals = (ctx.signals and ctx.signals.list) or "",
   session_id = ctx.session_id,
-  seed = ctx.seed,
+  actor_key = ctx.actor_key,
+  seed = ctx.seed or "",
   ip = ctx.ip,
   uri = ctx.uri,
+  method = ctx.method,
   ua = ctx.ua,
-  ts = ngx.now()
-})
+  args = ctx.args_clean or "",
+  rotation_hint = ctx.rotation_hint == true,
+  status = ngx.status,
+  ts = ngx.time(),
+  request_id = require("utils.sanitize").clean(ngx.var.request_id, 64),
+}
+
+local ok, err = ngx.timer.at(0, emit, payload)
+if not ok then
+  ngx.log(ngx.ERR, "miragegate: failed to schedule telemetry timer: ", err)
+end

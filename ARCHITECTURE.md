@@ -1,19 +1,281 @@
-# Architecture
+# MirageGate Architecture
 
-Live stack:
+This document describes the implemented system. The original blueprint is
+[design.md](design.md); design-review resolutions and exact policy tables are in
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
-- **edge** (OpenResty): scoring and deceptive content delivery
-- **valkey**: session and event stream storage
-- **ioc-engine** (Go): stream consumer, dedup/TTL store, API, webhooks, OCSF writer
-- **vector**: OCSF router
+---
 
-Offline stack:
+## 1. Design goals
 
-- **baker**: generates deterministic shadow worlds under `worlds/seed_XX`.
+1. **Detect without escape.** Production assets must sit behind an independent
+   network/identity boundary. MirageGate is a decoy perimeter, never an inline
+   production proxy.
+2. **Deterministic world consistency.** Randomize across sessions; never mutate
+   logical state inside a T1+ session. T2 probes get consistent dead ends from
+   the locked ledger.
+3. **Asymmetric economics.** Zero live LLM inference. Pre-bake worlds offline.
+   The live stack is ~140 MB RSS in the reference run and never blocks on Redis.
+4. **Human-safe, passive defense.** ≥ 2 independent signals before T1, visible
+   normal-DOM exit links, no decoy routes in `sitemap.xml`, scanner
+   allowlists, no exploit or prompt-injection payloads.
 
-Network boundaries:
+---
 
-- `ingress_net`: only `edge`
-- `edge_net` (`internal`): `edge <-> valkey`
-- `ioc_net` (`internal`): `valkey <-> ioc-engine`
-- `siem_egress`: `ioc-engine <-> vector`
+## 2. Component topology
+
+```
+                         +--------------------------------------+
+   untrusted traffic --> | edge (OpenResty 1.31 + LuaJIT)       |
+                         | ingress_net 172.30.10.0/24           |
+                         | published :8080 (HTTP), :8443 (TLS)  |
+                         +----------------+---------------------+
+                                          | edge_net (internal)
+                         +----------------v---------------------+
+                         | valkey 9.2.1                        |
+                         | ioc:events stream, sess:* snapshots  |
+                         | least-privilege ACL, 64 MB LRU       |
+                         +----------------+---------------------+
+                                          | ioc_net (internal)
+                         +----------------v---------------------+
+                         | ioc-engine (Go, distroless)          |
+                         | XREADGROUP -> SQLite WAL             |
+                         | Pull API :9090 (loopback bind)       |
+                         | HMAC webhooks + OCSF NDJSON          |
+                         +----------------+---------------------+
+                                          | siem_egress
+                         +----------------v---------------------+
+                         | vector 0.63 (distroless)            |
+                         | OCSF validate + disk-buffered sinks  |
+                         +--------------------------------------+
+
+Offline: baker (network_mode=none) -> worlds/seed_XX + manifest.json
+```
+
+### Network segmentation
+
+| Network | Subnet | Members | Internal | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `ingress_net` | 172.30.10.0/24 | edge (+ E2E probes) | no | Published ingress only |
+| `edge_net` | 172.30.20.0/24 | edge, valkey | yes | Session/stream bus |
+| `ioc_net` | 172.30.30.0/24 | valkey, ioc-engine | yes | Event consumption |
+| `siem_egress` | 172.30.40.0/24 | ioc-engine, vector | no | Downstream SIEM egress |
+
+No service shares all four networks. Edge cannot resolve or reach
+`ioc-engine:9090`; the Go API is published on loopback only.
+
+### Volumes and ownership
+
+| Volume / mount | Container path | Owner | Mode | Consumer |
+| :--- | :--- | :--- | :--- | :--- |
+| `./worlds` (bind) | `/var/www/worlds` | UID 10002 (baker) | 0755 dirs / 0644 files | edge, read-only |
+| `./configs/edge-config.json` | `/etc/miragegate/edge.json` | host | 0644 | edge, read-only |
+| `./configs/miragegate.yaml` | `/etc/miragegate/config.yaml` | host | 0644 | ioc-engine, read-only |
+| `./configs/vector.yaml` | `/etc/vector/vector.yaml` | host | 0644 | vector, read-only |
+| `valkey_config` | `/usr/local/etc/valkey` | UID 999 | 0750 / 0440 | valkey, read-only |
+| `edge_tls` | `/etc/miragegate/tls` | UID 10001 | 0750 / 0400 key | edge, read-only |
+| `valkey_data` | `/data` | UID 999 | 0750 | valkey |
+| `sqlite_data` | `/var/lib/miragegate` | UID 65532 | 0750 | ioc-engine |
+| `ocsf_logs` | `/var/log/miragegate` | UID 65532 | 0750 | ioc-engine rw, vector ro |
+| `vector_buffer` | `/var/lib/vector` | UID 65532 | 0750 | vector |
+
+The one-shot `init-volumes` container is the documented ownership
+bootstrap: it runs as root with only `CHOWN`/`FOWNER`/`DAC_OVERRIDE`, no
+network, no host namespaces, and copies host configs/TLS into the volumes
+before the live services start. It exits immediately and is not part of the
+four live containers.
+
+---
+
+## 3. Edge request pipeline
+
+```
+request
+  -> access.lua
+       client IP (ignore XFF unless trusted proxy)
+       allowlist CIDR bypass
+       crawler UA allowlist (non-probe paths only)
+       actor key = H(salt | IP | UA family | language family)
+       session cookie sid (HttpOnly, SameSite=Lax, Secure on TLS)
+       hydrate actor + IP tier floor from Valkey (100 ms bound, fail-open)
+       rate counter (shared dict, sliding window)
+       signal extraction -> score / independent count / strong flag
+       monotonic tier candidate T0..T4
+       lock seed on first T1+
+  -> content.lua
+       T4: ngx.exit(444) unless dry-run
+       /robots.txt, /sitemap.xml lures (sitemap has no decoys)
+       tier-specific locked world content / dead ends / chained traps
+       non-blocking T1 jitter, T3 chunked tarpit (ngx.sleep + ngx.flush)
+  -> log.lua
+       ngx.timer.at(0): XADD ioc:events MAXLEN ~ 50000
+       SET sess:<actor>, sess:ip:<ip> (best effort)
+       never blocks the response; failures increment a local error counter
+```
+
+### Signals and escalation
+
+Signal classes are independent; the score is fixed per class:
+
+| Signal | Weight | Detection |
+| :--- | :--- | :--- |
+| `canary` | 1 | robots.txt branches, `/api/v2/debug/`, `/internal-staging/`, `/legacy-admin/`, `/config/` |
+| `path_depth` | 1 | ≥ 3 path segments or URI > 40 chars |
+| `cadence` | 1 | ≥ 8 requests / 10 s (configurable) |
+| `tooling` | 1 | python/curl/wget/go-http/headless/scanner UA families |
+| `method_anomaly` | 1 | write verb against a static lure |
+| `trap_probe` | 3 | validate/consistency/manifest/ledger paths, verify/cachebuster args, HEAD/OPTIONS on lures after T1 |
+
+Transitions (monotonic; exact values in `configs/miragegate.example.yaml`):
+
+- **T1**: `independent >= 2 AND score >= 2 AND strong`; `strong` means at
+  least one of canary/cadence/trap_probe (prevents UA + path-depth false positives).
+- **T2**: already T1+ `AND trap_probe AND independent >= 2 AND score >= 3`.
+- **T3**: already T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`.
+- **T4**: already T3 `AND turns >= 16`.
+
+`turns` is the actor request count. The tier and locked seed never
+de-escalate inside the TTL (3600 s). An IP-level tier floor, persisted as
+`sess:ip:<ip>`, survives cookie/UA resets and edge restarts.
+
+### Response matrix
+
+| Route | T0 | T1 | T2 | T3 | T4 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `/robots.txt` | lures | lures | lures | lures | drop |
+| `/sitemap.xml` | no decoys | no decoys | no decoys | no decoys | drop |
+| `/` | decoy portal | locked portal | locked portal | locked portal + tarpit | drop |
+| `/login__, `/legacy-admin` | generic login | world login | 403 dead end | world login | drop |
+| `/api/v2/debug/config` | 404 JSON | 403 generic | 403 maintenance | 200 synthetic config | drop |
+| `/api/v2/debug/tokens` | 404 JSON | 403 generic | 403 expired token | 200 synthetic JWT | drop |
+| `/api/v2/debug/tokens/validate` | 404 JSON | 403 generic | 403 expired token | 403 expired token | drop |
+| `/internal-staging/deploy-status` | 404 JSON | 403 generic | 503 maintenance | 200 deploy status | drop |
+| `/config/appsettings.json` | 404 JSON | 403 generic | 403 generic | 200 synthetic config | drop |
+
+T2 bodies are assembled in a fixed field order from the locked ledger, so
+repeated probes are byte-identical (verified by E2E).
+
+### Tarpit
+
+- T1: `ngx.sleep(200..800 ms)` once before the response.
+- T3: three `ngx.flush(true)` chunks with 800 ms sleeps for HTML, or a
+  2.4 s sleep before valid JSON (so the API chain remains parseable).
+- Both use yielding OpenResty APIs; no blocking I/O in request handlers.
+
+---
+
+## 4. Shadow worlds
+
+The baker generates, per seed:
+
+```
+seed_XX/
+  ledger.json                         schema-validated coherent world ledger
+  index.html / login.html / 404.html  human-safe portal pages
+  robots.txt                          decoy branches, no sitemap leaks
+  api/v2/debug/config.json            chained staging API
+  api/v2/debug/tokens.json            expired synthetic JWT
+  api/v2/debug/tokens/validate.json
+  internal-staging/deploy-status.json
+  config/appsettings.json             synthetic DB/cache/API credentials
+  issues/<ISSUE>.json
+  manifest.json                       SHA-256 of every artifact
+worlds/manifest.json                  aggregate world hashes
+```
+
+`ledger_schema.json` enforces chain order, expired JWT expiry, invalid
+signature marker, `.mirage.invalid` hostnames, synthetic token shape and
+file-level metadata. The deterministic generator is reproducible; `--mode=slm`
+uses llama.cpp JSON grammar slots with schema validation and deterministic
+fallback.
+
+The edge preloads every artifact into `ngx.shared.mirage_worlds` at
+startup (the only place blocking file I/O is allowed). If no worlds exist, it
+uses a built-in human-safe fallback world so the edge still starts.
+
+---
+
+## 5. Event and persistence model
+
+### Stream event
+
+```json
+{"tier":"T3","tier_num":3,"score":7,"independent":5,
+ "signals":"canary,path_depth,cadence,tooling,trap_probe",
+ "session_id":"...","actor_key":"...","seed":"seed_02",
+ "ip":"203.0.113.7","uri":"/api/v2/debug/tokens/validate",
+ "method":"GET","ua":"python-requests/2.31","args":"","rotation_hint":true,
+ "status":403,"ts":1796552891,"request_id":"..."}
+```
+
+All fields are sanitized in Lua (ANSI/OSC, controls, zero-width/bidi, HTML
+metacharacters, UTF-8-safe truncation) before XADD, and again in Go
+(`netip.ParseAddr`, rune-boundary truncation, HTML escaping) before SQLite,
+webhooks or OCSF.
+
+### SQLite tables
+
+- `iocs`: IP-keyed actor record, tier, previous tier, first/last seen,
+  active, seed, session, signals, URI, confidence, rotation hint.
+- `webhook_events`: per-IP/per-tier cooldown timestamps.
+- `webhook_queue`: target, payload, attempts, next attempt, status
+  (`pending`/`sending`/`sent`/`dead`), last error.
+- `ocsf_dedup`: persisted per-hour dedup keys.
+- Single writer connection (`SetMaxOpenConns(1)`), WAL, busy timeout 5 s.
+
+Webhook worker reclaims stale `sending` rows after 10 minutes, retries with
+exponential backoff (base configurable, cap 5 min, max 5 attempts), and
+dead-letters on exhaustion. OCSF findings are deduplicated per hour in SQLite and
+again per 10 minutes in-process, with size-based NDJSON rotation (10 MB, 3 files).
+
+### OCSF
+
+Each T1–T4 finding is an OCSF v1.10.0 `Detection Finding`:
+`class_uid 2004`, `category_uid 2`, `type_uid 200401`,
+`activity_id 1`, severity Informational/Low/Medium/High, `metadata.version
+"1.10.0"`, `finding_info.uid/title/created_time`, `src_endpoint.ip`,
+observables, and an `unmapped` block with tier/score/signals/seed/session.
+Vector validates `class_uid == 2004`, parses JSON, adds `ingested_at`, and
+writes to the console sink plus any enabled disk-buffered sink.
+
+---
+
+## 6. Failure behavior
+
+| Failure | Behavior |
+| :--- | :--- |
+| Valkey unreachable/down | Edge serves from `ngx.shared`; hydration and XADD are bounded to 100 ms and skipped on error. Requests never block or fail closed. |
+| Edge restart | Actor tier/seed and per-IP tier floor rehydrate from Valkey `sess:*` snapshots. |
+| Consumer restart | Consumer group is idempotent; `XREADGROUP` resumes pending work; acknowledgements are best effort. |
+| Webhook target down | Job retried with backoff, then dead-lettered; API and edge unaffected. |
+| Vector down | OCSF file keeps growing (rotated); Vector catches up from disk/checkpoint. |
+| Worlds missing | Built-in fallback world keeps the edge human-safe and operational. |
+| Bake failure | Schema error aborts before worlds are served; previous worlds remain intact. |
+
+---
+
+## 7. Startup sequence
+
+1. `make init`: generate `.env`, ACL, edge JSON, TLS cert; chmod read-only
+   configs for non-root container UIDs.
+2. `make bake`: build the air-gapped baker; write 0755/0644 worlds.
+3. `compose up`: `init-volumes` copies configs/TLS and fixes volume
+   ownership; valkey starts; edge, ioc-engine, vector start.
+4. Edge preloads worlds and logs artifact/seed counts.
+5. ioc-engine creates the consumer group and serves `/healthz`
+   independently of Valkey readiness (it retries the group creation).
+6. Vector tails the OCSF NDJSON file and validates each finding.
+
+---
+
+## 8. Verification
+
+The full suite is described in [docs/VERIFICATION.md](docs/VERIFICATION.md):
+
+- Go `-race` tests for store/dedup/TTL, sanitization, API/EDL/STIX,
+  HMAC/SSRF dialer, retry/dead-letter, OCSF fields and rotation.
+- Baker schema, determinism, manifest hashes, permissions and human-safety tests.
+- Lua syntax and OpenResty config validation.
+- Container E2E: allowlist, T0, T1/T2 consistency, T3 chain/tarpit, T4 drop,
+  EDL/STIX, HMAC webhooks, OCSF via Vector, Valkey fail-open.
+- Runtime isolation checks and a live memory/latency benchmark.

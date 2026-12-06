@@ -1,0 +1,27 @@
+title: MirageGate OCSF T3/T4 Deception Finding
+id: a7f9c1d2-3b4e-4f6a-8c9d-0e1f2a3b4c5d
+status: experimental
+description: >
+  Matches MirageGate OCSF v1.10.0 Detection Finding (class_uid 2004) events at
+  T3 or T4 severity. Use as the MirageGate-side rule in a SIEM correlation that
+  joins the actor IP to production WAF/auth logs.
+references:
+  - https://schema.ocsf.io/1.10.0/classes/detection_finding
+author: MirageGate
+date: 2026/12/06
+tags:
+  - attack.discovery
+  - attack.defense-evasion
+logsource:
+  product: miragegate
+  category: detection_finding
+detection:
+  selection:
+    class_uid: 2004
+    unmapped.tier:
+      - T3
+      - T4
+  condition: selection
+falsepositives:
+  - Authorized red-team activity.
+level: high

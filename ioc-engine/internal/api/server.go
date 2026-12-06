@@ -1,19 +1,26 @@
+// Package api exposes the authenticated Pull API: JSON, STIX 2.1 and EDL.
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"miragegate/ioc-engine/internal/sanitize"
 	"miragegate/ioc-engine/internal/store"
 )
 
 type Server struct {
-	Store *store.Store
-	Token string
+	Store   *store.Store
+	Token   string
+	Version string
+	MaxEDL  int
+	IOCTTL  time.Duration
 }
 
 func (s *Server) Routes() http.Handler {
@@ -24,81 +31,133 @@ func (s *Server) Routes() http.Handler {
 	return mux
 }
 
-func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	if err := s.Store.Ping(ctx); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "database unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": s.Version})
 }
 
-func (s *Server) auth(r *http.Request) bool {
-	h := r.Header.Get("Authorization")
-	if !strings.HasPrefix(h, "Bearer ") {
+func (s *Server) authorized(r *http.Request) bool {
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
 		return false
 	}
-	got := strings.TrimPrefix(h, "Bearer ")
-	gotH := sha256.Sum256([]byte(got))
-	wantH := sha256.Sum256([]byte(s.Token))
-	return subtle.ConstantTimeCompare(gotH[:], wantH[:]) == 1
+	got := strings.TrimPrefix(header, "Bearer ")
+	gotHash := sha256.Sum256([]byte(got))
+	wantHash := sha256.Sum256([]byte(s.Token))
+	return s.Token != "" && subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) == 1
+}
+
+func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) bool {
+	if s.authorized(r) {
+		return true
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer realm=\"miragegate\"")
+	writeError(w, http.StatusUnauthorized, "unauthorized")
+	return false
 }
 
 func (s *Server) iocs(w http.ResponseWriter, r *http.Request) {
-	if !s.auth(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !s.requireAuth(w, r) {
 		return
 	}
-	minTier := r.URL.Query().Get("min_tier")
-	since := time.Now().Add(-24 * time.Hour)
-	if v := r.URL.Query().Get("since"); v != "" {
-		if t, err := time.Parse(time.RFC3339, v); err == nil {
-			since = t
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	q := r.URL.Query()
+	minTier := strings.ToUpper(strings.TrimSpace(q.Get("min_tier")))
+	if minTier != "" {
+		if _, ok := sanitize.CleanTier(minTier); !ok {
+			writeError(w, http.StatusBadRequest, "invalid min_tier")
+			return
 		}
 	}
-	active := r.URL.Query().Get("active") == "true"
-	format := r.URL.Query().Get("format")
-	iocs, err := s.Store.ListIOCs(r.Context(), minTier, since, active)
+	since := time.Now().Add(-24 * time.Hour)
+	if raw := q.Get("since"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "since must be RFC3339")
+			return
+		}
+		since = parsed
+	}
+	activeOnly := q.Get("active") == "true"
+	limit := 500
+	if raw := q.Get("limit"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 1000 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 1000")
+			return
+		}
+		limit = value
+	}
+	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
+	if format != "" && format != "json" && format != "stix" {
+		writeError(w, http.StatusBadRequest, "format must be json or stix")
+		return
+	}
+
+	iocs, err := s.Store.ListIOCs(r.Context(), minTier, since, activeOnly, limit)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeError(w, http.StatusInternalServerError, "query failed")
 		return
 	}
 	if format == "stix" {
 		s.writeSTIX(w, iocs)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(iocs)
-}
-
-func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
-	objects := make([]map[string]any, 0, len(iocs))
-	for _, i := range iocs {
-		objects = append(objects, map[string]any{
-			"type":        "indicator",
-			"spec_version": "2.1",
-			"pattern_type": "stix",
-			"pattern":     "[ipv4-addr:value = '" + i.IP + "']",
-			"valid_from":  i.FirstSeen.Format(time.RFC3339),
-			"name":        "MirageGate " + i.Tier + " actor",
-		})
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type":    "bundle",
-		"id":      "bundle--miragegate",
-		"objects": objects,
-	})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"count": len(iocs), "iocs": iocs})
 }
 
 func (s *Server) edl(w http.ResponseWriter, r *http.Request) {
-	if !s.auth(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !s.requireAuth(w, r) {
 		return
 	}
-	ips, err := s.Store.ActiveIPs(r.Context())
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	limit := s.MaxEDL
+	if limit <= 0 {
+		limit = 10000
+	}
+	ips, err := s.Store.ActiveIPs(r.Context(), limit)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeError(w, http.StatusInternalServerError, "query failed")
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain")
-	for _, ip := range ips {
-		_, _ = w.Write([]byte(ip + "\n"))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if len(ips) == 0 {
+		return
 	}
+	body := strings.Join(ips, "\n") + "\n"
+	_, _ = w.Write([]byte(body))
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]any{"error": message})
 }

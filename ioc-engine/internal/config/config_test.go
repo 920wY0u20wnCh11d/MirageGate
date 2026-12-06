@@ -1,0 +1,71 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLoadDefaults(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "thresholds:\n  ip_cooldown_minutes: 30\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Thresholds.T1Score != 2 || cfg.Thresholds.T3MinTurns != 10 || cfg.Thresholds.T4MinTurns != 16 {
+		t.Fatalf("unexpected defaults: %#v", cfg.Thresholds)
+	}
+	if cfg.Cooldown() != 30*time.Minute {
+		t.Fatalf("unexpected cooldown: %v", cfg.Cooldown())
+	}
+	if cfg.API.Listen != ":9090" || cfg.Feeds.EDLMaxEntries != 10000 {
+		t.Fatalf("unexpected api/feed defaults: %#v %#v", cfg.API, cfg.Feeds)
+	}
+}
+
+func TestZeroCooldownIsPreserved(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "thresholds:\n  ip_cooldown_minutes: 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cooldown() != 0 {
+		t.Fatalf("expected zero cooldown, got %v", cfg.Cooldown())
+	}
+}
+
+func TestRejectsPrivateWebhookTarget(t *testing.T) {
+	for _, target := range []string{
+		"http://127.0.0.1:9000/hook",
+		"http://169.254.169.254/latest/meta-data",
+		"http://10.0.0.1/hook",
+		"ftp://example.com/hook",
+		"http://user:pass@example.com/hook",
+	} {
+		body := "webhooks:\n  targets:\n    - " + target + "\n"
+		if _, err := Load(writeConfig(t, body)); err == nil {
+			t.Fatalf("expected target %q to be rejected", target)
+		}
+	}
+}
+
+func TestAllowsPrivateTargetsWhenExplicitlyEnabled(t *testing.T) {
+	body := "webhooks:\n  allow_private_targets: true\n  targets:\n    - http://127.0.0.1:9999/hook\n"
+	if _, err := Load(writeConfig(t, body)); err != nil {
+		t.Fatalf("expected private target to be allowed in test mode: %v", err)
+	}
+}
+
+func TestRejectsInvalidCIDR(t *testing.T) {
+	if _, err := Load(writeConfig(t, "allowlist_cidrs:\n  - 10.0.0.0/33\n")); err == nil {
+		t.Fatal("expected invalid CIDR to be rejected")
+	}
+}

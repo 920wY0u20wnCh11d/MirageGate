@@ -1,0 +1,6 @@
+root ::= object
+object ::= "{" ws "\"organization_alias\"" ws ":" ws string ws "," ws "\"staging_host\"" ws ":" ws string ws "," ws "\"service\"" ws ":" ws service ws "}"
+service ::= "\"gateway\"" | "\"portal-api\"" | "\"release-api\"" | "\"orders-api\""
+string ::= "\"" chars "\""
+chars ::= [A-Za-z0-9 ._-]*
+ws ::= [ \t\n]*

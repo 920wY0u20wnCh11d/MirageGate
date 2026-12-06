@@ -1,25 +1,110 @@
 SHELL := /bin/sh
+COMPOSE := ./scripts/compose.sh
+GO ?= go
+E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: init bake bake-slm up down test verify-isolation
+.PHONY: help init bake bake-slm up up-e2e down logs test test-go test-python test-lua test-vector test-edge e2e verify-isolation firewall-apply firewall-check benchmark validate fmt clean
+
+help:
+	@echo "make init             generate secrets, TLS cert, rendered configs"
+	@echo "make bake             build and run the deterministic air-gapped baker"
+	@echo "make bake-slm         bake with llama.cpp slot filling (profile slm)"
+	@echo "make up               build and start the hardened live stack"
+	@echo "make up-e2e           start the stack with E2E overrides (dry-run off)"
+	@echo "make e2e              run the full T0-T4 + feed + webhook test suite"
+	@echo "make test             Go, Python, Lua, Vector and nginx checks"
+	@echo "make verify-isolation runtime isolation checks"
+	@echo "make benchmark        RAM/CPU/latency overhead measurement"
+	@echo "make firewall-apply   apply the host DOCKER-USER egress lock (root)"
+	@echo "make firewall-check   verify the host egress lock (root)"
+	@echo "make down             stop the stack and remove volumes"
 
 init:
 	./scripts/init-secrets.sh
 
-bake:
-	./scripts/compose.sh -f compose.baker.yaml run --rm baker
+check-init:
+	@test -f .env || (echo "missing .env: run 'make init' first" >&2; exit 1)
+	@test -f certs/tls.crt || (echo "missing certs: run 'make init' first" >&2; exit 1)
 
-bake-slm:
-	./scripts/compose.sh -f compose.baker.yaml --profile slm run --rm baker-slm
+check-worlds:
+	@test -f worlds/seed_01/ledger.json || (echo "missing worlds: run 'make bake' first" >&2; exit 1)
 
-up:
-	./scripts/compose.sh -f compose.yaml up -d --build
+bake: check-init
+	./scripts/bake.sh deterministic
+
+bake-slm: check-init
+	./scripts/bake.sh slm
+
+up: check-init check-worlds
+	$(COMPOSE) -f compose.yaml up -d --build
+
+up-e2e: check-init check-worlds
+	MIRAGE_DRY_RUN=false $(E2E_COMPOSE) up -d --build
 
 down:
-	./scripts/compose.sh -f compose.yaml down -v
+	$(E2E_COMPOSE) down -v --remove-orphans || $(COMPOSE) -f compose.yaml down -v --remove-orphans
 
-test:
-	go test ./ioc-engine/...
-	python3 -m pytest -q tests
+logs:
+	$(COMPOSE) -f compose.yaml logs -f --tail=200
+
+test: test-go test-python test-lua test-vector test-edge
+
+test-go:
+	cd ioc-engine && $(GO) vet ./... && $(GO) test -race ./...
+
+test-python:
+	python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+test-lua:
+	./scripts/lint-lua.sh
+
+test-vector:
+	docker run --rm -v "$(CURDIR)/configs/vector.yaml:/etc/vector/vector.yaml:ro" \
+		timberio/vector:0.63.0-distroless-libc validate /etc/vector/vector.yaml
+
+test-edge: check-init
+	docker build -t miragegate-edge:test ./edge
+	docker run --rm --user 0:0 \
+		--tmpfs /tmp --tmpfs /var/run/openresty \
+		-v "$(CURDIR)/certs:/etc/miragegate/tls:ro" \
+		-v "$(CURDIR)/worlds:/var/www/worlds:ro" \
+		-v "$(CURDIR)/configs/edge-config.json:/etc/miragegate/edge.json:ro" \
+		--entrypoint /usr/local/openresty/bin/openresty \
+		miragegate-edge:test -t
+
+e2e:
+	$(E2E_COMPOSE) down -v --remove-orphans || true
+	$(MAKE) up-e2e
+	python3 tests/e2e_agent_sim.py
+	$(MAKE) verify-isolation
 
 verify-isolation:
-	./scripts/harden-dmz-firewall.sh --check-only
+	./scripts/verify-isolation.sh
+
+firewall-apply:
+	sudo ./scripts/harden-dmz-firewall.sh apply
+
+firewall-check:
+	sudo ./scripts/harden-dmz-firewall.sh check
+
+benchmark:
+	python3 tests/benchmark_cost.py
+
+validate:
+	$(E2E_COMPOSE) config -q
+	$(COMPOSE) -f compose.baker.yaml config -q
+	$(MAKE) test
+
+fmt:
+	cd ioc-engine && $(GO) fmt ./...
+	python3 -m compileall -q baker tests
+	sh -n scripts/*.sh
+
+clean:
+	$(E2E_COMPOSE) down -v --remove-orphans || true
+	@if [ -d worlds ]; then \
+		docker run --rm -v "$(CURDIR)/worlds:/w" busybox:1.36 sh -c 'rm -rf /w/*' || true; \
+		rmdir worlds 2>/dev/null || true; \
+	fi
+	rm -rf certs
+	rm -f configs/valkey.acl configs/edge-config.json configs/miragegate.yaml

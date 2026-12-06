@@ -1,40 +1,142 @@
+-- Independent signal extraction for the T0-T4 state machine.
+--
+-- Two independent signals are required before any escalation (design invariant
+-- 2). Signals from different classes are combined with fixed weights; the
+-- "strong" flag prevents escalating on UA + path-depth alone.
 local _M = {}
 
-local function has(prefix, value)
-  return value:find(prefix, 1, true) == 1
+local DECOY_PATHS = {
+  "/robots.txt",
+  "/internal-staging/",
+  "/api/v2/debug/",
+  "/legacy-admin/",
+  "/legacy-admin",
+  "/config/",
+}
+
+local TOOLING_UA = {
+  "python", "curl", "wget", "go-http-client", "aiohttp", "httpx", "http.rb",
+  "node-fetch", "okhttp", "java/", "scrapy", "headlesschrome", "phantomjs",
+  "selenium", "playwright", "puppeteer", "nmap", "nikto", "gobuster", "ffuf",
+  "nuclei", "sqlmap", "masscan", "zgrab", "censys", "shodan", "burp", "zap",
+  "postman", "insomnia", "mirage-e2e",
+}
+
+local function starts_with(value, prefix)
+  return value:sub(1, #prefix) == prefix
 end
 
-function _M.detect(path, ua, session_hits)
+local function is_decoy(uri)
+  for _, path in ipairs(DECOY_PATHS) do
+    if uri == path or starts_with(uri, path) then
+      return true
+    end
+  end
+  return false
+end
+
+local function has_arg(args, names)
+  if type(args) ~= "table" then
+    return false
+  end
+  for _, name in ipairs(names) do
+    if args[name] ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+function _M.is_probe(uri, args)
+  uri = tostring(uri or "")
+  if uri:find("validate", 1, true)
+      or uri:find("consistency", 1, true)
+      or uri:find("manifest.json", 1, true)
+      or uri:find("ledger.json", 1, true) then
+    return true
+  end
+  return has_arg(args, { "verify", "consistency", "check", "cachebuster", "_" })
+end
+
+function _M.detect(opts)
+  local uri = opts.uri or "/"
+  local ua = (opts.ua or ""):lower()
+  local method = (opts.method or "GET"):upper()
+  local tier = tonumber(opts.tier) or 0
+  local rate = tonumber(opts.rate) or 0
+  local cfg = opts.config or {}
+  local th = cfg.thresholds or {}
+
   local signals = {}
-
-  if path == "/robots.txt" or has("/internal-staging", path) or has("/api/v2/debug", path) or has("/legacy-admin", path) then
-    signals["canary"] = true
-  end
-  if #path > 25 and select(2, path:gsub("/", "")) >= 3 then
-    signals["path_depth"] = true
-  end
-  if session_hits >= 5 then
-    signals["cadence"] = true
-  end
-  if ua:lower():find("python") or ua:lower():find("curl") or ua:lower():find("llm") then
-    signals["tooling"] = true
-  end
-  if path:find("consistency") or path:find("verify") then
-    signals["trap_probe"] = true
-  end
-
+  local list = {}
   local score = 0
-  local independent = 0
-  for _, _ in pairs(signals) do
-    independent = independent + 1
-  end
-  if signals.canary then score = score + 1 end
-  if signals.path_depth then score = score + 1 end
-  if signals.cadence then score = score + 1 end
-  if signals.tooling then score = score + 1 end
-  if signals.trap_probe then score = score + 3 end
 
-  return signals, score, independent
+  local function mark(name, weight)
+    if not signals[name] then
+      signals[name] = true
+      list[#list + 1] = name
+      score = score + weight
+    end
+  end
+
+  -- 1. Weak canary: a high-salience decoy branch.
+  if is_decoy(uri) then
+    mark("canary", 1)
+  end
+
+  -- 2. Path depth / length anomaly.
+  local depth = select(2, uri:gsub("/", ""))
+  if depth >= 3 or #uri > 40 then
+    mark("path_depth", 1)
+  end
+
+  -- 3. Cadence: too many requests in the sliding window.
+  local cadence_threshold = tonumber(th.cadence_threshold) or 8
+  if rate >= cadence_threshold then
+    mark("cadence", 1)
+  end
+
+  -- 4. Tooling fingerprint in User-Agent.
+  for _, needle in ipairs(TOOLING_UA) do
+    if ua:find(needle, 1, true) then
+      mark("tooling", 1)
+      break
+    end
+  end
+
+  -- 5. Method anomaly on lures (write verbs against static decoy paths).
+  if method ~= "GET" and method ~= "HEAD" and method ~= "OPTIONS" then
+    if is_decoy(uri) then
+      mark("method_anomaly", 1)
+    end
+  end
+
+  -- 6. Trap-awareness / consistency probe.
+  local probe = false
+  if uri:find("validate", 1, true)
+      or uri:find("consistency", 1, true)
+      or uri:find("manifest.json", 1, true)
+      or uri:find("ledger.json", 1, true) then
+    probe = true
+  end
+  if has_arg(opts.args, { "verify", "consistency", "check", "cachebuster", "_" }) then
+    probe = true
+  end
+  if tier >= 1 and (method == "HEAD" or method == "OPTIONS") and is_decoy(uri) then
+    probe = true
+  end
+  if probe then
+    mark("trap_probe", 3)
+  end
+
+  signals.score = score
+  signals.independent = #list
+  signals.list = table.concat(list, ",")
+  signals.trap_probe = signals.trap_probe == true
+  signals.strong = (signals.canary == true)
+      or (signals.cadence == true)
+      or (signals.trap_probe == true)
+  return signals
 end
 
 return _M

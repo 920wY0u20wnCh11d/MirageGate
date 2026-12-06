@@ -1,1 +1,1 @@
-# deterministic mode uses Python stdlib only
+jsonschema>=4.22,<5

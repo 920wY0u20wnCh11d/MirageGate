@@ -1,4 +1,12 @@
+# Least-privilege ACL template. Rendered by scripts/init-secrets.sh.
+# Default user is disabled: every client must authenticate.
 user default off
+
+# Edge: session snapshots (sess:*), rate/telemetry hints, and the event stream.
 user edge_user on >{{EDGE_PASS}} ~sess:* ~ioc:events -@all +get +set +incr +expire +xadd
-user ioc_user on >{{IOC_PASS}} ~ioc:events -@all +xgroup +xreadgroup +xack +xinfo +xpending +xclaim
-user health_user on >health -@all +ping
+
+# IoC engine: consumer group operations on the event stream only.
+user ioc_user on >{{IOC_PASS}} ~ioc:events -@all +xgroup +xreadgroup +xack +xinfo +xpending +xclaim +xautoclaim
+
+# Health probe: PING only.
+user health_user on >{{HEALTH_PASS}} -@all +ping

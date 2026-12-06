@@ -1,13 +1,66 @@
+# MirageGate runtime configuration (read-only inside live containers).
+# Copy to configs/miragegate.yaml via "make init".
+#
+# Tier model (formal): see docs/DECISIONS.md. Escalation is monotonic for the
+# session lifetime and always requires at least two independent signals.
 thresholds:
+  # T1: >= t1_min_signals independent signals and score >= t1_score.
   t1_score: 2
+  t1_min_signals: 2
+  # T2: trap-awareness / consistency probe while already T1+.
+  t2_score: 3
+  # T3: >= t3_min_signals, score >= t3_score, and t3_min_turns requests.
   t3_score: 6
+  t3_min_signals: 3
+  t3_min_turns: 10
+  # T4: continue past T3 for t4_min_turns requests.
   t4_score: 9
+  t4_min_turns: 16
+  # Session / actor TTL and cadence window.
+  session_ttl_seconds: 3600
+  cadence_window_seconds: 10
+  cadence_threshold: 8
+  # Non-blocking slow-drip. T1 jitter is per request; T3 is chunked.
+  tarpit_t1_min_ms: 200
+  tarpit_t1_max_ms: 800
+  tarpit_t3_chunks: 3
+  tarpit_t3_chunk_ms: 800
+  # Per-IP webhook cooldown.
   ip_cooldown_minutes: 30
+
+# Always receive normal service. Add authorized scanner ranges here.
 allowlist_cidrs:
   - 127.0.0.1/32
+  - ::1/128
   - 10.10.0.0/16
+
+# Known crawlers are never tarpitted (UA allowlist; see SECURITY.md for the
+# spoofing caveat). Remove entries to score them like any other client.
+crawler_allowlist:
+  - googlebot
+  - bingbot
+  - duckduckbot
+  - slurp
+  - baiduspider
+  - yandexbot
+  - applebot
+
+# Only trust X-Forwarded-For from these proxies. Empty ignores XFF entirely.
+trust_proxy_cidrs: []
+
+# Webhook targets come from this read-only file only, never from the API.
+# Empty by default so a fresh install cannot exfiltrate anything.
 webhooks:
   targets: []
   timeout_seconds: 5
+  max_retries: 5
+  retry_base_seconds: 5
+  # Test-only escape hatch for local mock receivers. NEVER true in production.
+  allow_private_targets: false
+
 feeds:
   ioc_ttl_hours: 24
+  edl_max_entries: 10000
+
+api:
+  listen: ":9090"

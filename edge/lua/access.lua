@@ -1,101 +1,251 @@
-local signals = require("utils.signals")
+-- T0-T4 scoring, allowlists, session identity and seed locking.
+local iputils = require("utils.ip")
 local sanitize = require("utils.sanitize")
-local bit = require("bit")
+local signals = require("utils.signals")
+local state = require("utils.state")
+local world = require("utils.world")
 
-local function ipv4_to_u32(ip)
-  local a, b, c, d = string.match(ip or "", "^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-  if not a then
-    return nil
+local cfg = package.loaded["mirage_config"] or {}
+local th = cfg.thresholds or {}
+local seeds = package.loaded["mirage_seeds"] or {}
+local salt = package.loaded["mirage_salt"] or "miragegate-dev-salt"
+local cache = ngx.shared.mirage_sessions
+
+local function num(value, default)
+  local n = tonumber(value)
+  if n == nil then
+    return default
   end
-  a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
-  if not a or not b or not c or not d then
-    return nil
-  end
-  if a > 255 or b > 255 or c > 255 or d > 255 then
-    return nil
-  end
-  return bit.bor(bit.lshift(a, 24), bit.lshift(b, 16), bit.lshift(c, 8), d)
+  return n
 end
 
-local function cidr_match(ip, cidr)
-  local base, prefix = string.match(cidr or "", "^([%d%.]+)/(%d+)$")
-  prefix = tonumber(prefix)
-  if not base or not prefix or prefix < 0 or prefix > 32 then
-    return false
+local TTL = num(th.session_ttl_seconds, 3600)
+local RATE_WINDOW = num(th.cadence_window_seconds, 10)
+
+local function ua_family(ua)
+  local value = (ua or ""):lower()
+  if value == "" then
+    return "empty"
   end
-  local ip_u32 = ipv4_to_u32(ip)
-  local base_u32 = ipv4_to_u32(base)
-  if not ip_u32 or not base_u32 then
-    return false
+  if value:find("curl", 1, true) then return "curl" end
+  if value:find("wget", 1, true) then return "wget" end
+  if value:find("python", 1, true) or value:find("aiohttp", 1, true) or value:find("httpx", 1, true) then return "python" end
+  if value:find("go-http-client", 1, true) then return "go" end
+  if value:find("mirage-e2e", 1, true) then return "e2e" end
+  if value:find("mozilla", 1, true) then
+    if value:find("firefox", 1, true) then return "browser-firefox" end
+    if value:find("edg/", 1, true) then return "browser-edge" end
+    if value:find("chrome", 1, true) or value:find("chromium", 1, true) then return "browser-chrome" end
+    if value:find("safari", 1, true) then return "browser-safari" end
+    return "browser-other"
   end
-  if prefix == 0 then
-    return true
-  end
-  local mask = bit.lshift(0xffffffff, 32 - prefix)
-  return bit.band(ip_u32, mask) == bit.band(base_u32, mask)
+  return "other"
 end
 
-local function ip_allowed(ip)
-  local allow = package.loaded["mirage_allowlist"] or {}
-  for _, cidr in ipairs(allow) do
-    if cidr_match(ip, cidr) or cidr == ip then
-      return true
+local function lang_family(header)
+  local tag = tostring(header or ""):match("^%s*([A-Za-z][A-Za-z0-9-]*)")
+  if not tag then
+    return "none"
+  end
+  return tag:lower()
+end
+
+local function client_ip(remote)
+  local trusted = package.loaded["mirage_trusted_proxies"] or cfg.trust_proxy_cidrs or {}
+  if #trusted > 0 and iputils.cidr_match_any(remote, trusted) then
+    local header = ngx.req.get_headers()["x-forwarded-for"]
+    if type(header) == "table" then
+      header = header[1]
+    end
+    if type(header) == "string" then
+      local first = header:match("^%s*([^,]+)")
+      if first then
+        first = sanitize.clean(first, 64)
+        if iputils.parse(first) then
+          return iputils.normalize(first)
+        end
+      end
     end
   end
-  return false
+  return remote
 end
 
+local function flatten_args(args)
+  local parts = {}
+  if type(args) == "table" then
+    for key, value in pairs(args) do
+      key = sanitize.clean(key, 64)
+      if type(value) == "table" then
+        value = value[1]
+      end
+      value = sanitize.clean(value, 128)
+      if key ~= "" then
+        parts[#parts + 1] = key .. "=" .. value
+        if #parts >= 16 then
+          break
+        end
+      end
+    end
+  end
+  table.sort(parts)
+  return sanitize.clean(table.concat(parts, "&"), 512)
+end
+
+local remote = sanitize.clean(ngx.var.remote_addr, 64)
+local ip = client_ip(remote)
+if not iputils.parse(ip) then
+  ip = remote
+end
 local uri = sanitize.clean(ngx.var.uri, 512)
+local method = sanitize.clean(ngx.var.request_method, 16)
 local ua = sanitize.clean(ngx.var.http_user_agent, 256)
-local ip = sanitize.clean(ngx.var.remote_addr, 64)
+local args = ngx.req.get_uri_args(32)
+local args_clean = flatten_args(args)
 local dry_run = (os.getenv("MIRAGE_DRY_RUN") or "true") == "true"
 
-if ip_allowed(ip) then
-  ngx.ctx.mirage = { tier = "ALLOW", score = 0, signals = {}, dry_run = dry_run }
+-- Scanner / crawler allowlist: never tarpit known good crawlers on ordinary
+-- paths. Trap-awareness probes still score. (UA spoofing caveat is documented.)
+local crawler = false
+if not signals.is_probe(uri, args) then
+  local lower_ua = ua:lower()
+  for _, token in ipairs(cfg.crawler_allowlist or {}) do
+    if token ~= "" and lower_ua:find(token, 1, true) then
+      crawler = true
+      break
+    end
+  end
+end
+
+local allowed = iputils.cidr_match_any(ip, cfg.allowlist_cidrs or {})
+if allowed or crawler then
+  ngx.ctx.mirage = {
+    allow = true,
+    reason = allowed and "allowlist" or "crawler",
+    tier = 0,
+    tier_name = "T0",
+    score = 0,
+    independent = 0,
+    signals = { list = "" },
+    dry_run = dry_run,
+    ip = ip,
+    uri = uri,
+    method = method,
+    ua = ua,
+    args_clean = args_clean,
+  }
   return
 end
 
+local family = ua_family(ua)
+local language = lang_family(ngx.var.http_accept_language)
+local actor_key = ngx.md5(salt .. "|actor|" .. ip .. "|" .. family .. "|" .. language)
+
 local session_id = ngx.var.cookie_mirage_sid
-if not session_id or #session_id < 8 then
-  session_id = ngx.md5(ip .. ":" .. (ngx.var.http_user_agent or "") .. ":" .. tostring(ngx.time()))
-  ngx.header["Set-Cookie"] = "mirage_sid=" .. session_id .. "; Path=/; HttpOnly; SameSite=Lax"
+if not session_id or not session_id:match("^%x{32}$") then
+  session_id = ngx.md5(salt .. "|sid|" .. actor_key)
+  local cookie = "mirage_sid=" .. session_id .. "; Path=/; HttpOnly; SameSite=Lax"
+  if ngx.var.scheme == "https" then
+    cookie = cookie .. "; Secure"
+  end
+  ngx.header["Set-Cookie"] = cookie
 end
 
-local cache = ngx.shared.mirage_sessions
-local hits = cache:incr("hits:" .. session_id, 1, 0, 3600)
-local s, score, independent = signals.detect(uri, ua, hits or 0)
-local tier = "T0"
-
-if independent >= 2 and score >= 2 then
-  tier = "T1"
-end
-if s.trap_probe then
-  tier = "T2"
-end
-if score >= 6 then
-  tier = "T3"
-end
-if score >= 9 then
-  tier = "T4"
+-- Hydrate from Valkey once per actor (bounded, fail-open) so an edge restart or
+-- cookie reset cannot reset the tier or the locked world.
+if not cache:get("hydrated:" .. actor_key) then
+  cache:set("hydrated:" .. actor_key, true, TTL)
+  state.hydrate(actor_key, TTL)
 end
 
-local seeds = package.loaded["mirage_seeds"] or {}
-local seed = "seed_01"
-if #seeds > 0 then
-  local seed_idx = (tonumber(string.sub(ngx.md5(session_id), 1, 2), 16) % #seeds) + 1
-  seed = seeds[seed_idx]
+if not cache:get("iphydrated:" .. ip) then
+  cache:set("iphydrated:" .. ip, true, TTL)
+  state.hydrate_ip(ip, TTL)
 end
-cache:set("seed:" .. session_id, seed, 3600)
+
+local tier_local = num(cache:get("tier:" .. actor_key), 0)
+local ip_tier = num(cache:get("iptier:" .. ip), 0)
+local tier_prev = math.max(tier_local, ip_tier)
+local turns = cache:incr("turns:" .. actor_key, 1, 0, TTL) or 1
+local probe_count = num(cache:get("probes:" .. actor_key), 0)
+local rate = cache:incr("rate:" .. actor_key, 1, 0, RATE_WINDOW) or 1
+
+local signal = signals.detect({
+  uri = uri,
+  args = args,
+  ua = ua,
+  method = method,
+  rate = rate,
+  tier = tier_prev,
+  turns = turns,
+  config = cfg,
+})
+
+local score = signal.score or 0
+local independent = signal.independent or 0
+local candidate = tier_prev
+
+if independent >= num(th.t1_min_signals, 2) and score >= num(th.t1_score, 2) and signal.strong then
+  candidate = math.max(candidate, 1)
+end
+if candidate >= 1 and signal.trap_probe and independent >= 2 and score >= num(th.t2_score, 3) then
+  candidate = math.max(candidate, 2)
+end
+if candidate >= 2
+    and independent >= num(th.t3_min_signals, 3)
+    and score >= num(th.t3_score, 6)
+    and turns >= num(th.t3_min_turns, 10) then
+  candidate = math.max(candidate, 3)
+end
+if candidate >= 3 and turns >= num(th.t4_min_turns, 16) then
+  candidate = math.max(candidate, 4)
+end
+
+if signal.trap_probe then
+  probe_count = cache:incr("probes:" .. actor_key, 1, 0, TTL) or (probe_count + 1)
+end
+
+local seed = cache:get("seed:" .. actor_key)
+if candidate >= 1 and not seed then
+  seed = world.select_seed(actor_key, seeds)
+  cache:set("seed:" .. actor_key, seed, TTL)
+end
+
+if candidate > tier_local then
+  cache:set("tier:" .. actor_key, candidate, TTL)
+end
+if candidate > ip_tier then
+  cache:set("iptier:" .. ip, candidate, TTL)
+end
+local first_seen = cache:get("first_seen:" .. actor_key)
+if not first_seen then
+  first_seen = ngx.time()
+  cache:set("first_seen:" .. actor_key, first_seen, TTL)
+end
+
+local TIERS = { "T0", "T1", "T2", "T3", "T4" }
 
 ngx.ctx.mirage = {
-  tier = tier,
+  allow = false,
+  tier = candidate,
+  tier_name = TIERS[candidate + 1] or "T0",
   score = score,
   independent = independent,
-  signals = s,
+  signals = signal,
   dry_run = dry_run,
   session_id = session_id,
+  actor_key = actor_key,
   seed = seed,
+  turns = turns,
+  probe_count = probe_count,
+  rate = rate,
   ip = ip,
   uri = uri,
-  ua = ua
+  method = method,
+  ua = ua,
+  args_clean = args_clean,
+  rotation_hint = candidate >= 2,
+  first_seen = first_seen,
+  ttl = TTL,
+  family = family,
+  language = language,
 }

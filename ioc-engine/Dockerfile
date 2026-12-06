@@ -1,10 +1,10 @@
-FROM golang:1.24-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ENV CGO_ENABLED=0
-RUN go build -o /out/miragegate-ioc ./cmd/miragegate-ioc
+RUN go build -trimpath -ldflags="-s -w" -o /out/miragegate-ioc ./cmd/miragegate-ioc
 
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /

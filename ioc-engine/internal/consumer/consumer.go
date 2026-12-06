@@ -1,9 +1,13 @@
+// Package consumer drains the Valkey ioc:events stream, persists IoCs, emits
+// OCSF findings and enqueues HMAC-signed state-transition webhooks.
 package consumer
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -13,91 +17,289 @@ import (
 	"miragegate/ioc-engine/internal/webhook"
 )
 
+const (
+	Stream = "ioc:events"
+	Group  = "ioc-engine"
+)
+
 type Event struct {
-	Tier      string `json:"tier"`
-	SessionID string `json:"session_id"`
-	Seed      string `json:"seed"`
-	IP        string `json:"ip"`
-	URI       string `json:"uri"`
+	Tier         string `json:"tier"`
+	TierNum      int    `json:"tier_num"`
+	Score        int    `json:"score"`
+	Independent  int    `json:"independent"`
+	Signals      string `json:"signals"`
+	SessionID    string `json:"session_id"`
+	ActorKey     string `json:"actor_key"`
+	Seed         string `json:"seed"`
+	IP           string `json:"ip"`
+	URI          string `json:"uri"`
+	Method       string `json:"method"`
+	UA           string `json:"ua"`
+	Args         string `json:"args"`
+	RotationHint bool   `json:"rotation_hint"`
+	Status       int    `json:"status"`
+	TS           int64  `json:"ts"`
 }
 
 type Service struct {
-	Redis    *redis.Client
-	Store    *store.Store
-	Writer   *ocsf.Writer
-	Webhook  *webhook.Sender
-	Targets  []string
-	Cooldown time.Duration
+	Redis        *redis.Client
+	Store        *store.Store
+	Writer       *ocsf.Writer
+	Targets      []string
+	Cooldown     time.Duration
+	ConsumerName string
+	Logger       *log.Logger
+	OCSFWindow   time.Duration
+	Now          func() time.Time
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) logf(format string, args ...any) {
+	if s.Logger != nil {
+		s.Logger.Printf(format, args...)
+	}
+}
+
+func (s *Service) consumerName() string {
+	if s.ConsumerName != "" {
+		return s.ConsumerName
+	}
+	return "consumer-1"
 }
 
 func (s *Service) Run(ctx context.Context) {
-	_ = s.Redis.XGroupCreateMkStream(ctx, "ioc:events", "ioc-engine", "$").Err()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
+	if err := s.ensureGroup(ctx); err != nil {
+		return
+	}
+	for ctx.Err() == nil {
 		res, err := s.Redis.XReadGroup(ctx, &redis.XReadGroupArgs{
-			Group:    "ioc-engine",
-			Consumer: "consumer-1",
-			Streams:  []string{"ioc:events", ">"},
-			Count:    20,
+			Group:    Group,
+			Consumer: s.consumerName(),
+			Streams:  []string{Stream, ">"},
+			Count:    50,
 			Block:    2 * time.Second,
 		}).Result()
 		if err == redis.Nil {
 			continue
 		}
 		if err != nil {
-			log.Printf("xreadgroup error: %v", err)
-			time.Sleep(time.Second)
-			continue
+			if ctx.Err() != nil {
+				return
+			}
+			s.logf("xreadgroup error: %v", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+				continue
+			}
 		}
 		for _, stream := range res {
 			for _, msg := range stream.Messages {
-				raw, _ := msg.Values["payload"].(string)
-				var ev Event
-				if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-					_ = s.Redis.XAck(ctx, "ioc:events", "ioc-engine", msg.ID).Err()
-					continue
-				}
-				if ip, ok := sanitize.CleanIP(ev.IP); ok {
-					now := time.Now().UTC()
-					tier := sanitize.CleanText(ev.Tier, 8)
-					i := store.IOC{
-						IP:        ip,
-						Tier:      tier,
-						FirstSeen: now,
-						LastSeen:  now,
-						Active:    tier == "T3" || tier == "T4",
-						Seed:      sanitize.CleanText(ev.Seed, 32),
-					}
-					_ = s.Store.UpsertIOC(ctx, i)
-					_ = s.Writer.Emit(ip, tier, sanitize.CleanText(ev.URI, 256))
-					if tier == "T3" || tier == "T4" {
-						last, ok, _ := s.Store.LastWebhookAt(ctx, ip)
-						if !ok || now.Sub(last) >= s.Cooldown {
-							payload := map[string]any{
-								"ip":   ip,
-								"tier": tier,
-								"uri":  sanitize.CleanText(ev.URI, 256),
-							}
-							delivered := false
-							for _, t := range s.Targets {
-								if err := s.Webhook.Send(ctx, t, payload); err != nil {
-									log.Printf("webhook send failed target=%s err=%v", t, err)
-									continue
-								}
-								delivered = true
-							}
-							if delivered {
-								_ = s.Store.RecordWebhook(ctx, ip, tier, now)
-							}
-						}
-					}
-				}
-				_ = s.Redis.XAck(ctx, "ioc:events", "ioc-engine", msg.ID).Err()
+				s.processMessage(ctx, msg)
 			}
 		}
+	}
+}
+
+func (s *Service) ensureGroup(ctx context.Context) error {
+	backoff := time.Second
+	for {
+		err := s.Redis.XGroupCreateMkStream(ctx, Stream, Group, "0").Err()
+		if err == nil || strings.Contains(err.Error(), "BUSYGROUP") {
+			return nil
+		}
+		s.logf("xgroup create failed (retrying): %v", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		if backoff < 10*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func (s *Service) processMessage(ctx context.Context, msg redis.XMessage) {
+	defer func() {
+		if err := s.Redis.XAck(context.WithoutCancel(ctx), Stream, Group, msg.ID).Err(); err != nil {
+			s.logf("xack failed for %s: %v", msg.ID, err)
+		}
+	}()
+	raw, ok := msg.Values["payload"].(string)
+	if !ok || raw == "" {
+		return
+	}
+	var ev Event
+	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+		s.logf("dropping malformed event %s: %v", msg.ID, err)
+		return
+	}
+	if err := s.Handle(ctx, ev); err != nil {
+		s.logf("event handling failed for %s: %v", msg.ID, err)
+	}
+}
+
+func (s *Service) Handle(ctx context.Context, ev Event) error {
+	ip, ok := sanitize.CleanIP(ev.IP)
+	if !ok {
+		return nil
+	}
+	tier, ok := sanitize.CleanTier(ev.Tier)
+	if !ok {
+		return nil
+	}
+	now := s.now()
+	prev, found, err := s.Store.GetIOC(ctx, ip)
+	if err != nil {
+		return err
+	}
+	prevTier := ""
+	firstSeen := now
+	if found {
+		prevTier = prev.Tier
+		firstSeen = prev.FirstSeen
+	}
+
+	// Defence in depth: tier escalation is monotonic even if an edge bug or a
+	// replayed event reports a lower tier.
+	effective := tier
+	if store.TierRank(prevTier) > store.TierRank(tier) {
+		effective = prevTier
+	}
+	rank := store.TierRank(effective)
+
+	ioc := store.IOC{
+		IP:           ip,
+		ActorKey:     sanitize.CleanSessionID(ev.ActorKey),
+		Tier:         effective,
+		PreviousTier: prevTier,
+		FirstSeen:    firstSeen,
+		LastSeen:     now,
+		Active:       rank >= 3,
+		Seed:         sanitize.CleanText(ev.Seed, 32),
+		SessionID:    sanitize.CleanSessionID(ev.SessionID),
+		Signals:      sanitize.CleanText(ev.Signals, 128),
+		URI:          sanitize.CleanText(ev.URI, 256),
+		Confidence:   confidence(effective),
+		RotationHint: ev.RotationHint || rank >= 2,
+	}
+	if err := s.Store.UpsertIOC(ctx, ioc); err != nil {
+		return fmt.Errorf("upsert ioc: %w", err)
+	}
+
+	if rank >= 1 && s.Writer != nil {
+		window := s.OCSFWindow
+		if window <= 0 {
+			window = time.Hour
+		}
+		key := fmt.Sprintf("%s|%s|%d", ip, effective, now.Unix()/3600)
+		first, err := s.Store.MarkFinding(ctx, key, window, now)
+		if err != nil {
+			s.logf("finding dedupe failed: %v", err)
+		} else if first {
+			if _, err := s.Writer.Emit(ocsf.Finding{
+				IP:           ip,
+				Tier:         effective,
+				URI:          ioc.URI,
+				ActorKey:     ioc.ActorKey,
+				SessionID:    ioc.SessionID,
+				Seed:         ioc.Seed,
+				Signals:      ioc.Signals,
+				Score:        ev.Score,
+				RotationHint: ioc.RotationHint,
+			}); err != nil {
+				s.logf("ocsf emit failed: %v", err)
+			}
+		}
+	}
+
+	for _, label := range planWebhooks(prevTier, effective) {
+		if s.Cooldown > 0 {
+			last, ok, err := s.Store.LastWebhookAt(ctx, ip, label)
+			if err != nil {
+				s.logf("webhook cooldown lookup failed: %v", err)
+				continue
+			}
+			if ok && now.Sub(last) < s.Cooldown {
+				continue
+			}
+		}
+		payload := webhook.Payload{
+			Event:        "miragegate.state_transition",
+			IP:           ip,
+			Tier:         effective,
+			PreviousTier: prevTier,
+			SessionID:    ioc.SessionID,
+			Seed:         ioc.Seed,
+			URI:          ioc.URI,
+			Signals:      ioc.Signals,
+			Score:        ev.Score,
+			RotationHint: ioc.RotationHint,
+			Timestamp:    now.Unix(),
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		enqueued := 0
+		for _, target := range s.Targets {
+			if err := s.Store.EnqueueWebhook(ctx, store.WebhookJob{
+				IP:           ip,
+				Tier:         label,
+				PreviousTier: prevTier,
+				Target:       target,
+				Payload:      string(body),
+				NextAttempt:  now,
+			}); err != nil {
+				s.logf("enqueue webhook failed target=%s: %v", target, err)
+				continue
+			}
+			enqueued++
+		}
+		if enqueued > 0 {
+			if err := s.Store.RecordWebhook(ctx, ip, label, now); err != nil {
+				s.logf("record webhook failed: %v", err)
+			}
+		}
+	}
+	return nil
+}
+
+// planWebhooks returns the transition labels that must fire for a tier move.
+func planWebhooks(prevTier, newTier string) []string {
+	prevRank := store.TierRank(prevTier)
+	rank := store.TierRank(newTier)
+	if rank < 0 {
+		return nil
+	}
+	if prevRank < 4 && rank >= 4 {
+		return []string{"T4"}
+	}
+	if prevRank < 3 && rank >= 3 {
+		return []string{"T3"}
+	}
+	return nil
+}
+
+func confidence(tier string) int {
+	switch tier {
+	case "T4":
+		return 95
+	case "T3":
+		return 75
+	case "T2":
+		return 50
+	case "T1":
+		return 30
+	default:
+		return 10
 	}
 }

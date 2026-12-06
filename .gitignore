@@ -1,5 +1,8 @@
 .env
 configs/valkey.acl
+configs/edge-config.json
+configs/miragegate.yaml
+certs/
 models/*.gguf
 worlds/
 __pycache__/

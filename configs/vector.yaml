@@ -1,33 +1,111 @@
 data_dir: /var/lib/vector
-
+# OCSF v1.10.0 Detection Finding router. Disk-buffered sinks for production
+# SIEMs are provided disabled; enable exactly one and set the token env var.
 sources:
   ocsf_file:
     type: file
     include:
       - /var/log/miragegate/ocsf-findings.ndjson
     read_from: beginning
+    ignore_checkpoints: false
 
 transforms:
-  parse_ocsf:
+  validate_ocsf:
     type: remap
     inputs: ["ocsf_file"]
     source: |
-      . = parse_json!(.message)
+      parsed, err = parse_json(.message)
+      if err != null {
+        log("dropping malformed OCSF line: " + err, level: "warn")
+        abort
+      }
+      . = parsed
+      uid, uid_err = to_int(.class_uid)
+      if uid_err != null || uid != 2004 {
+        log("dropping non-Detection-Finding event", level: "warn")
+        abort
+      }
       .ingested_at = now()
+      .event_source = "miragegate-edge"
 
 sinks:
   console:
     type: console
-    inputs: ["parse_ocsf"]
+    inputs: ["validate_ocsf"]
     target: stdout
     encoding:
       codec: json
 
+  # --- Splunk HEC (enable by uncommenting and setting SPLUNK_HEC_TOKEN) -----
   # splunk_hec:
   #   type: splunk_hec_logs
-  #   inputs: ["parse_ocsf"]
+  #   inputs: ["validate_ocsf"]
   #   endpoint: "https://splunk.example:8088"
-  #   token: "${SPLUNK_HEC_TOKEN}"
+  #   default_token: "${SPLUNK_HEC_TOKEN}"
+  #   index: "miragegate"
+  #   sourcetype: "_json"
+  #   buffering:
+  #     type: disk
+  #     max_size: 536870912
+
+  # --- Elasticsearch / OpenSearch ------------------------------------------
+  # elasticsearch:
+  #   type: elasticsearch
+  #   inputs: ["validate_ocsf"]
+  #   endpoints: ["https://elastic.example:9200"]
+  #   bulk:
+  #     index: "miragegate-%Y.%m.%d"
+  #   auth:
+  #     strategy: basic
+  #     user: "${ELASTIC_USER}"
+  #     password: "${ELASTIC_PASSWORD}"
+  #   tls:
+  #     verify_certificate: true
+  #   buffering:
+  #     type: disk
+  #     max_size: 536870912
+
+  # --- Azure Sentinel (Logs Ingestion API via HTTP) -------------------------
+  # sentinel:
+  #   type: http
+  #   inputs: ["validate_ocsf"]
+  #   uri: "https://${AZURE_DCE}.ingest.monitor.azure.com/dataCollectionRules/${AZURE_DCR}/streams/Custom-MirageGate_CL?api-version=2023-01-01"
+  #   method: post
+  #   auth:
+  #     strategy: bearer
+  #     token: "${AZURE_TOKEN}"
+  #   encoding:
+  #     codec: json
+  #   framing:
+  #     method: newline_delimited
+  #   buffering:
+  #     type: disk
+  #     max_size: 536870912
+
+  # --- Google Chronicle (Unstructured Logs Ingestion) -----------------------
+  # chronicle:
+  #   type: http
+  #   inputs: ["validate_ocsf"]
+  #   uri: "https://malachiteingestion-pa.googleapis.com/v2/unstructuredlogentries:batchCreate"
+  #   method: post
+  #   auth:
+  #     strategy: bearer
+  #     token: "${CHRONICLE_TOKEN}"
+  #   encoding:
+  #     codec: json
+  #   framing:
+  #     method: newline_delimited
+  #   buffering:
+  #     type: disk
+  #     max_size: 536870912
+
+  # --- Generic OTLP collector ----------------------------------------------
+  # otlp:
+  #   type: opentelemetry_logs
+  #   inputs: ["validate_ocsf"]
+  #   endpoint: "https://otel.example:4317"
+  #   protocol:
+  #     type: grpc
   #   buffering:
   #     type: disk
   #     max_size: 536870912
