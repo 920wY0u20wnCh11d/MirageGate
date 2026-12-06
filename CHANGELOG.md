@@ -14,6 +14,8 @@ Initial implementation of the design described in [design.md](design.md).
 - One-command `make setup`, non-destructive `make recreate`, `make info`,
   configurable `TLS_HOSTNAME` / `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT`, and a
   dedicated-hostname integration guide that keeps full T0-T4 capability.
+- Traditional Chinese (`README.zh-TW.md`) and Simplified Chinese
+  (`README.zh-CN.md`) operator guides with a language switcher.
 - Edge T0–T4 state machine with multi-signal escalation, stable actor identity,
   IP-level tier floor, locked shadow worlds, deterministic T2 dead ends,
   T1/T3 tarpits, T4 `ngx.exit(444)`, TLS 8443 and asynchronous Valkey

@@ -2,6 +2,8 @@
 
 **Adaptive HTTP/API deception perimeter for autonomous AI penetration-testing agents.**
 
+[English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
+
 MirageGate is an Apache-2.0, self-hosted, closed-loop deception stack. It steers
 suspicious recon into deterministic, pre-baked shadow worlds, burns the
 attacker's reasoning turns and API budget with chained traps and tarpits,
@@ -698,6 +700,8 @@ invariants:
 - [docs/INTEGRATION.md](docs/INTEGRATION.md) — dedicated hostname, Nginx, client IP
 - [docs/DECISIONS.md](docs/DECISIONS.md) — design-review resolutions and exact policies
 - [docs/VERIFICATION.md](docs/VERIFICATION.md) — executed tests and benchmark evidence
+- [繁體中文 README](README.zh-TW.md)
+- [简体中文 README](README.zh-CN.md)
 - [design.md](design.md) — original blueprint
 - [citique.md](citique.md) — pre-build critique addressed by the implementation
 
