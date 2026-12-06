@@ -45,9 +45,24 @@ containerized baker installs it itself. Pulling base images the first time can
 exceed 60 seconds; subsequent runs are fast.
 
 ```sh
+make setup     # one command: init + bake + up + URLs/DNS instructions
+```
+
+`make setup` resets containers and volumes, generates secrets, bakes four
+shadow worlds, starts the stack in dry-run mode and prints the decoy URL and
+the single DNS record to create. Manual equivalent:
+
+```sh
 make init      # secrets, Valkey ACL, rendered edge config, self-signed TLS cert
 make bake      # air-gapped deterministic baker -> worlds/seed_01..04
 make up        # hardened four-container live stack (dry-run=true)
+make info      # print URLs and next integration step
+```
+
+To expose it directly on a real decoy hostname and port 443:
+
+```sh
+TLS_HOSTNAME=deception.example.com EDGE_BIND_IP=10.30.0.20 EDGE_HTTPS_PORT=443 make setup
 ```
 
 Health checks:
@@ -57,6 +72,10 @@ curl -s http://127.0.0.1:8080/healthz        # edge
 curl -s http://127.0.0.1:9090/healthz        # ioc-engine (loopback)
 curl -sk https://127.0.0.1:8443/healthz      # TLS decoy listener
 ```
+
+The examples use the default host ports. If you set `EDGE_HTTP_PORT` or
+`EDGE_HTTPS_PORT` in `.env`, substitute those values; `make info` prints the
+effective URLs.
 
 To run the full containment suite (dry-run off, local mock webhook receiver,
 static-IP allowlist probe):
@@ -134,6 +153,7 @@ configs/                  read-only runtime config, Valkey conf/ACL, Vector
 edge/                     OpenResty config, Dockerfile, Lua modules
 ioc-engine/               Go service, SQLite store, API, webhooks, OCSF
 baker/                    world generator, JSON schema, templates
+deploy/                   Nginx integration example (dedicated decoy host)
 siem-rules/               Sigma rule + SIEM correlation queries
 scripts/                  init, bake, compose wrapper, firewall, isolation, lint
 tests/                    Go/Python unit tests, full E2E, benchmark
@@ -225,16 +245,18 @@ Verify in your receiver with constant-time comparison; reject stale timestamps.
 ```sh
 make logs                 # follow all live logs
 make down                 # stop and delete volumes
-make init                 # rotate secrets/ACL/cert; recreate the stack afterwards
+make init                 # rotate secrets/ACL/cert; then make recreate
 make bake                 # deterministic worlds
 make bake-slm             # llama.cpp slot filling (mount ./models/*.gguf)
 make verify-isolation     # runtime boundary checks
 make benchmark            # RAM/CPU/latency measurement
 ```
 
-**TLS:** `make init` creates a self-signed decoy certificate for 8443.
-Replace `certs/tls.crt`/`tls.key` and re-run `make down && make up` for a
-real certificate. The private key stays 0600 on the host; the volume bootstrap
+**TLS:** `make init` creates a self-signed decoy certificate covering
+`TLS_HOSTNAME` (default `miragegate.invalid`). Set `TLS_HOSTNAME` and
+`EDGE_HTTPS_PORT=443` in `.env` for a direct decoy hostname. Replace
+`certs/tls.crt`/`tls.key` with a real matching certificate and run
+`make recreate`; re-run `make init` if the hostname changed. The private key stays 0600 on the host; the volume bootstrap
 copies it to a 0400 file owned by UID 10001.
 
 **Host firewall:** on a Linux DMZ host, apply the egress lock after the stack
@@ -268,6 +290,7 @@ Current verification evidence: [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — component/data-flow/state-machine detail
 - [SECURITY.md](SECURITY.md) — threat model, hardening and limitations
+- [docs/INTEGRATION.md](docs/INTEGRATION.md) — dedicated hostname quickstart, Nginx, client IP
 - [docs/DECISIONS.md](docs/DECISIONS.md) — design-review resolutions and exact policies
 - [design.md](design.md) — original blueprint
 - [citique.md](citique.md) — pre-build critique addressed by the implementation

@@ -20,6 +20,10 @@ distroless static nonroot, golang 1.27-alpine, Python 3.13-slim-trixie.
 | `openresty -t` (edge image) | PASS — syntax ok |
 | `docker compose ... config -q` (base, e2e, baker) | PASS |
 | `sh -n scripts/*.sh` | PASS |
+| `make setup` (fresh stack, default ports) | PASS — stack healthy; summary printed |
+| `make info` | PASS — effective URLs, DNS step, dry-run state |
+| `make init && make recreate` | PASS — new secrets/cert applied, data volumes kept |
+| `TLS_HOSTNAME=deception.example.com make init` | PASS — cert regenerated; `openssl -checkhost` succeeds |
 
 ## 2. Container E2E (`make e2e`)
 
@@ -36,7 +40,7 @@ PASS  single canary stays T0 for 172.30.10.1 with no tarpit
 PASS  T0 emits no webhook
 PASS  T0 decoy page has a normal-DOM human exit link
 PASS  sitemap.xml contains zero decoy routes
-PASS  multi-signal request escalates to T1 with slow-drip (0.693s)
+PASS  multi-signal request escalates to T1 with slow-drip (0.287s)
 PASS  UA/cookie reset remains at T1 (IP tier floor)
 PASS  T2 consistency probes return identical locked ledger (seed=seed_04)
 PASS  reasoning-turn budget escalates to T3 with heavy tarpit (2.402s)

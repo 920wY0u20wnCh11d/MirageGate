@@ -81,8 +81,8 @@ this by name and by IP.
   never needs to be readable by the container UID.
 - ioc-engine refuses to start if `IOC_API_BEARER_TOKEN`,
   `WEBHOOK_HMAC_SECRET` or `IOC_VALKEY_PASS` is missing/short/placeholder.
-- Rotating secrets requires `make down && make up`; running `make init`
-  against a live stack invalidates clients.
+- Rotating secrets: run `make init` then `make recreate` (data volumes kept).
+  Running `make init` against a live stack invalidates clients until recreate.
 - The 8443 certificate is self-signed and explicitly a decoy. Replace it for
   production and keep the private key 0600.
 

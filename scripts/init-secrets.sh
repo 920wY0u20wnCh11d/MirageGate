@@ -49,6 +49,30 @@ set_kv IOC_API_BEARER_TOKEN "$API_TOKEN"
 set_kv WEBHOOK_HMAC_SECRET "$HMAC_SECRET"
 set_kv MIRAGE_SESSION_SALT "$SESSION_SALT"
 
+# Hostname and host-port overrides are persisted so compose and the setup
+# summary always read the same values. Environment wins over .env.
+if [ -n "${EDGE_BIND_IP:-}" ]; then
+  set_kv EDGE_BIND_IP "$EDGE_BIND_IP"
+fi
+if [ -n "${MGMT_BIND_IP:-}" ]; then
+  set_kv MGMT_BIND_IP "$MGMT_BIND_IP"
+fi
+if [ -n "${EDGE_HTTP_PORT:-}" ]; then
+  set_kv EDGE_HTTP_PORT "$EDGE_HTTP_PORT"
+elif ! grep -q '^EDGE_HTTP_PORT=' "$ENV_FILE"; then
+  set_kv EDGE_HTTP_PORT 8080
+fi
+if [ -n "${EDGE_HTTPS_PORT:-}" ]; then
+  set_kv EDGE_HTTPS_PORT "$EDGE_HTTPS_PORT"
+elif ! grep -q '^EDGE_HTTPS_PORT=' "$ENV_FILE"; then
+  set_kv EDGE_HTTPS_PORT 8443
+fi
+
+ENV_TLS_HOSTNAME="$(grep -m1 '^TLS_HOSTNAME=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+TLS_HOSTNAME="${TLS_HOSTNAME:-$ENV_TLS_HOSTNAME}"
+TLS_HOSTNAME="${TLS_HOSTNAME:-miragegate.invalid}"
+set_kv TLS_HOSTNAME "$TLS_HOSTNAME"
+
 # Render the least-privilege ACL. Only alphanumeric secrets are substituted.
 umask 077
 # Valkey ACL files do not support comments; strip comments and blank lines.
@@ -70,18 +94,30 @@ else
   echo "WARNING: python3 not found; edge falls back to built-in defaults." >&2
 fi
 
-# Self-signed decoy TLS certificate. Replace with your own in production and
-# keep certs/ out of version control.
+# Self-signed decoy TLS certificate. Regenerate only when missing or when the
+# current certificate does not cover TLS_HOSTNAME. A real operator-supplied
+# certificate that matches the hostname is left untouched.
 if [ ! -f "$CERT_DIR/tls.crt" ] || [ ! -f "$CERT_DIR/tls.key" ]; then
+  NEED_CERT=1
+elif ! command -v openssl >/dev/null 2>&1; then
+  NEED_CERT=0
+elif ! openssl x509 -in "$CERT_DIR/tls.crt" -noout -checkhost "$TLS_HOSTNAME" >/dev/null 2>&1; then
+  echo "TLS certificate does not cover $TLS_HOSTNAME; regenerating self-signed cert." >&2
+  NEED_CERT=1
+else
+  NEED_CERT=0
+fi
+
+if [ "$NEED_CERT" -eq 1 ]; then
   if command -v openssl >/dev/null 2>&1; then
     openssl req -x509 -newkey rsa:2048 -sha256 -days 825 -nodes \
       -keyout "$CERT_DIR/tls.key" -out "$CERT_DIR/tls.crt" \
-      -subj "/CN=miragegate.invalid" \
-      -addext "subjectAltName=DNS:miragegate.invalid,DNS:localhost,IP:127.0.0.1" \
+      -subj "/CN=$TLS_HOSTNAME" \
+      -addext "subjectAltName=DNS:$TLS_HOSTNAME,DNS:localhost,IP:127.0.0.1" \
       >/dev/null 2>&1 || \
     openssl req -x509 -newkey rsa:2048 -sha256 -days 825 -nodes \
       -keyout "$CERT_DIR/tls.key" -out "$CERT_DIR/tls.crt" \
-      -subj "/CN=miragegate.invalid" >/dev/null 2>&1
+      -subj "/CN=$TLS_HOSTNAME" >/dev/null 2>&1
     chmod 0644 "$CERT_DIR/tls.crt"
     chmod 0600 "$CERT_DIR/tls.key"
   else
@@ -100,4 +136,11 @@ for f in "$ROOT_DIR/configs/valkey.conf" "$ROOT_DIR/configs/vector.yaml" \
   fi
 done
 
+EFFECTIVE_BIND="$(grep -m1 '^EDGE_BIND_IP=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+EFFECTIVE_HTTPS_PORT="$(grep -m1 '^EDGE_HTTPS_PORT=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+EFFECTIVE_BIND="${EFFECTIVE_BIND:-0.0.0.0}"
+EFFECTIVE_HTTPS_PORT="${EFFECTIVE_HTTPS_PORT:-8443}"
+
 printf 'Initialized .env, configs/valkey.acl, configs/edge-config.json and %s/tls.{crt,key}\n' "$CERT_DIR"
+printf 'Edge ingress: https://%s:%s (host bind %s)\n' \
+  "$TLS_HOSTNAME" "$EFFECTIVE_HTTPS_PORT" "$EFFECTIVE_BIND"

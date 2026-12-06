@@ -3,13 +3,16 @@ COMPOSE := ./scripts/compose.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help init bake bake-slm up up-e2e down logs test test-go test-python test-lua test-vector test-edge e2e verify-isolation firewall-apply firewall-check benchmark validate fmt clean
+.PHONY: help setup info init bake bake-slm up up-e2e recreate down logs test test-go test-python test-lua test-vector test-edge e2e verify-isolation firewall-apply firewall-check benchmark validate fmt clean
 
 help:
+	@echo "make setup            one-command fresh install (init + bake + up + URL)"
+	@echo "make info             print decoy URL and next integration steps"
 	@echo "make init             generate secrets, TLS cert, rendered configs"
 	@echo "make bake             build and run the deterministic air-gapped baker"
 	@echo "make bake-slm         bake with llama.cpp slot filling (profile slm)"
 	@echo "make up               build and start the hardened live stack"
+	@echo "make recreate         apply config/secret changes, keep data volumes"
 	@echo "make up-e2e           start the stack with E2E overrides (dry-run off)"
 	@echo "make e2e              run the full T0-T4 + feed + webhook test suite"
 	@echo "make test             Go, Python, Lua, Vector and nginx checks"
@@ -21,6 +24,19 @@ help:
 
 init:
 	./scripts/init-secrets.sh
+
+# Destructive convenience path: resets containers/volumes, then creates a
+# fully working stack with the current .env (or inline env overrides).
+setup:
+	@echo "==> Fresh MirageGate setup (containers and volumes are reset)"
+	$(COMPOSE) -f compose.yaml down -v --remove-orphans >/dev/null 2>&1 || true
+	./scripts/init-secrets.sh
+	./scripts/bake.sh deterministic
+	$(COMPOSE) -f compose.yaml up -d --build
+	@./scripts/integration-info.sh
+
+info:
+	./scripts/integration-info.sh
 
 check-init:
 	@test -f .env || (echo "missing .env: run 'make init' first" >&2; exit 1)
@@ -37,6 +53,11 @@ bake-slm: check-init
 
 up: check-init check-worlds
 	$(COMPOSE) -f compose.yaml up -d --build
+
+# Recreate live containers with current config/secrets while keeping named
+# data volumes. Use this after "make init" or policy/cert changes.
+recreate: check-init
+	$(COMPOSE) -f compose.yaml up -d --force-recreate --build
 
 up-e2e: check-init check-worlds
 	MIRAGE_DRY_RUN=false $(E2E_COMPOSE) up -d --build

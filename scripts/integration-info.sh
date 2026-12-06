@@ -1,0 +1,66 @@
+#!/bin/sh
+# Post-setup summary: decoy URL, local checks and the one DNS step needed.
+# Never prints generated secrets.
+set -eu
+
+ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ENV_FILE="$ROOT_DIR/.env"
+
+get_env() {
+  if [ -f "$ENV_FILE" ]; then
+    grep -m1 "^$1=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true
+  fi
+}
+
+BIND="${EDGE_BIND_IP:-$(get_env EDGE_BIND_IP)}"
+BIND="${BIND:-0.0.0.0}"
+HTTP_PORT="${EDGE_HTTP_PORT:-$(get_env EDGE_HTTP_PORT)}"
+HTTP_PORT="${HTTP_PORT:-8080}"
+HTTPS_PORT="${EDGE_HTTPS_PORT:-$(get_env EDGE_HTTPS_PORT)}"
+HTTPS_PORT="${HTTPS_PORT:-8443}"
+HOST="${TLS_HOSTNAME:-$(get_env TLS_HOSTNAME)}"
+HOST="${HOST:-miragegate.invalid}"
+DRY_RUN="${MIRAGE_DRY_RUN:-$(get_env MIRAGE_DRY_RUN)}"
+DRY_RUN="${DRY_RUN:-true}"
+
+# Wait briefly for the edge health endpoint (setup may still be starting).
+i=0
+while [ "$i" -lt 30 ]; do
+  if curl -fsS -m 1 "http://127.0.0.1:$HTTP_PORT/healthz" >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+
+https_suffix=""
+if [ "$HTTPS_PORT" != "443" ]; then
+  https_suffix=":$HTTPS_PORT"
+fi
+http_suffix=""
+if [ "$HTTP_PORT" != "80" ]; then
+  http_suffix=":$HTTP_PORT"
+fi
+
+printf '\nMirageGate setup complete.\n\n'
+printf '  Decoy URL      : https://%s%s\n' "$HOST" "$https_suffix"
+printf '  Local HTTPS    : https://127.0.0.1:%s/healthz   (curl -k)\n' "$HTTPS_PORT"
+printf '  Local HTTP     : http://127.0.0.1%s\n' "$http_suffix"
+printf '  Management API : http://127.0.0.1:9090/healthz\n'
+printf '  Edge bind      : %s\n' "$BIND"
+printf '  Dry-run        : %s' "$DRY_RUN"
+if [ "$DRY_RUN" = "true" ]; then
+  printf '  (scoring/telemetry only; no tarpit or 444)\n'
+else
+  printf '  (containment enabled)\n'
+fi
+printf '\nNext steps:\n'
+printf '  1. Point an A/AAAA record for %s at the DMZ host IP.\n' "$HOST"
+printf '  2. Verify: curl -k https://%s%s/healthz\n' "$HOST" "$https_suffix"
+printf '  3. Read docs/INTEGRATION.md for reverse-proxy and client-IP setup.\n'
+case "$HOST" in
+  *.invalid)
+    printf '\nNOTE: TLS_HOSTNAME is still %s. Set a DNS name you control and run\n' "$HOST"
+    printf '      make setup again (or edit .env and run make init && make recreate).\n'
+    ;;
+esac
