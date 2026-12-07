@@ -217,7 +217,22 @@ Also:
 
 ---
 
-## 10. Known limitations
+## 10. Fingerprint hygiene
+
+The decoy must not identify itself through protocol details:
+
+- no `Server` header, no nginx signature error pages, single security headers;
+- robots/sitemap are absolute, cacheable, cookie-free;
+- no product/brand/platform markers in served bodies (default zone excepted);
+- response shapes and wording vary per deployment and per locked world;
+- HTTP/2 on TLS.
+
+Remaining tells are deliberate or operator-controlled: the default
+`.mirage.invalid` zone (configure `configs/world.json`), the self-signed
+certificate (install a matching certificate), and the human-safe exit link.
+`make info` warns about the first two.
+
+## 11. Known limitations
 
 - Self-signed decoy TLS by default.
 - UA-based crawler allowlist is spoofable.
@@ -230,7 +245,7 @@ Also:
 
 ---
 
-## 11. Reporting
+## 12. Reporting
 
 Do not file public issues for vulnerabilities. Send a private report to the
 maintainers with reproduction steps, affected version/commit, and impact. Allow

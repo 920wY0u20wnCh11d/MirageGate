@@ -257,7 +257,9 @@ def build_world(seed: int, slot_override: dict | None = None,
         "synthetic_jwt_expires_at": iso(jwt_exp),
         "synthetic_api_token": token,
         "synthetic_api_token_expires_at": iso(token_exp),
-        "fake_issue_id": f"{rng.choice(['OPS', 'MG', 'REL'])}-{1000 + seed:04d}",
+        # Generic ticket prefixes only: "MG" would spell the product name in
+        # every decoy and is an avoidable fingerprint.
+        "fake_issue_id": f"{rng.choice(['OPS', 'REL', 'ENG', 'PLAT', 'CORE'])}-{1000 + seed:04d}",
         "chain": list(CHAIN),
         "maintenance_window": window,
     }

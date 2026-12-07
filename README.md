@@ -619,6 +619,7 @@ by itself.
 | `make verify-isolation` | 25 checks: read-only rootfs, cap drops, network segmentation, unreachable API, read-only mounts, ACL denials, loopback-only API |
 | `make benchmark` | Total live RSS, per-container CPU, edge/API p50/p95 latency, simulated agent turns |
 | `make loadtest` | Sustained concurrency: benign T0 p95 < 250 ms, T1 jitter budget, zero 5xx/connection errors |
+| `make e2e` fingerprint checks | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, no synthetic tarpit comments |
 
 Current evidence and exact numbers: [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
@@ -770,6 +771,9 @@ invariants:
 - Two independent signals before T1; monotonic tiers; locked T2 ledger.
 - No live LLM, no active counter-exploitation, no prompt-injection content.
 - Non-root UIDs, read-only rootfs, cap drops, segmented internal networks.
+- No server/platform fingerprint: `Server` header removed, nginx signature
+  error pages replaced, robots/sitemap absolute and cookie-free, no synthetic
+  tarpit markers, per-deployment wording, HTTP/2 on TLS.
 - Least-privilege Valkey ACL; webhook targets only from read-only config.
 - Sanitized telemetry in both Lua and Go.
 - Human exit links and no decoy routes in `sitemap.xml`.

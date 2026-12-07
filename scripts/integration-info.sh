@@ -64,3 +64,23 @@ case "$HOST" in
     printf '      make setup again (or edit .env and run make init && make recreate).\n'
     ;;
 esac
+
+# Deception-fingerprint warnings: the remaining tells an operator controls
+# (see docs/DECISIONS.md section 18).
+WORLD_CFG="$ROOT_DIR/configs/world.json"
+WORLD_DOMAIN=""
+if [ -f "$WORLD_CFG" ]; then
+  WORLD_DOMAIN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("domain") or "")' "$WORLD_CFG" 2>/dev/null || true)
+fi
+if [ -z "$WORLD_DOMAIN" ]; then
+  printf '\nFINGERPRINT: worlds still use the reserved .mirage.invalid zone.\n'
+  printf '      Set "domain" (a domain you own) and "organization" in\n'
+  printf '      configs/world.json, then run make bake && make recreate.\n'
+fi
+case "$HOST" in
+  *.invalid|"")
+    printf 'FINGERPRINT: the TLS certificate is a self-signed decoy for %s.\n' "${HOST:-<unset>}"
+    printf '      Replace certs/tls.crt|tls.key with a certificate for the decoy\n'
+    printf '      hostname and run make recreate.\n'
+    ;;
+esac

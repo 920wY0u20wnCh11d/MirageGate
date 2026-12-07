@@ -135,19 +135,24 @@ local language = lang_family(ngx.var.http_accept_language)
 local actor_key = ngx.md5(salt .. "|actor|" .. ip .. "|" .. family .. "|" .. language)
 
 local session_id = ngx.var.cookie_sid
+-- Crawler endpoints do not set cookies on real servers; issuing one from
+-- robots.txt/sitemap.xml is a tell.
+local bot_endpoint = route == "/robots.txt" or route == "/sitemap.xml"
 -- Lua patterns have no {n} repetition: validate length + hex class explicitly.
 if not session_id or #session_id ~= 32 or not session_id:match("^%x+$") then
   -- Opaque per-session value; identity and tiering stay keyed to actor_key.
   session_id = ngx.md5(salt .. "|sid|" .. actor_key .. "|" .. tostring(ngx.now())
       .. "|" .. tostring(ngx.worker.pid()) .. "|" .. tostring(ngx.var.request_id)
       .. "|" .. tostring(math.random()))
-  -- Cookie scoped to the decoy prefix: in path mode it never leaks to (or
-  -- collides with) production cookies on the same hostname.
-  local cookie = "sid=" .. session_id .. "; Path=" .. base_path .. "; HttpOnly; SameSite=Lax"
-  if ngx.var.scheme == "https" then
-    cookie = cookie .. "; Secure"
+  if not bot_endpoint then
+    -- Cookie scoped to the decoy prefix: in path mode it never leaks to (or
+    -- collides with) production cookies on the same hostname.
+    local cookie = "sid=" .. session_id .. "; Path=" .. base_path .. "; HttpOnly; SameSite=Lax"
+    if ngx.var.scheme == "https" then
+      cookie = cookie .. "; Secure"
+    end
+    ngx.header["Set-Cookie"] = cookie
   end
-  ngx.header["Set-Cookie"] = cookie
 end
 
 -- Hydrate from Valkey once per actor (bounded, fail-open) so an edge restart or

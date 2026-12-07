@@ -1,5 +1,32 @@
 # Verification Report
 
+## 2026-12-07 deception-fingerprint audit
+
+Live probing (headers, bodies, error pages, ALPN) plus suite re-runs:
+
+| Check | Before | After |
+| :--- | :--- | :--- |
+| `Server` header | `openresty` | absent |
+| nginx signature error pages (400/413/414/404) | `<center>openresty</center>` | plain bodies |
+| `X-Content-Type-Options` | duplicated | single |
+| `Set-Cookie` on robots/sitemap | present | absent |
+| robots `Sitemap:` / sitemap `<loc>` | relative (invalid) | absolute |
+| robots/sitemap caching + length | `no-store`, chunked | `max-age=300`, `Content-Length`, `ETag`, `Last-Modified` |
+| T3 tarpit markers | synthetic HTML comments | real body streamed in chunks |
+| T0 wording across deployments | identical | per-deployment variants |
+| TLS ALPN | none | `h2` |
+
+Re-verified: Go `vet`/`gofmt`/`test -race` (unchanged), 30 Python tests,
+78 Lua assertions, `make e2e` (26 checks incl. new fingerprint assertions),
+`make verify-isolation` (25), base-path E2E (15), benchmark + load test.
+
+Remaining, operator-controlled tells are documented in DECISIONS §18; `make
+info` warns when the default `.mirage.invalid` zone or the self-signed
+certificate is still in use.
+
+---
+
+
 ## 2026-12-07 world zone/branding (`configs/world.json`)
 
 | Command | Result |

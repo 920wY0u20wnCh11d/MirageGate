@@ -7,6 +7,16 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Deception-fingerprint audit and hardening** (see DECISIONS §18): removed
+  the `Server: openresty` header, replaced nginx signature error pages with
+  plain bodies (400/413/414/404/5xx, incl. internal 494–497), de-duplicated
+  `X-Content-Type-Options`, stopped issuing session cookies from
+  `robots.txt`/`sitemap.xml`, made robots/sitemap URLs absolute (and
+  cacheable with `Content-Length`/`ETag`/`Last-Modified`), replaced synthetic
+  tarpit HTML comments with real-body chunked streaming, added per-deployment
+  wording variants (home/login/404/429), rotated robots branch order, enabled
+  HTTP/2 on TLS, and removed the `MG-` ticket prefix and "Mirage Holdings"
+  fallback brand. E2E now asserts the fingerprint invariants.
 - **Operator-owned world zone and branding (`configs/world.json`)**: the
   offline baker can render worlds inside a domain the operator actually owns
   (`domain: example.com` instead of the reserved `.mirage.invalid` default)

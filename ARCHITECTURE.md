@@ -195,6 +195,30 @@ subpath of a production hostname — full capability, no downgrade:
 - The prefix is validated identically in Go, the renderer and Lua
   (`utils/path.lua`); `make e2e-base-path` proves the whole mode.
 
+### Fingerprint hardening
+
+A decoy that announces its platform is trivially detected, so the served
+surface is deliberately bland:
+
+- the `Server` header is removed, and nginx-generated error pages (400/413/
+  414/404/405/408/5xx, including internal 494–497) are replaced by plain
+  bodies — the default pages name the server in their signature;
+- `robots.txt`/`sitemap.xml` carry absolute URLs built from scheme+Host
+  (X-Forwarded-Proto is honoured only from trusted proxies), ordinary static
+  metadata (`Content-Length`, `ETag`, `Last-Modified`, cacheable), and never
+  issue session cookies;
+- T1/T3 delays stream the real body (T3 in timed chunks) instead of injecting
+  synthetic markers; T0/T2 responses carry `Content-Length`;
+- T0 wording (home/login/404/429) varies deterministically per deployment and
+  per locked world, robots branch order rotates, and no response contains
+  product names, `openresty`, `nginx` or `.invalid` markers unless the
+  operator chose the default zone;
+- TLS negotiates HTTP/2 via ALPN.
+
+Residual tells are operator-controlled and documented in
+[docs/DECISIONS.md §18](docs/DECISIONS.md): default `.mirage.invalid` zone,
+self-signed certificate, and the human-safe exit link.
+
 ### Tarpit
 
 - T1: `ngx.sleep(200..800 ms)` once before the response.

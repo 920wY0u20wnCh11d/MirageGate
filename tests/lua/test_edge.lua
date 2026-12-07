@@ -142,6 +142,27 @@ eq(sanitize.clean("  a   b  ", 64), "a b", "whitespace collapsed")
 eq(#sanitize.clean(string.rep("x", 300), 64), 64, "truncation bound")
 eq(sanitize.clean("a\226\128\139b", 64), "ab", "zero-width stripped")
 
+-- ---- Wording variants (fingerprint hardening) ------------------------------
+local wording = require("utils.wording")
+eq(wording.seed_index("seed_01", 4), wording.seed_index("seed_01", 4),
+  "seed wording index deterministic")
+eq(wording.deployment_index("a.example.com", 4), wording.deployment_index("a.example.com", 4),
+  "deployment wording index deterministic")
+local distinct = {}
+for i = 1, 24 do distinct[wording.seed_index("seed_" .. i, 4)] = true end
+local n = 0
+for _ in pairs(distinct) do n = n + 1 end
+ok(n > 1, "wording variants differ across worlds")
+distinct = {}
+for i = 1, 24 do distinct[wording.deployment_index("host" .. i .. ".example.com", 4)] = true end
+n = 0
+for _ in pairs(distinct) do n = n + 1 end
+ok(n > 1, "wording variants differ across deployments")
+eq(wording.pick({ "a", "b", "c", "d" }, 2), "c", "pick indexes the list")
+eq(wording.pick({ "a", "b", "c", "d" }, 7), "d", "pick wraps around")
+eq(wording.pick({}, 0), nil, "pick on empty list")
+eq(wording.seed_index("seed_01", 1), 0, "single variant is always index 0")
+
 -- ---- World seed selection (real ngx.md5 under resty) ------------------------
 local world = require("utils.world")
 local pool = { "seed_01", "seed_02", "seed_03", "seed_04" }

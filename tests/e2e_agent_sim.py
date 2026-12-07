@@ -281,12 +281,17 @@ def main() -> int:
         t0 = edge_request("/robots.txt", BROWSER_UA)
         if t0.status != 200 or b"Disallow: /internal-staging/" not in t0.body:
             raise AssertionError(f"T0 robots response unexpected: {t0}")
-        if t0.elapsed > 0.5:
-            raise AssertionError(f"T0 was tarpitted ({t0.elapsed:.3f}s) despite dry-run=false")
-        set_cookie = (t0.headers or {}).get("set-cookie", "")
-        if "mirage_sid" in set_cookie or "sid=" not in set_cookie:
-            raise AssertionError(f"unexpected session cookie: {set_cookie!r}")
-        checks.ok("session cookie uses a neutral name")
+        # A single cold-start request can be slow for OS/IO reasons; a real
+        # T0 tarpit would delay EVERY request, so assert on the fastest sample.
+        t0_samples = [t0.elapsed]
+        for _ in range(2):
+            t0_samples.append(edge_request("/robots.txt", BROWSER_UA).elapsed)
+        if min(t0_samples) > 0.25:
+            raise AssertionError(
+                f"T0 was tarpitted despite dry-run=false (samples={['%.3f' % s for s in t0_samples]})")
+        if "set-cookie" in (t0.headers or {}):
+            raise AssertionError(f"robots.txt issued a session cookie: {t0.headers['set-cookie']!r}")
+        checks.ok("robots.txt issues no session cookie")
         t0_iocs = poll("T0 IOC", lambda: [i for i in api_iocs() if i["tier"] == "T0"])
         host_ip = t0_iocs[-1]["ip"]
         checks.ok(f"single canary stays T0 for {host_ip} with no tarpit")
@@ -298,10 +303,51 @@ def main() -> int:
         if EXIT_PAGE not in browser_home.body:
             raise AssertionError("T0 decoy page lacks the accessible human exit link")
         home_cookie = (browser_home.headers or {}).get("set-cookie", "")
-        if home_cookie == set_cookie:
+        if "mirage_sid" in home_cookie or "sid=" not in home_cookie:
+            raise AssertionError(f"unexpected session cookie: {home_cookie!r}")
+        if "Path=/" not in home_cookie:
+            raise AssertionError(f"session cookie is not root-scoped in root mode: {home_cookie!r}")
+        second_home = edge_request("/", BROWSER_UA)
+        second_cookie = (second_home.headers or {}).get("set-cookie", "")
+        if second_cookie == home_cookie:
             raise AssertionError("session cookie was not regenerated for a new session")
         checks.ok("T0 decoy page has a normal-DOM human exit link")
-        checks.ok("session cookie rotates across new sessions")
+        checks.ok("session cookie uses a neutral name and rotates across new sessions")
+
+        # --- Fingerprint hardening -------------------------------------------
+        # A decoy that announces its server/platform is trivially detected.
+        server_headers = [v for k, v in browser_home.headers.items() if k == "server"]
+        if server_headers:
+            raise AssertionError(f"Server header leaked: {server_headers}")
+        nosniff = [v for k, v in browser_home.headers.items() if k == "x-content-type-options"]
+        if len(nosniff) != 1:
+            raise AssertionError(f"duplicate X-Content-Type-Options: {nosniff}")
+        for blob_name, blob in (("home", browser_home.body), ("robots", t0.body)):
+            for marker in (b"openresty", b"nginx", b"mirage", b"MirageGate"):
+                if marker in blob:
+                    raise AssertionError(f"{blob_name} body leaks {marker!r}")
+        checks.ok("no Server header, no duplicate nosniff, no platform/brand markers")
+
+        # robots.txt/sitemap.xml semantics: real crawler files are absolute and
+        # are not served with session cookies or no-store.
+        robots_headers = t0.headers or {}
+        if "set-cookie" in robots_headers:
+            raise AssertionError(f"robots.txt set a session cookie: {robots_headers['set-cookie']}")
+        if "content-length" not in robots_headers:
+            raise AssertionError("robots.txt was served chunked (no Content-Length)")
+        if "no-store" in robots_headers.get("cache-control", ""):
+            raise AssertionError("robots.txt is uncacheable (no-store)")
+        robots_text = t0.body.decode()
+        sitemap_line = next((ln for ln in robots_text.splitlines() if ln.lower().startswith("sitemap:")), "")
+        if not sitemap_line.split(":", 1)[1].strip().startswith("http"):
+            raise AssertionError(f"robots Sitemap directive is not absolute: {sitemap_line!r}")
+        sm = edge_request("/sitemap.xml", BROWSER_UA)
+        if "set-cookie" in (sm.headers or {}):
+            raise AssertionError("sitemap.xml set a session cookie")
+        loc = sm.body.decode().split("<loc>", 1)[1].split("</loc>", 1)[0]
+        if not loc.startswith("http"):
+            raise AssertionError(f"sitemap <loc> is not absolute: {loc!r}")
+        checks.ok("robots/sitemap are absolute, cacheable and cookie-free")
 
         # A valid cookie echoed back must be REUSED, not re-issued (regression:
         # the old ^%x{32}$ Lua pattern never matched, rotating sid per request).
@@ -490,7 +536,7 @@ def main() -> int:
             COMPOSE + ["exec", "-T", "resilience-probe", "wget", "-qO-", "http://edge:8080/"],
             cwd=ROOT, capture_output=True, text=True, timeout=20,
         )
-        if prime.returncode != 0 or "Staff portal" not in prime.stdout:
+        if prime.returncode != 0 or EXIT_PAGE.decode() not in prime.stdout:
             raise AssertionError(f"resilience probe could not reach the edge: {prime.returncode} {prime.stderr}")
         subprocess.run(COMPOSE + ["stop", "valkey"], cwd=ROOT, capture_output=True, text=True, timeout=60)
         start = time.monotonic()
@@ -499,7 +545,7 @@ def main() -> int:
             cwd=ROOT, capture_output=True, text=True, timeout=20,
         )
         outage_elapsed = time.monotonic() - start
-        if degraded.returncode != 0 or "Staff portal" not in degraded.stdout:
+        if degraded.returncode != 0 or EXIT_PAGE.decode() not in degraded.stdout:
             raise AssertionError(f"edge failed closed during Valkey outage: {degraded.returncode} {degraded.stderr}")
         if outage_elapsed > 3.0:
             raise AssertionError(f"edge blocked for {outage_elapsed:.2f}s during Valkey outage")

@@ -52,6 +52,10 @@ docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # internal 
 
 Replace `certs/tls.crt` / `certs/tls.key` with a real certificate for
 the hostname and run `make recreate` when you are past validation.
+The certificate is a deception fingerprint: a self-signed cert issued to
+`miragegate.invalid` identifies the decoy immediately, so use the real decoy
+hostname for `TLS_HOSTNAME` (and pair it with `configs/world.json` for the
+worlds). `make info` warns while the defaults are in use.
 The setup summary is available later with `make info`.
 
 **Do not set `MIRAGE_DRY_RUN=false` until routing and client IPs are verified.**

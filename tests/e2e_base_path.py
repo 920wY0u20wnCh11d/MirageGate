@@ -137,11 +137,22 @@ def main() -> int:
         robots = req(BASE + "/robots.txt")
         if robots["status"] != 200 or b"Disallow: /staging/internal-staging/" not in robots["body"]:
             raise AssertionError(f"robots branches not prefixed: {robots['body'][:200]}")
-        checks.ok("robots lure served under prefix with prefixed Disallow branches")
+        sm_line = next((ln for ln in robots["body"].decode().splitlines()
+                        if ln.lower().startswith("sitemap:")), "")
+        if not sm_line.split(":", 1)[1].strip().startswith("http"):
+            raise AssertionError(f"robots Sitemap under prefix is not absolute: {sm_line!r}")
+        if "set-cookie" in robots["headers"]:
+            raise AssertionError("robots.txt under prefix set a session cookie")
+        checks.ok("robots lure under prefix: prefixed, absolute sitemap, no cookie")
 
         sitemap = req(BASE + "/sitemap.xml")
-        if sitemap["status"] != 200 or b"<loc>/staging/</loc>" not in sitemap["body"]:
-            raise AssertionError(f"sitemap root not prefixed: {sitemap['body'][:200]}")
+        if sitemap["status"] != 200:
+            raise AssertionError(f"sitemap status {sitemap['status']}")
+        loc = sitemap["body"].decode().split("<loc>", 1)[1].split("</loc>", 1)[0]
+        if not loc.startswith("http") or not loc.rstrip("/").endswith(BASE):
+            raise AssertionError(f"sitemap <loc> must be an absolute prefixed URL: {loc!r}")
+        if "set-cookie" in sitemap["headers"]:
+            raise AssertionError("sitemap.xml under prefix set a session cookie")
         for decoy in (b"/staging/internal-staging/", b"/staging/api/v2/debug/", b"/staging/legacy-admin/"):
             if decoy in sitemap["body"]:
                 raise AssertionError(f"sitemap leaks decoy route {decoy!r}")

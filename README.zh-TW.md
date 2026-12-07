@@ -493,6 +493,7 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 | `make e2e-base-path` | 15 項檢查：`/staging` 下完整世界、前綴所有權、連結／串接／robots 重錨定、前綴 Cookie、正式環境退出、T0–T4 階梯、完整 URI 遙測 |
 | `make verify-isolation` | 25 項檢查：唯讀根檔案系統、能力丟棄、網路分段、API 不可達、唯讀掛載、ACL 拒絕、API 僅 loopback |
 | `make benchmark` | 總記憶體、各容器 CPU、邊緣／API p50/p95、模擬代理回合 |
+| `make e2e` 指紋檢查 | 無 `Server` 標頭、無 nginx／產品標記、robots/sitemap 絕對且可快取無 Cookie、無合成泥沼註解 |
 | `make loadtest` | 持續並行：良性 T0 p95 < 250 ms、T1 抖動預算、零 5xx／連線錯誤 |
 
 目前證據與精確數字：[docs/VERIFICATION.md](docs/VERIFICATION.md)。
@@ -602,6 +603,7 @@ SQLite WAL 在 `sqlite_data`、OCSF 在 `ocsf_logs`、工作階段／串流在 `
 - T1 前至少兩個獨立訊號；層級單調；T2 帳本鎖定。
 - 無即時 LLM、無主動反制、無提示注入內容。
 - 非 root UID、唯讀根檔案系統、能力丟棄、分段內部網路。
+- 無伺服器指紋：移除 `Server` 標頭、替換 nginx 預設錯誤頁、robots/sitemap 使用絕對 URL 且不設 Cookie、無合成泥沼標記、依部署變化措辭、TLS 啟用 HTTP/2。
 - 最小權限 Valkey ACL；Webhook 目標僅來自唯讀設定。
 - Lua 與 Go 雙層遙測清理。
 - 人工退出連結；`sitemap.xml` 不含誘捕路由。

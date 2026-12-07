@@ -398,3 +398,42 @@ Safety and testability rules:
   `stage-01.example-holdings.corp.example.net` with every host (portal, JWT
   `iss`, chained JSON, appsettings DB/cache) inside that zone and no
   `mirage.invalid` left in the ledger.
+
+---
+
+## 18. Deception-fingerprint audit (2026-12-07)
+
+After fixing the `.mirage.invalid` hostname tell, the served surface was
+audited for equivalent self-identifying artifacts. Findings and resolutions:
+
+| Tell (observed) | Why it mattered | Resolution |
+| :--- | :--- | :--- |
+| `Server: openresty` on every response | Names the exact server/platform | Header removed in `header_filter_by_lua_block` |
+| nginx signature error pages (`<center>openresty</center>`) for 400/413/414/404/5xx | Same leak on malformed/probing requests | Server-level `error_page` mappings to plain bodies (incl. internal 494–497) |
+| nginx default 404 in `base_path` mode for out-of-prefix requests | Signature page | Mapped to plain `Not Found` |
+| Duplicate `X-Content-Type-Options: nosniff` | `add_header` + Lua both emitted it; duplicate headers are unusual | Lua no longer sets it |
+| `Set-Cookie` on `robots.txt` / `sitemap.xml` | Real servers never issue sessions for crawler files | Cookie suppressed on those routes |
+| Relative `Sitemap:` in robots.txt and relative `<loc>` in sitemap.xml | Invalid per spec; a strong automated-tool signature | Absolute URLs built from scheme+Host (X-Forwarded-Proto only from trusted proxies) |
+| `Cache-Control: no-store` + chunked transfer on tiny static files | Real static files are cacheable with `Content-Length`/`ETag`/`Last-Modified` | Static metadata for robots/sitemap; `Content-Length` on every non-streamed response |
+| Synthetic tarpit HTML comments (`deploy verification pass i of n`) | Recognizable marker injected only by this software | T3 now streams the real body in timed chunks; no synthetic markers |
+| Same T0 wording (home/login/404/429) across every deployment | Global byte-signature | Deterministic per-deployment wording variants (host-keyed), per-world for locked worlds |
+| `MG-` ticket prefix / "Mirage Holdings" fallback brand | Spells the product name | Generic ticket prefixes; neutral fallback brand |
+| No HTTP/2 | Modern production sites negotiate h2 | `http2 on` for the TLS listener (ALPN verified) |
+| Identical robots.txt bytes across deployments | Easy fingerprint | Branch order rotated per deployment variant |
+
+Residual, documented tells (cannot be removed without lying about other
+people's infrastructure or breaking HTTP semantics):
+
+- The TLS certificate is self-signed by default (`miragegate.invalid`). Set
+  `TLS_HOSTNAME` to the decoy hostname and install a matching certificate for
+  production. `make info` warns when the default is still in use.
+- The default world zone is `.mirage.invalid`; configure `configs/world.json`
+  with a domain you own (see §17) to remove it.
+- Decoy pages keep the human-safe exit link by design.
+- A deliberate T4 `ngx.exit(444)` is observable but is the intended
+  containment action.
+
+Verified by live probing (headers, bodies, error pages, ALPN) plus new E2E
+assertions: no `Server` header, single `nosniff`, no `openresty`/`nginx`/
+product markers in served bodies, absolute cookie-free cacheable
+robots/sitemap, and real-body T3 streaming.
