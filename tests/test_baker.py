@@ -235,5 +235,68 @@ class WorldRealismTests(unittest.TestCase):
                 bake.load_world_config(path)
 
 
+class EnvWorldConfigTests(unittest.TestCase):
+    """WORLD_DOMAIN / WORLD_ORGANIZATION (.env) defaults and precedence."""
+
+    def test_env_values_are_validated(self) -> None:
+        cfg = bake.env_world_config({"WORLD_DOMAIN": "example.com",
+                                     "WORLD_ORGANIZATION": "Example Holdings"})
+        self.assertEqual(cfg, {"domain": "example.com", "organization": "Example Holdings"})
+
+    def test_empty_env_means_defaults(self) -> None:
+        self.assertEqual(bake.env_world_config({}), {})
+        self.assertEqual(bake.env_world_config({"WORLD_DOMAIN": "",
+                                                "WORLD_ORGANIZATION": "  "}), {})
+
+    def test_invalid_env_domain_is_rejected(self) -> None:
+        for domain in ("Example.com", "localhost", "http://example.com", "example.com/path"):
+            with self.assertRaises(ValueError, msg=domain):
+                bake.env_world_config({"WORLD_DOMAIN": domain})
+
+    def test_invalid_env_organization_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            bake.env_world_config({"WORLD_ORGANIZATION": "<script>"})
+
+    def test_config_file_overrides_environment_per_key(self) -> None:
+        merged = bake.merge_world_config(
+            {"domain": "file.example.net"},
+            {"WORLD_DOMAIN": "env.example.com", "WORLD_ORGANIZATION": "Env Brand"},
+        )
+        # File wins where it sets a value; env fills the gaps.
+        self.assertEqual(merged["domain"], "file.example.net")
+        self.assertEqual(merged["organization"], "Env Brand")
+
+    def test_environment_only_config_bakes_custom_zone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = bake.merge_world_config({}, {"WORLD_DOMAIN": "corp.example.net",
+                                               "WORLD_ORGANIZATION": "Example Holdings"})
+            out = Path(tmp) / "worlds"
+            worlds = bake.generate(out, 2, "deterministic", Path("/nonexistent"), None,
+                                   True, cfg)
+            self.assertEqual(worlds[0]["world_zone"], "corp.example.net")
+            self.assertTrue(worlds[0]["staging_host"].endswith(".corp.example.net"))
+            self.assertEqual(worlds[0]["organization_alias"], "Example Holdings")
+
+    def test_cli_reads_environment_and_config_precedence(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "worlds"
+            config = Path(tmp) / "world.json"
+            config.write_text(json.dumps({"organization": "File Brand"}))
+            env = dict(os.environ, WORLD_DOMAIN="cli.example.net",
+                       WORLD_ORGANIZATION="Env Brand")
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "baker" / "bake.py"), "--mode=deterministic",
+                 "--out", str(out), "--seeds=1", "--clean", "--config", str(config)],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("zone=cli.example.net", proc.stdout)
+            ledger = json.loads((out / "seed_01" / "ledger.json").read_text())
+            self.assertEqual(ledger["world_zone"], "cli.example.net")
+            # File branding overrides the env default.
+            self.assertEqual(ledger["organization_alias"], "File Brand")
+
+
 if __name__ == "__main__":
     unittest.main()

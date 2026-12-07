@@ -7,12 +7,18 @@
 set -eu
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# Inline overrides (WORLD_DOMAIN=x make bake) win over .env.
+WORLD_DOMAIN_OVERRIDE="${WORLD_DOMAIN:-}"
+WORLD_ORGANIZATION_OVERRIDE="${WORLD_ORGANIZATION:-}"
 if [ -f "$ROOT_DIR/.env" ]; then
   set -a
   # shellcheck disable=SC1091
   . "$ROOT_DIR/.env"
   set +a
 fi
+[ -n "$WORLD_DOMAIN_OVERRIDE" ] && WORLD_DOMAIN="$WORLD_DOMAIN_OVERRIDE"
+[ -n "$WORLD_ORGANIZATION_OVERRIDE" ] && WORLD_ORGANIZATION="$WORLD_ORGANIZATION_OVERRIDE"
+export WORLD_DOMAIN WORLD_ORGANIZATION
 WORLDS="$ROOT_DIR/worlds"
 SEEDS="${MIRAGE_WORLDS:-4}"
 MODE="${1:-deterministic}"

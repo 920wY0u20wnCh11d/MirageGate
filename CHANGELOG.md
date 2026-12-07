@@ -7,6 +7,13 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **World zone/brand defaults in `.env`**: `WORLD_DOMAIN` and
+  `WORLD_ORGANIZATION` set the baked-world zone and branding without editing
+  `configs/world.json` (which remains a per-checkout override and wins where
+  set). Values are validated like the config file; `make bake` prints the
+  effective zone, `make init` adds missing keys to an existing `.env` without
+  touching operator values, and `make info` uses the same precedence for its
+  fingerprint warning. Inline overrides (`WORLD_DOMAIN=... make bake`) work.
 - **Deception-fingerprint audit and hardening** (see [docs/DECISIONS.md §13](docs/DECISIONS.md)): removed
   the `Server: openresty` header, replaced nginx signature error pages with
   plain bodies (400/413/414/404/5xx, incl. internal 494–497), de-duplicated

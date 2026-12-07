@@ -24,6 +24,10 @@ An optional JSON config (default /etc/miragegate/world.json) can set:
     staging_host  - optional host prefix override.
     service       - optional service name override.
 
+The zone and brand can also come from the environment (easiest via `.env`):
+`WORLD_DOMAIN` and `WORLD_ORGANIZATION`. Environment values are defaults;
+non-empty values in the config file win (it is the more specific override).
+
 Every ledger records its `world_zone`, and validation refuses any
 staging_host outside the configured zone.
 
@@ -186,6 +190,38 @@ def load_world_config(path: str | Path | None) -> dict:
     if "service" in cfg and cfg["service"] not in SERVICES:
         raise ValueError(f"world service must be one of {', '.join(SERVICES)}")
     return cfg
+
+
+# Environment keys that provide world defaults (.env is sourced by bake.sh).
+WORLD_ENV_KEYS = {
+    "WORLD_DOMAIN": "domain",
+    "WORLD_ORGANIZATION": "organization",
+}
+
+
+def env_world_config(environ=None) -> dict:
+    """World config from the environment (WORLD_DOMAIN/WORLD_ORGANIZATION)."""
+    env = os.environ if environ is None else environ
+    cfg: dict = {}
+    domain = str(env.get("WORLD_DOMAIN") or "").strip()
+    if domain:
+        cfg["domain"] = validate_zone(domain)
+    organization = str(env.get("WORLD_ORGANIZATION") or "").strip()
+    if organization:
+        cfg["organization"] = validate_organization(organization)
+    return cfg
+
+
+def merge_world_config(file_cfg: dict | None, environ=None) -> dict:
+    """Combine environment defaults with explicit config-file values.
+
+    Precedence: config file > environment > built-in defaults. The file wins
+    because it is the more specific, per-checkout override; empty/null values
+    in it are already omitted by load_world_config, so .env fills those gaps.
+    """
+    merged = env_world_config(environ)
+    merged.update(file_cfg or {})
+    return merged
 
 
 def synthetic_jwt(seed: int, host: str, kid: str, expires: datetime) -> str:
@@ -539,12 +575,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clean", action="store_true", help="remove existing seed_* directories first")
     parser.add_argument(
         "--config", default=DEFAULT_WORLD_CONFIG,
-        help="world branding/zone JSON (domain, organization, staging_host, service)",
+        help="world branding/zone JSON (domain, organization, staging_host, service); "
+             "WORLD_DOMAIN/WORLD_ORGANIZATION provide defaults",
     )
     args = parser.parse_args(argv)
 
     try:
-        world_config = load_world_config(args.config)
+        world_config = merge_world_config(load_world_config(args.config))
         worlds = generate(
             Path(args.out), args.seeds, args.mode, Path(args.models), args.model, args.clean,
             world_config,

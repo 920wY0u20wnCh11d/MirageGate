@@ -154,8 +154,10 @@ The prefix is validated identically in Go, the renderer and Lua. Verified by
 
 Worlds default to the RFC 2606-reserved `.mirage.invalid` zone with procedural
 branding (safe: never resolves, never points at third-party infrastructure).
-Operators can set an owned `domain` and their `organization` so worlds read as
-a leak of their own staging setup. Validation refuses hosts outside the
+Operators can set an owned `domain` and their `organization` (deployment
+defaults in `.env` as `WORLD_DOMAIN`/`WORLD_ORGANIZATION`, per-checkout override
+in `configs/world.json`, file wins) so worlds read as a leak of their own
+staging setup. Validation refuses hosts outside the
 configured zone, the bare zone, and third-party lookalikes; the zone is
 recorded in each ledger (`world_zone`); credentials stay synthetic. Precedence:
 operator config > SLM slot > procedural default. Default output is unchanged.

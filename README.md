@@ -77,7 +77,8 @@ a zone you control (default RFC 2606 `.mirage.invalid`; configure
 ## Configuration
 
 - `.env` — bind addresses, ports, TLS hostname, generated secrets, dry-run,
-  allowlist/trusted-proxy CIDRs (`make init`); see [.env.example](.env.example).
+  allowlist/trusted-proxy CIDRs, and the baked-world zone/brand
+  (`WORLD_DOMAIN`/`WORLD_ORGANIZATION`); see [.env.example](.env.example).
 - `configs/miragegate.yaml` — tier thresholds, T4 policy, tarpit timings,
   allowlists, proxy trust, webhook targets, feed limits.
 - `configs/world.json` — world zone/branding for the offline baker (optional).
