@@ -1,0 +1,454 @@
+# Operations & Integration
+
+Deployment, configuration, API/feeds and day-2 operations for MirageGate.
+For the design see [ARCHITECTURE.md](ARCHITECTURE.md); for policy rationale see
+[DECISIONS.md](DECISIONS.md); for tests and evidence see [TESTING.md](TESTING.md).
+
+MirageGate is **not an inline production proxy**. It is a deception perimeter
+that owns its own HTTP hostname — or a subpath of a production hostname with
+`base_path` (full capability, see below).
+
+---
+
+## 1. Deploy: dedicated decoy hostname
+
+### 1.1 Point the edge at the DMZ and pick the hostname
+
+Run from the repository root. Inline values are persisted into `.env`.
+
+```sh
+TLS_HOSTNAME=deception.example.com \
+EDGE_BIND_IP=10.30.0.20 \
+EDGE_HTTPS_PORT=443 \
+make setup
+```
+
+- `TLS_HOSTNAME` is the DNS name you control and the certificate subject.
+- `EDGE_BIND_IP` is the DMZ interface address (use the real address, not
+  `0.0.0.0`).
+- `EDGE_HTTPS_PORT=443` assumes port 443 is free; otherwise keep `8443` and
+  put a reverse proxy in front.
+
+`make setup` resets containers/volumes, generates secrets, bakes worlds,
+starts the stack and prints the URLs and DNS step. It is destructive to
+existing MirageGate volumes — use `make init && make recreate` to apply
+config or secret changes while keeping data.
+
+### 1.2 Create the DNS record
+
+```text
+deception.example.com.  A  10.30.0.20
+```
+
+Use AAAA if the DMZ edge has a public/ULA IPv6 address. The edge listens on
+IPv4 and IPv6 inside the container; for direct IPv6 ingress the published bind
+must also cover IPv6 (`EDGE_BIND_IP`), or terminate IPv6 at your host proxy.
+
+### 1.3 Verify
+
+```sh
+curl -k https://deception.example.com/robots.txt   # decoy branches
+curl -k https://deception.example.com/sitemap.xml  # zero decoy routes
+docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # edge health
+```
+
+Replace `certs/tls.crt` / `certs/tls.key` with a real certificate for the
+hostname and run `make recreate`. The self-signed default is one of the two
+remaining deception fingerprints; `make info` warns while it is in use.
+
+**Do not set `MIRAGE_DRY_RUN=false` until routing and client IPs are verified.**
+
+---
+
+## 2. Reverse proxy in front (Nginx / ingress)
+
+Use the dedicated hostname as a new virtual server; a complete example is in
+[deploy/nginx-miragegate.conf.example](../deploy/nginx-miragegate.conf.example).
+
+```nginx
+upstream miragegate_edge { server 10.30.0.20:8080; }
+
+server {
+    listen 443 ssl;
+    server_name deception.example.com;
+
+    ssl_certificate     /etc/ssl/deception.example.com.crt;
+    ssl_certificate_key /etc/ssl/deception.example.com.key;
+
+    location / {
+        proxy_pass http://miragegate_edge;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        # Overwrite, do not append client-supplied XFF.
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Then let the edge trust **only the proxy**:
+
+```yaml
+# configs/miragegate.yaml
+trust_proxy_cidrs:
+  - 10.30.0.10/32     # the Nginx peer, not client ranges
+```
+
+The edge walks the XFF chain right-to-left and skips trusted hops, so both
+overwrite-style (`$remote_addr`) and append-style
+(`proxy_add_x_forwarded_for`) proxies are safe; overwriting is simplest.
+
+Do **not** put the proxy address into `MIRAGE_ALLOWLIST_CIDRS`: the allowlist
+means "never score", the trust-proxy list means "accept XFF from".
+
+After editing policy config:
+
+```sh
+python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
+make recreate
+```
+
+Verify the client IP after the first proxied request:
+
+```sh
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?limit=10'
+```
+
+The returned `ip` must be the real client, not the proxy or `172.30.10.1`.
+
+---
+
+## 3. Deploy under a production path (`base_path`)
+
+MirageGate can own a subpath of a production hostname (e.g.
+`https://www.example.com/staging/`) with the **complete** world: portal, login,
+robots/sitemap lures, chained staging API, dead ends, tarpits, T0–T4 scoring
+and the T4 drop. No capability downgrade.
+
+```yaml
+# configs/miragegate.yaml
+base_path: /staging     # any clean URL prefix; "/" = dedicated hostname
+exit_url: /             # exit links lead to the real production root
+```
+
+```sh
+python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
+make recreate
+```
+
+Route ONLY the prefix at the front proxy and **do not strip it**:
+
+```nginx
+location = /staging { return 301 /staging/; }
+location /staging/ {
+    proxy_pass http://10.30.0.20:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+# everything else stays on production
+```
+
+The domain-root `robots.txt`/`sitemap.xml` stay production's (HTTP semantics).
+Add `Disallow: /staging/` to production robots.txt to keep the crawler canary;
+prefix-scoped versions are served under `/staging/` with re-anchored branches.
+
+| Capability | Path-prefix mode |
+| :--- | :--- |
+| Full world, API chain, dead ends, tarpits, T4 drop | ✅ under the prefix |
+| T0–T4 scoring, actor identity, IP floor, locked seeds | ✅ unchanged |
+| `sid` cookie isolation | ✅ `Path=/staging`, no production collision |
+| Human exit link | ✅ leads to the real production root |
+| Telemetry | ✅ keeps the FULL request URI |
+| Domain-root robots/sitemap ownership | ⚠️ stays production's; use the `Disallow:` canary |
+
+Verify with `make e2e-base-path` (15 checks). Requests outside the prefix that
+still reach the edge get a plain, unscored 404.
+
+---
+
+## 4. World realism: your own domain and brand
+
+Worlds default to the RFC 2606-reserved `.mirage.invalid` zone with fictional
+branding (safe: never resolves, never points at third-party infrastructure,
+but a honeypot tell). Edit `configs/world.json` (created by `make init`) and
+re-bake for realism:
+
+```json
+{
+  "domain": "example.com",
+  "organization": "Example Holdings"
+}
+```
+
+Worlds then render as `stage-01.example-holdings.example.com` — a plausible
+leak of *your* staging setup. Safety is unchanged: credentials stay synthetic
+and expiry-marked, the zone is recorded in each ledger (`world_zone`), and the
+baker refuses any host outside the configured zone. Use a zone you control and
+point it at the decoy or leave it non-resolving; never a third-party domain.
+Set `domain` back to `null` to return to the reserved-zone default.
+
+---
+
+## 5. Configuration reference
+
+### 5.1 Environment (`.env`)
+
+Generated by `make init`; template in [.env.example](../.env.example).
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `EDGE_BIND_IP` | `0.0.0.0` | Edge publish address; restrict to the DMZ interface |
+| `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | Host port mappings (443 when direct) |
+| `TLS_HOSTNAME` | `miragegate.invalid` | Certificate hostname and setup summary |
+| `MGMT_BIND_IP` | `127.0.0.1` | Pull API bind address |
+| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | generated | ACL credentials |
+| `IOC_API_BEARER_TOKEN` | generated | Pull API bearer token |
+| `WEBHOOK_HMAC_SECRET` | generated | Webhook signing key |
+| `MIRAGE_DRY_RUN` | `true` | `true` = score/observe only; no tarpit or 444 |
+| `MIRAGE_ALLOWLIST_CIDRS` | loopback/example | Unioned with the config-file allowlist |
+| `MIRAGE_SESSION_SALT` | generated | Actor-key salt (preserved across `make init`) |
+| `MIRAGE_TRUST_PROXY_CIDRS` | empty | Only these peers may supply `X-Forwarded-For` |
+| `MIRAGE_WORLDS` | `4` | Number of worlds baked by `make bake` |
+
+### 5.2 Runtime policy (`configs/miragegate.yaml`)
+
+Copied from `configs/miragegate.example.yaml` on first `make init`.
+
+| Section | Knobs |
+| :--- | :--- |
+| `thresholds` | tier scores/signal minimums/turn budgets, session TTL, cadence, tarpit timings, webhook cooldown |
+| `t4_policy` | `exploit_only` (default) or legacy `volume` |
+| `pivot_prefixes` | Production path prefixes that should trigger T4 |
+| `exit_url` | Human-safe exit link target (`/` = decoy root) |
+| `base_path` | `/` = dedicated hostname; clean prefix = full world under a production path |
+| `allowlist_cidrs` | Clients that bypass scoring and telemetry |
+| `crawler_allowlist` | UA tokens exempted on non-probe paths (spoofable) |
+| `trust_proxy_cidrs` | Peers whose `X-Forwarded-For` is accepted |
+| `webhooks` | Targets, timeout, retries, backoff base, private-target test flag |
+| `feeds` | IOC TTL and EDL size cap |
+| `api` | Pull API listen address |
+
+World branding/zone lives in `configs/world.json` (bake-time only, never read
+at request time). The edge consumes a rendered JSON view
+(`configs/edge-config.json`) because LuaJIT has no YAML parser; the renderer
+uses PyYAML for exact parity with the Go loader (its fallback fails loudly
+outside a strict subset), so both halves always enforce the same policy.
+
+---
+
+## 6. Secrets, TLS and state
+
+- `make init` rotates all generated secrets **except the session salt** (kept
+  so re-init does not orphan actor tiers/seeds; delete `MIRAGE_SESSION_SALT`
+  to rotate it explicitly). Apply with `make recreate` (volumes kept) or
+  `make setup` (full reset). After a suspected host compromise, do a full
+  reset and re-issue secrets.
+- TLS: `make init` creates a self-signed certificate for `TLS_HOSTNAME`.
+  Install a real certificate at `certs/tls.crt|tls.key` and `make recreate`;
+  re-run `make init` if the hostname changes. The host key stays 0600; the
+  volume bootstrap copies it to a 0400 file owned by UID 10001.
+- Back up state volumes if IoC history matters:
+
+```sh
+docker run --rm -v miragegate_sqlite_data:/data:ro -v "$PWD":/backup \
+  busybox tar czf /backup/miragegate-sqlite.tgz -C /data .
+docker run --rm -v miragegate_ocsf_logs:/data:ro -v "$PWD":/backup \
+  busybox tar czf /backup/miragegate-ocsf.tgz -C /data .
+```
+
+### Data lifecycle
+
+| Data | Location | Default retention |
+| :--- | :--- | :--- |
+| Actor tier, seed, IP floor | shared dict + `valkey_data` | 1 h sliding session TTL |
+| IoCs | `sqlite_data` + Pull API/EDL/STIX | deleted 24 h after last seen |
+| Request evidence (`ioc_events`) | `sqlite_data` | 30 days, capped at 1 M rows |
+| OCSF findings | `ocsf_logs` | 10 MB × 3 rotated files |
+| Webhook cooldown/history | SQLite | 7 days |
+| Sent/dead-letter webhook jobs | SQLite | 7 days |
+| Container logs | Docker json-file | 10 MB × 3 |
+| Worlds / certs | `worlds/` / `certs/` | until `make clean` / replaced |
+
+Defaults are configurable in `configs/miragegate.example.yaml` and
+`configs/vector.yaml`; the edge session TTL is rendered into
+`configs/edge-config.json`.
+
+---
+
+## 7. Host firewall (DMZ egress lock)
+
+On a Linux DMZ host, apply the egress lock after the stack is up and after
+Docker daemon restarts:
+
+```sh
+sudo ./scripts/harden-dmz-firewall.sh apply
+sudo ./scripts/harden-dmz-firewall.sh check
+```
+
+The script constrains MirageGate container egress (both edge source ranges; no
+blanket DNS allowance). Internal SIEMs can be excepted with
+`MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."`; see
+[deploy/miragegate-firewall.service](../deploy/miragegate-firewall.service) for
+persistence. It does not dynamically block attacker IPs — that is the
+EDL/webhook integration's job.
+
+---
+
+## 8. Pull API
+
+All `/api/*` routes require `Authorization: Bearer <IOC_API_BEARER_TOKEN>`;
+comparison is constant-time over SHA-256 digests. `/healthz` is public only on
+its loopback bind; the edge has no public health endpoint.
+
+| Endpoint | Description |
+| :--- | :--- |
+| `GET /healthz` | Management API liveness probe (loopback) |
+| `GET /api/v1/iocs` | JSON IoCs, filterable |
+| `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
+| `GET /api/v1/iocs/{ip}` | One IoC with cumulative evidence |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | Append-only request evidence, newest first |
+| `GET /api/v1/feeds/edl.txt` | Active IPs, one per line |
+
+`/api/v1/iocs` query parameters: `min_tier` (T0–T4, default all),
+`since` (RFC3339, default 24 h ago), `active` (`true`/`false`, default false),
+`format` (`json`/`stix`, default JSON), `limit` (1–1000, default 500).
+
+```sh
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+
+curl -s -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:9090/api/v1/iocs?min_tier=T3&since=2026-01-01T00:00:00Z&active=true'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?format=stix'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/feeds/edl.txt'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7/events?limit=20'
+```
+
+JSON shape:
+
+```json
+{"count": 1, "iocs": [
+  {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
+   "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
+   "active": true, "seed": "seed_02", "confidence": 75, "rotation_hint": true,
+   "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
+   "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
+   "last_escalation": {
+     "from": "T1", "to": "T3", "at": "2026-12-06T10:02:57Z",
+     "request_id": "4cf6...", "uri": "/api/v2/debug/config",
+     "method": "OPTIONS", "signals": ["canary", "trap_probe"],
+     "score": 7, "independent": 2, "turns": 12
+   }}
+]}
+```
+
+`signals` is the latest request's list; `signal_counts` is cumulative;
+`last_escalation` records the triggering request. `/events` returns the
+append-only evidence history, newest first.
+
+### Webhooks
+
+POSTed only on state transitions (first T3, T4 escalation) with per-IP/per-tier
+cooldown, bounded exponential backoff (max 5 retries; `0` disables), SQLite
+persistence and dead-letter status.
+
+```json
+{"event": "miragegate.state_transition", "ip": "203.0.113.7",
+ "tier": "T3", "previous_tier": "T2", "session_id": "...",
+ "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
+ "signals": "canary,cadence,tooling,trap_probe", "score": 7,
+ "rotation_hint": true, "timestamp": 1796552891}
+```
+
+Headers: `X-MirageGate-Timestamp: <unix-seconds>` and
+`X-MirageGate-Signature-256: sha256=<hex HMAC of timestamp + "." + body>`.
+
+```python
+import hashlib, hmac
+expected = "sha256=" + hmac.new(
+    secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256
+).hexdigest()
+ok = hmac.compare_digest(expected, received_signature)
+```
+
+Receivers should verify with constant-time comparison and reject stale
+timestamps.
+
+---
+
+## 9. SIEM and downstream blocking
+
+- OCSF NDJSON is written to the `ocsf_logs` volume and read read-only by
+  Vector. Enable a disk-buffered sink in `configs/vector.yaml` (Splunk HEC,
+  Elastic/OpenSearch, Sentinel, Chronicle, OTLP). The console sink is enabled
+  by default.
+- Starter Sigma rules and correlation queries are in
+  [siem-rules/](../siem-rules/README.md).
+- OCSF findings are `Detection Finding` `class_uid 2004` / `type_uid 200401`,
+  `metadata.version "1.10.0"`, severity T1 Informational → T4 High, with a
+  stable per-IP/tier `finding_info.uid`, ms timestamps, observables and an
+  `unmapped` evidence block.
+- STIX output is a `bundle--uuid` of stable `indicator--uuid` objects
+  (`spec_version 2.1`, family-correct `ipv4-addr`/`ipv6-addr` patterns,
+  millisecond timestamps); expired IOCs are excluded rather than re-animated.
+- Blocking is separate from routing: pull the EDL or consume the T3/T4 webhook
+  and call your WAF/firewall API. MirageGate only drops at its own edge (T4).
+
+---
+
+## 10. Commands
+
+| Command | Purpose |
+| :--- | :--- |
+| `make setup` | Fresh install: init + bake + up + info (resets volumes) |
+| `make info` | Effective URLs, DNS step, dry-run state and fingerprint warnings |
+| `make init` | Generate/rotate secrets, ACL, edge JSON and TLS cert |
+| `make recreate` | Apply new secrets/config, keep data volumes |
+| `make up` / `make down` | Start / stop (**down keeps data volumes**) |
+| `make down-v` | Stop and delete data volumes (destructive) |
+| `make logs` | Follow all live logs |
+| `make bake` / `make bake-slm` | Deterministic / llama.cpp worlds |
+| `make test` | Go, Python, Lua syntax + unit, Vector and OpenResty checks |
+| `make e2e` / `make e2e-base-path` | Full container suites (root / path-prefix) |
+| `make verify-isolation` | Runtime boundary checks |
+| `make benchmark` / `make loadtest` | Memory/latency and sustained concurrency |
+| `make firewall-apply` / `make firewall-check` | Host DMZ egress lock (root) |
+
+Test details and current evidence: [TESTING.md](TESTING.md).
+
+---
+
+## 11. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| :--- | :--- | :--- |
+| `{"error":"blocked",...}` (403) | Client IP at T4 with dry-run on | Wait for the 1 h TTL, use a fresh IP, or `make setup` |
+| Empty reply / `444` | T4 containment with `MIRAGE_DRY_RUN=false` | Expected; use a different IP or reset state |
+| `403 not_available` | T1 dead end | Escalate further or reset; not a server error |
+| Browser certificate warning | Self-signed decoy cert | Install a real certificate or use `-k` while validating |
+| Client IP is the proxy / `172.30.10.1` | XFF not overwritten or proxy not trusted | Set `proxy_set_header X-Forwarded-For $remote_addr` and `trust_proxy_cidrs` |
+| `permission denied` on config | Bind-mounted file mode | Run `make init` (it chmods read-only configs) |
+| Valkey `NOAUTH` / `WRONGPASS` | Secrets changed, containers not recreated | `make init && make recreate` |
+| Port 8080/8443/9090 in use | Host conflict | Change `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` / `MGMT_BIND_IP` |
+| Vector near its memory limit | Large sink burst | Keep disk buffering, raise `mem_limit`, or reduce sinks |
+| Worlds missing | Bake not run | `make bake` |
+| `make down` lost data | Used `down -v` / `make down-v` | Destructive by design; restore from backup |
+
+---
+
+## 12. Production checklist
+
+- [ ] Dedicated DMZ VM/VLAN; no production colocation.
+- [ ] Dedicated decoy hostname and a real TLS certificate.
+- [ ] `EDGE_BIND_IP` = DMZ interface; `MGMT_BIND_IP` loopback or management VLAN.
+- [ ] Authorized scanners/monitoring in the allowlist; never the proxy.
+- [ ] Proxy overwrites `X-Forwarded-For`; `trust_proxy_cidrs` set to the proxy only.
+- [ ] Host `DOCKER-USER` egress lock applied (and after Docker restarts).
+- [ ] Dedicated SIEM sink; EDL/webhook blocking receiver if desired.
+- [ ] Start in dry-run; verify T0/T1/T2 and the real client IP.
+- [ ] Set `MIRAGE_DRY_RUN=false`; verify T3/T4 in a controlled test.
+- [ ] Configure `configs/world.json` (owned domain/brand) and re-bake.
+- [ ] Back up `sqlite_data`/`ocsf_logs`; schedule secret and certificate rotation.

@@ -1,0 +1,114 @@
+# Testing & Verification
+
+How to validate a MirageGate deployment and what each suite proves. These are
+the suites CI runs; evidence from the reference host is at the bottom.
+
+> **Warning:** `make e2e` and `make e2e-base-path` reset containers **and
+> named volumes** (IoC/OCSF data is deleted). Back up `sqlite_data` and
+> `ocsf_logs` first if you care about history, or run them on a scratch host.
+
+## 1. Quick matrix
+
+| Command | Needs | Proves |
+| :--- | :--- | :--- |
+| `make test-go` | Go 1.26+ | store/dedup/TTL/retention, sanitization, API/STIX, OCSF, HMAC/SSRF dialer, retries |
+| `make test-python` | Python 3.10+ | baker schemas/coherence/permissions, world zone+branding, renderer YAML parity |
+| `make test-lua` / `make test-lua-unit` | Docker or `luacheck`/`resty` | Lua syntax; signals, IP/CIDR/XFF, sanitize, wording variants |
+| `make test-vector` | Docker | `configs/vector.yaml` validates |
+| `make test-edge` | Docker | OpenResty `-t` with the real config and certs |
+| `make e2e` | Docker, stack | 28 container checks (T0–T4, feeds, webhooks, OCSF, fail-open, fingerprints) |
+| `make e2e-base-path` | Docker, stack | 15 checks for full-capability `base_path` mode |
+| `make verify-isolation` | Running stack | 25 runtime boundary/ACL checks |
+| `make benchmark` | Running stack | memory ceiling, edge/API latency, agent turn cost |
+| `make loadtest` | Running stack | sustained concurrency, no 5xx/connection errors |
+| `make validate` | Docker, Go, Python | compose config + the static suites above |
+
+`make test` runs Go, Python, Lua (syntax + unit), Vector and OpenResty checks.
+
+## 2. What the suites cover
+
+### Go (`go vet`, `gofmt -l`, `go test -race ./...`)
+
+- SQLite store: IOC upsert semantics, tier filtering, TTL deletion, evidence
+  retention/capping, webhook queue lifecycle, dedup windows.
+- Sanitization: ANSI/control/bidi stripping, HTML escaping, rune-safe
+  truncation, strict IP/tier validation.
+- API: auth (constant-time), EDL, STIX (stable IDs, ms timestamps, IPv6
+  patterns, expired exclusion), IoC detail/events.
+- Consumer: evidence accumulation, monotonic tier, webhook planning.
+- OCSF: required fields, stable finding UIDs, per-tier confidence, observables,
+  rotation, bounded dedup map.
+- Webhooks: HMAC signing/verification, redirect refusal, dial-time SSRF
+  checks (incl. DNS resolving to loopback), retries/backoff/dead-letter,
+  `max_retries: 0`.
+- Config: defaults, validation, retry/`base_path` edge cases.
+
+### Python
+
+- Baker: every ledger validates against `ledger_schema.json`; chain, host zone,
+  expired JWT/invalid signature, manifest hashes, permissions, human exit
+  links, no self-announcing decoy content, deterministic output, SLM fallback.
+- World zone/branding: hosts confined to the configured zone, branding in
+  pages/hosts, invalid zone/organization rejection, missing/bad config,
+  operator-config-over-SLM precedence.
+- Renderer: edge JSON matches real YAML semantics (inline comments), rejects
+  invalid `base_path`/`t4_policy`/threshold types.
+
+### Lua
+
+Syntax (`lint-lua.sh`) plus unit tests (`scripts/test-lua.sh`) for the
+security-critical pure modules: signal extraction/false positives
+(cachebusters, exploit in body), IP/CIDR parsing parity with Go, rightmost-
+untrusted XFF walking, sanitization, deterministic wording variants and path
+prefix normalization/stripping.
+
+### Container E2E (`make e2e`)
+
+Allowlist bypass and no-telemetry; T0 single canary (no tarpit/webhook);
+cookie issuance/reuse; display-only T0 login; cachebuster false-positive
+regression; T1 escalation and IP-floor reset resistance; T2 byte-identical
+dead ends; restart + concurrent probes keep tier/world; T3 chain + tarpit;
+T4 silent drop on credential attempt; EDL/STIX activation; HMAC webhooks;
+OCSF through Vector; Valkey fail-open; and fingerprint invariants (no
+`Server` header, no nginx/product markers, cookie-free absolute cacheable
+robots/sitemap, no synthetic tarpit comments).
+
+### Base-path E2E (`make e2e-base-path`, `base_path: /staging`)
+
+Prefix ownership and unscored 404 outside the prefix; re-anchored portal /
+chain / robots / sitemap; prefix-scoped cookie reuse; production exit link;
+T0–T4 ladder under the prefix; full-URI telemetry retention.
+
+### Isolation (`make verify-isolation`)
+
+Read-only rootfs (4 services), `cap_drop: ALL` + no-new-privileges, network
+segmentation (edge cannot reach IoC/SIEM nets or the API by name/IP), read-only
+worlds/OCSF mounts, least-privilege Valkey ACL denials, unauthenticated access
+denied, loopback-only API, no published Valkey port.
+
+## 3. Performance & load
+
+`make benchmark` fails above 300 MiB total live RSS or 100 ms health p95.
+`make loadtest` fails above 250 ms benign T0 p95, 1.5 s lure p95, or any
+5xx/connection error. Both probe from disposable fresh-IP containers so prior
+deception state (IP tier floor) cannot skew results.
+
+## 4. Reference evidence (2026-12-07)
+
+Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
+
+| Check | Result |
+| :--- | :--- |
+| Go `vet`/`gofmt`/`test -race` | PASS (all packages) |
+| Python unittest | PASS — 30 tests |
+| Lua syntax + unit | PASS — 78 assertions |
+| `make test-edge`, Vector validate, compose config | PASS |
+| `make e2e` | PASS — **28/28** |
+| `make verify-isolation` | PASS — **25/25** |
+| `make e2e-base-path` | PASS — **15/15** |
+| `make benchmark` | PASS — **135.9 MiB** total; edge `/` p50 1.6 ms / p95 3.4 ms; API p95 1.7 ms |
+| `make loadtest` | PASS — 18 075 requests / 15 s (~1 200 req/s), zero 5xx/connection errors |
+| Fingerprint probe | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, `h2` on TLS |
+
+Historical verification runs, the pre-build critique and the full
+implementation review are kept under [archive/](HISTORY.md) for auditability.

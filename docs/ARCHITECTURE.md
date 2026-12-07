@@ -1,8 +1,8 @@
 # MirageGate Architecture
 
 This document describes the implemented system. The original blueprint is
-[design.md](design.md); design-review resolutions and exact policy tables are in
-[docs/DECISIONS.md](docs/DECISIONS.md).
+the original blueprint in [archive/design-blueprint.md](archive/design-blueprint.md);
+policy decisions and rationale are in [DECISIONS.md](DECISIONS.md).
 
 ---
 
@@ -216,7 +216,7 @@ surface is deliberately bland:
 - TLS negotiates HTTP/2 via ALPN.
 
 Residual tells are operator-controlled and documented in
-[docs/DECISIONS.md §18](docs/DECISIONS.md): default `.mirage.invalid` zone,
+[DECISIONS.md §13](DECISIONS.md): default `.mirage.invalid` zone,
 self-signed certificate, and the human-safe exit link.
 
 ### Tarpit
@@ -355,7 +355,7 @@ sink.
 
 ## 8. Verification
 
-The full suite is described in [docs/VERIFICATION.md](docs/VERIFICATION.md):
+The full suite is described in [TESTING.md](TESTING.md):
 
 - Go `-race` tests for store/dedup/TTL/retention, sanitization, API/EDL/STIX
   (stable IDs, ms timestamps, IPv6 patterns, expired exclusion), HMAC/SSRF

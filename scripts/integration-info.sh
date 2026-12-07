@@ -57,7 +57,7 @@ fi
 printf '\nNext steps:\n'
 printf '  1. Point an A/AAAA record for %s at the DMZ host IP.\n' "$HOST"
 printf '  2. Verify: curl -k https://%s%s/robots.txt\n' "$HOST" "$https_suffix"
-printf '  3. Read docs/INTEGRATION.md for reverse-proxy and client-IP setup.\n'
+printf '  3. Read docs/OPERATIONS.md for reverse-proxy and client-IP setup.\n'
 case "$HOST" in
   *.invalid)
     printf '\nNOTE: TLS_HOSTNAME is still %s. Set a DNS name you control and run\n' "$HOST"
@@ -66,7 +66,7 @@ case "$HOST" in
 esac
 
 # Deception-fingerprint warnings: the remaining tells an operator controls
-# (see docs/DECISIONS.md section 18).
+# (see docs/DECISIONS.md section 13).
 WORLD_CFG="$ROOT_DIR/configs/world.json"
 WORLD_DOMAIN=""
 if [ -f "$WORLD_CFG" ]; then

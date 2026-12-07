@@ -43,7 +43,7 @@ server {
 # and `make recreate`, then route ONLY that prefix here (do not strip it).
 # The edge serves the complete world under /staging/, scopes the sid cookie
 # to the prefix and 404s everything else. Add `Disallow: /staging/` to your
-# production robots.txt to keep the crawler canary. See docs/INTEGRATION.md.
+# production robots.txt to keep the crawler canary. See docs/OPERATIONS.md.
 #
 # server {
 #     listen 443 ssl;

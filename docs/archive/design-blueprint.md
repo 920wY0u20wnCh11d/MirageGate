@@ -1,12 +1,15 @@
+> **Archived historical document.** Kept unchanged for auditability; relative links and numbers may be stale.
+> Current docs: [../ARCHITECTURE.md](../ARCHITECTURE.md), [../OPERATIONS.md](../OPERATIONS.md), [../DECISIONS.md](../DECISIONS.md), [../TESTING.md](../TESTING.md).
+
 # MirageGate — Adaptive HTTP/API Deception Perimeter
 
 > **License:** Apache 2.0  
 > **Target Threat:** Autonomous AI penetration-testing agents (ARTEX-class and LLM-driven recon/exploitation frameworks)  
 > **Deployment Model:** Hardened Multi-Container Docker Compose (Dirty-Zone DMZ)
 >
-> **Implementation:** built and verified; see [README.md](README.md),
-> [ARCHITECTURE.md](ARCHITECTURE.md), [docs/DECISIONS.md](docs/DECISIONS.md) and
-> [docs/VERIFICATION.md](docs/VERIFICATION.md).
+> **Implementation:** built and verified; see [README.md](../../README.md),
+> [ARCHITECTURE.md](../../docs/ARCHITECTURE.md), [docs/DECISIONS.md](../DECISIONS.md) and
+> [docs/VERIFICATION.md](../TESTING.md).
 
 ---
 

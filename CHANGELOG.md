@@ -7,7 +7,7 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
-- **Deception-fingerprint audit and hardening** (see DECISIONS §18): removed
+- **Deception-fingerprint audit and hardening** (see [docs/DECISIONS.md §13](docs/DECISIONS.md)): removed
   the `Server: openresty` header, replaced nginx signature error pages with
   plain bodies (400/413/414/404/5xx, incl. internal 494–497), de-duplicated
   `X-Content-Type-Options`, stopped issuing session cookies from
@@ -35,13 +35,12 @@ All notable changes to MirageGate are documented here. This project follows
   `robots.txt`/`sitemap.xml` are served; a `Disallow: <prefix>/` line in
   production robots.txt preserves the crawler canary (domain-root ownership is
   the one physical constraint). Validated identically in Go, the renderer and
-  Lua; proven by `make e2e-base-path` (15 checks). See docs/INTEGRATION.md and
-  docs/DECISIONS.md §16.
+  Lua; proven by `make e2e-base-path` (15 checks). See docs/OPERATIONS.md and
+  [docs/DECISIONS.md §11](docs/DECISIONS.md).
 
 ### Fixed
 
-- Review fixes (see [review-2026-12-07.md](review-2026-12-07.md) and
-  [docs/DECISIONS.md §15](docs/DECISIONS.md)):
+- Review fixes (see [docs/archive/review-2026-12-07.md](docs/archive/review-2026-12-07.md)):
   - Session cookie validator: `^%x{32}$` is not a Lua pattern, so `sid` was
     re-issued on every request. Valid cookies are now reused; E2E echoes the
     cookie and asserts no rotation.
@@ -121,7 +120,8 @@ All notable changes to MirageGate are documented here. This project follows
 
 ## [1.0.0] - 2026-12-06
 
-Initial implementation of the design described in [design.md](design.md).
+Initial implementation of the design described in
+[docs/archive/design-blueprint.md](docs/archive/design-blueprint.md).
 
 ### Added
 

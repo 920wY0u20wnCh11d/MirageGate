@@ -1,0 +1,26 @@
+# History & Archive
+
+MirageGate was built from a written blueprint, reviewed before coding, and
+later audited. Those documents are preserved here unchanged for auditability;
+they are **historical**, not current documentation.
+
+| Document | What it is |
+| :--- | :--- |
+| [archive/design-blueprint.md](archive/design-blueprint.md) | Original design + master build prompt (v2). Superseded by [ARCHITECTURE.md](ARCHITECTURE.md). |
+| [archive/pre-build-critique.md](archive/pre-build-critique.md) | Pre-implementation review that identified blocking gaps. Every item was addressed; see [DECISIONS.md](DECISIONS.md). |
+| [archive/review-2026-12-07.md](archive/review-2026-12-07.md) | Post-implementation code review: reproduced defects, fixes and verification. All findings were fixed; see the CHANGELOG. |
+
+## Timeline
+
+1. **Blueprint** — design and multi-container specification (`design-blueprint.md`).
+2. **Critique** — implementation blockers and security gaps identified
+   (`pre-build-critique.md`), resolved in the first implementation.
+3. **v1.0.0** — four-container stack, baker, IoC engine, E2E/isolation suites.
+4. **2026-12-07 review** — four reproduced defects (cookie validator, hydration
+   race, config drift, unbounded fail-open) plus lifecycle/feed/ops gaps fixed.
+5. **2026-12-07 additions** — full-capability production path prefix
+   (`base_path`), operator-owned world zone/branding, deception-fingerprint
+   audit, Lua unit tests, load test, docs consolidation.
+
+Per-change detail lives in the [CHANGELOG](../CHANGELOG.md); policy rationale
+in [DECISIONS.md](DECISIONS.md).

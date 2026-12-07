@@ -1,7 +1,10 @@
+> **Archived historical document.** Kept unchanged for auditability; relative links and numbers may be stale.
+> Current docs: [../ARCHITECTURE.md](../ARCHITECTURE.md), [../OPERATIONS.md](../OPERATIONS.md), [../DECISIONS.md](../DECISIONS.md), [../TESTING.md](../TESTING.md).
+
 > **Implementation status (2026-12-06):** every blocking item, security gap
 > and operability concern below has been resolved in the code and documented
-> with exact policies in [docs/DECISIONS.md](docs/DECISIONS.md). Verification
-> evidence is in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+> with exact policies in [docs/DECISIONS.md](../DECISIONS.md). Verification
+> evidence is in [docs/VERIFICATION.md](../TESTING.md).
 
 # Critique
 
