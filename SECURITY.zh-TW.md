@@ -216,6 +216,7 @@ sudo ./scripts/harden-dmz-firewall.sh check
 ## 11. 已知限制
 
 - 預設使用自簽誘捕 TLS。
+- 可選的路由隨機化只改變路由葉名；頁面版面、CSS 與評分前綴在不同種子間仍相同。
 - 基於 UA 的爬蟲允許清單可被偽造。
 - IP 下限可能合併 NAT 對端，對共用出口過度升級。
 - 主機防火牆規則需要 root，且不會由 Compose 自動套用。

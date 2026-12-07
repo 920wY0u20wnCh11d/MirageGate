@@ -245,6 +245,15 @@ worlds/manifest.json                  aggregate world hashes
 「活躍部署」看起來是最新的，同時所有合成憑證都維持過期。`--mode=slm` 使用
 llama.cpp（固定版本）的 JSON 文法槽位，搭配 schema 驗證與確定性回退。
 
+### 可選的葉名路由隨機化
+
+設定 `WORLD_ROUTE_RANDOMIZATION=true`（或 `configs/world.json` 中的
+`route_randomization: true`）後，每個種子的帳本還會帶有確定性的 `routes` 與
+`route_files` 表。`chain` 與預烘焙產物檔名使用實際選取的路徑。只有葉名變化；
+評分前綴 `/api/v2/debug/`、`/internal-staging/`、`/config/` 保持固定，
+以便 `access.lua` 在選種前辨識誘餌。邊緣透過鎖定種子的路由表解析路徑；沒有路由表
+時回退到舊版固定路徑。詳見 [ROUTE_RANDOMIZATION.zh-TW.md](ROUTE_RANDOMIZATION.zh-TW.md)。
+
 edge 在啟動時把每個產物預載入 `ngx.shared.mirage_worlds`（這是唯一允許阻塞式
 檔案 I/O 的地方）。若不存在任何世界，則使用內建的對人類安全回退世界，讓 edge
 仍能啟動。選用的 `exit_url` 設定會把對人類安全的「Return to Main Site」連結

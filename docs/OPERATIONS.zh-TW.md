@@ -224,6 +224,12 @@ make bake && make recreate
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的影子世界數量 |
 | `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.mirage.invalid`）；請設定你擁有的網域 |
 | `WORLD_ORGANIZATION` | 空 | 誘餌頁面/主機名中的品牌（空 = 虛構）；含空格的值請加引號 |
+| `WORLD_ROUTE_RANDOMIZATION` | `false` | 可選的逐種子路由葉名隨機化；需要重新烘焙 |
+
+可選逐種子路由隨機化是**烘焙期**功能：設定
+`WORLD_ROUTE_RANDOMIZATION=true`（或 `configs/world.json` 中的
+`route_randomization: true`）並執行 `make bake`。沒有路由表的既有世界繼續使用
+舊版固定路徑。詳見 [ROUTE_RANDOMIZATION.zh-TW.md](ROUTE_RANDOMIZATION.zh-TW.md)。
 
 ### 5.2 執行期策略（`configs/miragegate.yaml`）
 
@@ -406,7 +412,7 @@ ok = hmac.compare_digest(expected, received_signature)
 - OCSF NDJSON 會寫入 `ocsf_logs` 資料卷，並由 Vector 以唯讀方式讀取。請在
   `configs/vector.yaml` 啟用磁碟緩衝的 sink（Splunk HEC、Elastic/OpenSearch、
   Sentinel、Chronicle、OTLP）。console sink 預設為啟用。
-- 入門 Sigma 規則與關聯查詢位於 [siem-rules/](../siem-rules/README.md)。
+- 入門 Sigma 規則與關聯查詢位於 [siem-rules/](../siem-rules/README.zh-TW.md)。
 - OCSF 發現為 `Detection Finding` `class_uid 2004` / `type_uid 200401`、
   `metadata.version "1.10.0"`、嚴重度 T1 Informational → T4 High，並具備穩定的
   依 IP/依層級 `finding_info.uid`、毫秒時間戳記、可觀測項與 `unmapped` 證據

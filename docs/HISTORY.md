@@ -23,6 +23,8 @@ they are **historical**, not current documentation.
 5. **2026-12-07 additions** — full-capability production path prefix
    (`base_path`), operator-owned world zone/branding, deception-fingerprint
    audit, Lua unit tests, load test, docs consolidation.
+6. **2026-12-08 additions** — evidence-based confidence (`heuristic_v1`) and
+   optional per-seed route leaf randomization with an edge route map.
 
 Per-change detail lives in the [CHANGELOG](../CHANGELOG.md); policy rationale
 in [DECISIONS.md](DECISIONS.md).

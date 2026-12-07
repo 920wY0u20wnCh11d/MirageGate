@@ -3,8 +3,8 @@
 > 简体中文版 · [English](DECISIONS.md) · [繁體中文](DECISIONS.zh-TW.md)
 
 策略参考与理由。精确拓扑、信号表、转移条件与响应矩阵见
-[ARCHITECTURE.md](ARCHITECTURE.md)；部署流程见
-[OPERATIONS.md](OPERATIONS.md)；历史蓝图/评审见 [HISTORY.md](HISTORY.md)。
+[ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)；部署流程见
+[OPERATIONS.zh-CN.md](OPERATIONS.zh-CN.md)；历史蓝图/评审见 [HISTORY.zh-CN.md](HISTORY.zh-CN.md)。
 
 ---
 
@@ -160,7 +160,7 @@ HTTP/2。
 - E2E 使用仅测试配置（`allow_private_targets`、私有 webhook 接收器）；生产
   出厂为空目标。
 - `base_path`、世界区域/品牌与指纹加固在初始实现之后添加（见
-  [HISTORY.md](HISTORY.md)）。
+  [HISTORY.zh-CN.md](HISTORY.zh-CN.md)）。
 
 ## 15. 基于证据的置信度（heuristic_v1）
 
@@ -187,3 +187,21 @@ canary 探测达到的 T4 看起来完全相同。置信度现在衡量证据：
 - 证据列出现之前写入的行（`event_count == 0`）**来源未知**：不会凭猜测施加
   IP 下限惩罚，但在新事件刷新之前也拿不到持续性与决定性加分，因此迁移后的
   T4 行落在 medium/high 带，而非量表顶端。
+
+---
+
+## 16. 可选的路由随机化
+
+- `WORLD_ROUTE_RANDOMIZATION=true`（或 `configs/world.json` 中的
+  `route_randomization: true`）**默认关闭**。它是烘焙期的多样性功能，不是
+  按请求随机化。
+- 每个种子的账本获得确定性的 `routes` 与 `route_files` 表；`chain`、预烘焙
+  产物文件名、门户链接、串联 JSON 与部署状态 `next_action` 都会同步改写。
+  路由表在世界生命周期内固定，并写入清单。
+- 只有叶名变化。评分前缀 `/api/v2/debug/`、`/internal-staging/`、
+  `/config/` 保持固定，因为边缘在选出或加载行为者种子之前就要识别诱饵。
+- 边缘从锁定种子的账本解析路径；没有路由表时回退到旧版固定路径。对随机化世界
+  请求未知/旧路径会返回正常的 404/死路。
+- 该功能提升可采样多个世界的行为者的跨种子不可区分性；对只能看到一个锁定种子的
+  单一行为者没有帮助，也不改变页面布局、CSS 或路由前缀。
+- 完整设计与限制见 [ROUTE_RANDOMIZATION.zh-CN.md](ROUTE_RANDOMIZATION.zh-CN.md)。

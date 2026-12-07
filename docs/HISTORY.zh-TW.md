@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](HISTORY.md) · [简体中文](HISTORY.zh-CN.md)
 
-> 繁體中文版 · [English](HISTORY.md) · [简体中文](HISTORY.zh-CN.md)
-
 MirageGate 由一份書面藍圖建構，在編碼前經過評審，之後又受稽核。這些文件
 原樣保存在此處以便稽核；它們是**歷史文件**，不是目前的文件。
 
@@ -23,6 +21,8 @@ MirageGate 由一份書面藍圖建構，在編碼前經過評審，之後又受
    漂移、無界 fail-open），以及生命週期/feed/維運缺口。
 5. **2026-12-07 增補** —— 完整能力的正式路徑前綴（`base_path`）、操作者自有的
    世界區域/品牌、誘捕指紋稽核、Lua 單元測試、負載測試、文件整合。
+6. **2026-12-08 增補** —— 基於證據的置信度（`heuristic_v1`）與可選的逐種子
+   路由葉名隨機化及邊緣路由表。
 
 逐項變更細節見 [CHANGELOG](../CHANGELOG.md)；策略理由見
 [DECISIONS.zh-TW.md](DECISIONS.zh-TW.md)。

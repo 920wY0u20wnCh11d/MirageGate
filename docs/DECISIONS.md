@@ -226,3 +226,25 @@ evidence:
   also miss persistence/decisive bonuses until new events refresh them, so
   migrated T4 rows land in the medium/high band rather than the top of the
   scale.
+
+---
+
+## 16. Optional route randomization
+
+- `WORLD_ROUTE_RANDOMIZATION=true` (or `route_randomization: true` in
+  `configs/world.json`) is **off by default**. It is a bake-time diversity
+  feature, not a per-request randomizer.
+- A seed gets a deterministic `routes` map and `route_files` map in its
+  ledger; the `chain`, baked artifact names, portal links, chained JSON and
+  deploy-status `next_action` are rewritten to match. The map is fixed for the
+  life of the world and included in the manifest.
+- Only leaf names vary. The scoring prefixes `/api/v2/debug/`,
+  `/internal-staging/` and `/config/` stay fixed, because the edge must score
+  a canary before selecting or loading the actor’s seed.
+- The edge resolves paths from the locked seed’s ledger and falls back to the
+  legacy fixed routes when no map exists. Unknown/legacy paths against a
+  randomized world return the normal 404/dead-end response.
+- The feature improves cross-seed indistinguishability for actors that can
+  sample multiple worlds. It does not help a single actor that sees only one
+  locked seed, and it does not vary page layout, CSS or route prefixes.
+- Full design and limits: [ROUTE_RANDOMIZATION.md](ROUTE_RANDOMIZATION.md).

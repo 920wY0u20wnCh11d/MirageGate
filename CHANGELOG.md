@@ -7,6 +7,14 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Optional per-seed route randomization**: set
+  `WORLD_ROUTE_RANDOMIZATION=true` (or `route_randomization: true` in
+  `configs/world.json`) and re-bake to give each seed deterministic
+  debug/deploy/config leaf names. Ledgers gain `routes`/`route_files` maps,
+  the `chain`, portal links, chained JSON and artifact names are rewritten,
+  and the edge resolves the locked seed’s map with legacy fallback. Scoring
+  prefixes stay fixed for pre-seed canary detection. Default off; five new
+  baker tests and [docs/ROUTE_RANDOMIZATION.md](docs/ROUTE_RANDOMIZATION.md).
 - **Evidence-based confidence (`heuristic_v1`)**: `confidence` is no longer a
   fixed tier relabelling. The Pull API/STIX/OCSF/webhook surface now carries
   an explainable 0–99 score computed from evidence: evidence breadth (distinct

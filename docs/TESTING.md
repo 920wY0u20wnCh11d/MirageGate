@@ -56,6 +56,9 @@ the suites CI runs; evidence from the reference host is at the bottom.
 - World zone/branding: hosts confined to the configured zone, branding in
   pages/hosts, invalid zone/organization rejection, missing/bad config,
   operator-config-over-SLM precedence.
+- Route randomization: deterministic route maps, unique paths, schema/chain
+  validation, artifact/link/JSON rewriting, legacy fallback, disabled-by-default
+  behavior and env/config precedence.
 - Renderer: edge JSON matches real YAML semantics (inline comments), rejects
   invalid `base_path`/`t4_policy`/threshold types.
 

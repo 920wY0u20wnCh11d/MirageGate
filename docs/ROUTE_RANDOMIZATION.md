@@ -1,5 +1,7 @@
 # Optional Route Randomization
 
+> English · [简体中文](ROUTE_RANDOMIZATION.zh-CN.md) · [繁體中文](ROUTE_RANDOMIZATION.zh-TW.md)
+
 MirageGate can vary the **leaf names** of its baked debug/deploy/config routes
 per seed. This is disabled by default. It is a diversity feature, not a
 per-request randomizer: a seed’s route map is fixed, deterministic and written

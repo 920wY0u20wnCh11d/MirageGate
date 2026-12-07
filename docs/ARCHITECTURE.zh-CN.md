@@ -4,7 +4,7 @@
 
 本文档描述已实现的系统。原始蓝图见
 [archive/design-blueprint.md](archive/design-blueprint.md)；
-策略决策与理由见 [DECISIONS.md](DECISIONS.md)。
+策略决策与理由见 [DECISIONS.zh-CN.md](DECISIONS.zh-CN.md)。
 
 ---
 
@@ -201,7 +201,7 @@ T2 响应体按固定字段顺序从锁定账本组装，因此重复探测逐�
   `nginx` 或 `.invalid` 标记；
 - TLS 通过 ALPN 协商 HTTP/2。
 
-残留的可识别特征由操作者控制，见 [DECISIONS.md §13](DECISIONS.md)：默认
+残留的可识别特征由操作者控制，见 [DECISIONS.zh-CN.md §13](DECISIONS.zh-CN.md)：默认
 `.mirage.invalid` 区域、自签证书，以及对人类安全的退出链接。
 
 ### 泥沼（Tarpit）
@@ -239,6 +239,15 @@ worlds/manifest.json                  aggregate world hashes
 （种子，烘焙日期）可复现：世界锚定到烘焙当天，使“活跃部署”看起来是最新的，
 同时所有合成凭据保持过期。`--mode=slm` 使用 llama.cpp（固定发行版）的 JSON
 语法槽位，带 schema 校验与确定性回退。
+
+### 可选的叶名路由随机化
+
+设置 `WORLD_ROUTE_RANDOMIZATION=true`（或 `configs/world.json` 中的
+`route_randomization: true`）后，每个种子的账本还会带有确定性的 `routes` 与
+`route_files` 表。`chain` 与预烘焙产物文件名使用实际选中的路径。只有叶名变化；
+评分前缀 `/api/v2/debug/`、`/internal-staging/`、`/config/` 保持固定，
+以便 `access.lua` 在选种前识别诱饵。边缘通过锁定种子的路由表解析路径；没有路由表
+时回退到旧版固定路径。详见 [ROUTE_RANDOMIZATION.zh-CN.md](ROUTE_RANDOMIZATION.zh-CN.md)。
 
 edge 在启动时把每个产物预加载进 `ngx.shared.mirage_worlds`（这是唯一允许
 阻塞文件 I/O 的地方）。若不存在世界，则使用内置的对人类安全的回退世界，使
@@ -369,7 +378,7 @@ OCSF/webhook 时按事件计算。分段：`< 35` low、`< 70` medium，其余 h
 
 ## 8. 验证
 
-完整套件见 [TESTING.md](TESTING.md)：
+完整套件见 [TESTING.zh-CN.md](TESTING.zh-CN.md)：
 
 - Go `-race` 测试：store/去重/TTL/保留、清洗、API/EDL/STIX（稳定 ID、毫秒
   时间戳、IPv6 模式、过期排除）、HMAC/SSRF 拨号器、重试/死信（含

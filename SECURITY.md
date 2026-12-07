@@ -237,6 +237,8 @@ certificate (install a matching certificate), and the human-safe exit link.
 ## 11. Known limitations
 
 - Self-signed decoy TLS by default.
+- Optional route randomization varies only route leaves; page layout, CSS and
+  scoring prefixes remain identical across seeds.
 - UA-based crawler allowlist is spoofable.
 - IP floor can merge NAT peers and over-escalate a shared egress.
 - Host firewall rules require root and are not applied automatically by Compose.

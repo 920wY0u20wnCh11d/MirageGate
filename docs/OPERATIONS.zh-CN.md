@@ -3,8 +3,8 @@
 > 简体中文版 · [English](OPERATIONS.md) · [繁體中文](OPERATIONS.zh-TW.md)
 
 MirageGate 的部署、配置、API/feeds 与日常运维。设计见
-[ARCHITECTURE.md](ARCHITECTURE.md)；策略理由见 [DECISIONS.md](DECISIONS.md)；
-测试与证据见 [TESTING.md](TESTING.md)。
+[ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)；策略理由见 [DECISIONS.zh-CN.md](DECISIONS.zh-CN.md)；
+测试与证据见 [TESTING.zh-CN.md](TESTING.zh-CN.md)。
 
 MirageGate **不是内联生产代理**。它是一个诱捕边界，拥有自己的 HTTP 主机名
 ——或通过 `base_path` 拥有生产主机名的一个子路径（完整能力，见下文）。
@@ -221,6 +221,12 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的世界数 |
 | `WORLD_DOMAIN` | 空 | 烘焙世界的区域（空 = 保留 `.mirage.invalid`）；设置你拥有的域名 |
 | `WORLD_ORGANIZATION` | 空 | 诱捕页面/主机名中的品牌（空 = 虚构）；含空格的值请加引号 |
+| `WORLD_ROUTE_RANDOMIZATION` | `false` | 可选的逐种子路由叶名随机化；需要重新烘焙 |
+
+可选逐种子路由随机化是**烘焙期**功能：设置
+`WORLD_ROUTE_RANDOMIZATION=true`（或 `configs/world.json` 中的
+`route_randomization: true`）并运行 `make bake`。没有路由表的既有世界继续使用
+旧版固定路径。详见 [ROUTE_RANDOMIZATION.zh-CN.md](ROUTE_RANDOMIZATION.zh-CN.md)。
 
 ### 5.2 运行时策略（`configs/miragegate.yaml`）
 
@@ -402,7 +408,7 @@ ok = hmac.compare_digest(expected, received_signature)
 - OCSF NDJSON 写入 `ocsf_logs` 卷，由 Vector 只读读取。在
   `configs/vector.yaml` 启用一个磁盘缓冲 sink（Splunk HEC、
   Elastic/OpenSearch、Sentinel、Chronicle、OTLP）。console sink 默认启用。
-- 入门 Sigma 规则与关联查询见 [siem-rules/](../siem-rules/README.md)。
+- 入门 Sigma 规则与关联查询见 [siem-rules/](../siem-rules/README.zh-CN.md)。
 - OCSF 发现是 `Detection Finding` `class_uid 2004` / `type_uid 200401`、
   `metadata.version "1.10.0"`、严重度 T1 Informational → T4 High，带稳定的
   按 IP/层级 `finding_info.uid`、毫秒时间戳、可观测项与 `unmapped` 证据块。
@@ -432,7 +438,7 @@ ok = hmac.compare_digest(expected, received_signature)
 | `make benchmark` / `make loadtest` | 内存/延迟与持续并发 |
 | `make firewall-apply` / `make firewall-check` | 主机 DMZ 出口锁（root） |
 
-测试细节与当前证据：[TESTING.md](TESTING.md)。
+测试细节与当前证据：[TESTING.zh-CN.md](TESTING.zh-CN.md)。
 
 ---
 

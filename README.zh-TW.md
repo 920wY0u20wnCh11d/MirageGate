@@ -6,6 +6,10 @@ MirageGate 是一套 Apache-2.0 授權、可自行託管的**誘捕邊界**：�
 
 請求路徑中沒有即時 LLM；誘捕世界在氣隙容器中離線產生，即時堆疊只用 CPU，不會被模型拖慢。
 
+- **對人類安全的被動防禦** —— 可見退出連結、無利用載荷、無提示注入內容、不反擊。
+- **確定性經濟學** —— 世界離線烘焙；即時堆疊不呼叫模型，也不修改鎖定世界。
+- **誠實的預設值** —— 試跑開啟、Webhook 目標為空、最小 loopback/範例允許清單、管理 API 僅回環。
+
 [English](README.md) | **繁體中文** | [简体中文](README.zh-CN.md)
 
 ## 一覽
@@ -15,9 +19,9 @@ MirageGate 是一套 Apache-2.0 授權、可自行託管的**誘捕邊界**：�
 | 即時容器 | edge（OpenResty/Lua）、Valkey、ioc-engine（Go）、Vector |
 | 入口 | `:8080` HTTP、`:8443` TLS + HTTP/2；IPv4/IPv6 |
 | 管理 | Pull API 綁定 `127.0.0.1:9090`（Bearer Token） |
-| 資源 | 參考執行四個容器共約 136 MiB RSS |
+| 資源 | 參考執行四個容器共 135.9 MiB RSS |
 | 世界 | 預設 4 個（`worlds/seed_XX`，schema 驗證 + SHA-256 清單） |
-| 層級 | T1 抖動、T2 逐位元組一致的死路、T3 泥沼 + 串接 staging API、T4 靜默中斷 |
+| 層級 | T1 抖動、T2 逐位元組一致的死路、T3 泥沼 + 串接 staging API、T4 對主動利用/樞轉斷線 |
 | 偵測 | 多訊號評分、穩定行為者身分、IP 層級下限、層級單調 |
 
 ## 快速開始
@@ -55,11 +59,15 @@ T0 只觀察；T1 需 ≥ 2 個獨立訊號，鎖定一個世界並加入抖動�
 
 世界內容完全合成：憑證無效，主機名限制在**你控制的區域**內（預設 RFC 2606 的 `.mirage.invalid`；可在 `configs/world.json` 設定自有網域與品牌以提升真實感）。
 
+可選的 `WORLD_ROUTE_RANDOMIZATION=true` 會依種子改變 debug/deploy 路徑的葉名，
+同時保持評分前綴穩定；邊緣透過鎖定種子的路由表解析路徑並支援舊版回退。見
+[docs/ROUTE_RANDOMIZATION.zh-TW.md](docs/ROUTE_RANDOMIZATION.zh-TW.md)。
+
 ## 設定
 
-- `.env`：綁定位址、連接埠、TLS 主機名、產生的密鑰、試跑開關、允許清單/可信代理 CIDR（由 `make init` 產生，見 [.env.example](.env.example)）。
+- `.env`：綁定位址、連接埠、TLS 主機名、產生的密鑰、試跑開關、允許清單/可信代理 CIDR，以及可選的逐種子路由隨機化 `WORLD_ROUTE_RANDOMIZATION`（由 `make init` 產生，見 [.env.example](.env.example)）。
 - `configs/miragegate.yaml`：層級閾值、T4 策略、泥沼時間、允許清單、代理信任、Webhook 目標、feed 上限。
-- `configs/world.json`：離線 baker 的世界區域與品牌（選用）。
+- `configs/world.json`：離線 baker 的世界區域、品牌與可選 `route_randomization`。
 - `configs/vector.yaml`：SIEM sink（每個目標一個磁碟緩衝 sink）。
 
 完整參考、部署方式（專用網域、反向代理、正式路徑前綴、世界真實感）與疑難排解見 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
@@ -68,7 +76,7 @@ T0 只觀察；T1 需 ≥ 2 個獨立訊號，鎖定一個世界並加入抖動�
 
 - `MIRAGE_DRY_RUN=true`：只評分與輸出遙測，不泥沼、不中斷。
 - Webhook 目標為空；API 需要 Token；管理 API 僅 loopback。
-- 允許清單預設為空；**不要**把代理位址加入允許清單。
+- 允許清單預設僅含 loopback/範例範圍；加入授權掃描器，但**不要**加入代理位址。
 - 非 root UID、唯讀根檔案系統、`cap_drop: ALL`、no-new-privileges、內部分段網路。
 - 無伺服器指紋（移除 `Server` 標頭、無 nginx 簽章錯誤頁、爬蟲檔案不設 Cookie、無合成泥沼標記）。
 
@@ -76,7 +84,7 @@ T0 只觀察；T1 需 ≥ 2 個獨立訊號，鎖定一個世界並加入抖動�
 
 ```sh
 make test              # Go -race/vet、Python、Lua 語法+單元、Vector、OpenResty
-make e2e               # 28 項容器檢查（T0–T4、feed、Webhook、fail-open、指紋）
+make e2e               # 29 項容器檢查（T0–T4、feed、Webhook、fail-open、指紋）
 make e2e-base-path     # 15 項正式路徑前綴完整能力檢查
 make verify-isolation  # 25 項執行期邊界/ACL 檢查
 make benchmark         # 記憶體/延遲上限
@@ -94,12 +102,13 @@ make loadtest          # 持續並行
 | [docs/ARCHITECTURE.zh-TW.md](docs/ARCHITECTURE.zh-TW.md) | 拓撲、邊緣流水線、層級/訊號、世界、事件、故障行為 |
 | [docs/DECISIONS.zh-TW.md](docs/DECISIONS.zh-TW.md) | 設計決策與理由 |
 | [docs/TESTING.zh-TW.md](docs/TESTING.zh-TW.md) | 測試套件、覆蓋內容、參考證據 |
+| [docs/ROUTE_RANDOMIZATION.zh-TW.md](docs/ROUTE_RANDOMIZATION.zh-TW.md) | 可選的逐種子路由隨機化與邊緣路由表（[English](docs/ROUTE_RANDOMIZATION.md) · [简中](docs/ROUTE_RANDOMIZATION.zh-CN.md)） |
 | [docs/HISTORY.zh-TW.md](docs/HISTORY.zh-TW.md) | 藍圖、建置前評審、實作複審 |
 | [SECURITY.zh-TW.md](SECURITY.zh-TW.md) | 威脅模型、強化、指紋衛生、限制 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本變更 |
 | [siem-rules/](siem-rules/README.zh-TW.md) | Sigma 規則與關聯查詢 |
 
-每篇文件都有英文版（`docs/*.md`、`SECURITY.md`）與 [简体中文](README.zh-CN.md)
+除 `CHANGELOG.md` 外，每篇指南都有英文版（`docs/*.md`、`SECURITY.md`）與 [简体中文](README.zh-CN.md)
 版（`docs/*.zh-CN.md`）。
 
 ## 已知限制

@@ -259,6 +259,18 @@ current while all synthetic credentials stay expired. `--mode=slm` uses
 llama.cpp (pinned release) JSON grammar slots with schema validation and
 deterministic fallback.
 
+### Optional route leaf randomization
+
+With `WORLD_ROUTE_RANDOMIZATION=true` (or `route_randomization: true` in
+`configs/world.json`), each seed also carries a deterministic `routes` map and
+`route_files` map in its ledger. The `chain` and baked artifact filenames use
+the actual selected paths. Only leaf names vary; the scoring prefixes
+`/api/v2/debug/`, `/internal-staging/` and `/config/` stay fixed so
+`access.lua` can classify a canary before the seed is selected. The edge
+resolves paths through the locked seed’s route map and falls back to the legacy
+fixed routes when no map exists. See
+[ROUTE_RANDOMIZATION.md](ROUTE_RANDOMIZATION.md).
+
 The edge preloads every artifact into `ngx.shared.mirage_worlds` at
 startup (the only place blocking file I/O is allowed). If no worlds exist, it
 uses a built-in human-safe fallback world so the edge still starts. The

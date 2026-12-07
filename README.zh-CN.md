@@ -6,6 +6,10 @@ MirageGate 是一套 Apache-2.0 授权、可自行托管的**诱捕边界**：�
 
 请求路径中没有实时 LLM；诱捕世界在气隙容器中离线产生，实时堆栈只用 CPU，不会被模型拖慢。
 
+- **对人类安全的被动防御** —— 可见退出链接、无利用载荷、无提示注入内容、不反击。
+- **确定性经济学** —— 世界离线烘焙；实时堆栈不调用模型，也不修改锁定世界。
+- **诚实的默认值** —— 试跑开启、Webhook 目标为空、最小 loopback/示例允许列表、管理 API 仅回环。
+
 [English](README.md) | [繁體中文](README.zh-TW.md) | **简体中文**
 
 ## 一览
@@ -15,9 +19,9 @@ MirageGate 是一套 Apache-2.0 授权、可自行托管的**诱捕边界**：�
 | 实时容器 | edge（OpenResty/Lua）、Valkey、ioc-engine（Go）、Vector |
 | 入口 | `:8080` HTTP、`:8443` TLS + HTTP/2；IPv4/IPv6 |
 | 管理 | Pull API 绑定 `127.0.0.1:9090`（Bearer Token） |
-| 资源 | 参考运行四个容器共约 136 MiB RSS |
+| 资源 | 参考运行四个容器共 135.9 MiB RSS |
 | 世界 | 默认 4 个（`worlds/seed_XX`，schema 验证 + SHA-256 清单） |
-| 层级 | T1 抖动、T2 逐字节一致的死路、T3 泥沼 + 串联 staging API、T4 静默中断 |
+| 层级 | T1 抖动、T2 逐字节一致的死路、T3 泥沼 + 串联 staging API、T4 对主动利用/枢转断连 |
 | 检测 | 多信号评分、稳定行为者身份、IP 层级下限、层级单调 |
 
 ## 快速开始
@@ -55,11 +59,15 @@ T0 只观察；T1 需 ≥ 2 个独立信号，锁定一个世界并加入抖动�
 
 世界内容完全合成：凭据无效，主机名限制在**你控制的区域**内（默认 RFC 2606 的 `.mirage.invalid`；可在 `configs/world.json` 设置自有域名与品牌以提升真实感）。
 
+可选的 `WORLD_ROUTE_RANDOMIZATION=true` 会按种子改变 debug/deploy 路径的叶名，
+同时保持评分前缀稳定；边缘通过锁定种子的路由表解析路径并支持旧版回退。见
+[docs/ROUTE_RANDOMIZATION.zh-CN.md](docs/ROUTE_RANDOMIZATION.zh-CN.md)。
+
 ## 配置
 
-- `.env`：绑定地址、端口、TLS 主机名、生成的密钥、试跑开关、允许列表/可信代理 CIDR（由 `make init` 产生，见 [.env.example](.env.example)）。
+- `.env`：绑定地址、端口、TLS 主机名、生成的密钥、试跑开关、允许列表/可信代理 CIDR，以及可选的逐种子路由随机化 `WORLD_ROUTE_RANDOMIZATION`（由 `make init` 产生，见 [.env.example](.env.example)）。
 - `configs/miragegate.yaml`：层级阈值、T4 策略、泥沼时间、允许列表、代理信任、Webhook 目标、feed 上限。
-- `configs/world.json`：离线 baker 的世界区域与品牌（可选）。
+- `configs/world.json`：离线 baker 的世界区域、品牌与可选 `route_randomization`。
 - `configs/vector.yaml`：SIEM sink（每个目标一个磁盘缓冲 sink）。
 
 完整参考、部署方式（专用域名、反向代理、正式路径前缀、世界真实感）与故障排除见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
@@ -68,7 +76,7 @@ T0 只观察；T1 需 ≥ 2 个独立信号，锁定一个世界并加入抖动�
 
 - `MIRAGE_DRY_RUN=true`：只评分与输出遥测，不泥沼、不中断。
 - Webhook 目标为空；API 需要 Token；管理 API 仅 loopback。
-- 允许列表默认为空；**不要**把代理地址加入允许列表。
+- 允许列表默认仅含 loopback/示例范围；添加授权扫描器，但**不要**加入代理地址。
 - 非 root UID、只读根文件系统、`cap_drop: ALL`、no-new-privileges、内部分段网络。
 - 无服务器指纹（移除 `Server` 头、无 nginx 签名错误页、爬虫文件不设 Cookie、无合成泥沼标记）。
 
@@ -76,7 +84,7 @@ T0 只观察；T1 需 ≥ 2 个独立信号，锁定一个世界并加入抖动�
 
 ```sh
 make test              # Go -race/vet、Python、Lua 语法+单元、Vector、OpenResty
-make e2e               # 28 项容器检查（T0–T4、feed、Webhook、fail-open、指纹）
+make e2e               # 29 项容器检查（T0–T4、feed、Webhook、fail-open、指纹）
 make e2e-base-path     # 15 项正式路径前缀完整能力检查
 make verify-isolation  # 25 项运行时边界/ACL 检查
 make benchmark         # 内存/延迟上限
@@ -94,12 +102,13 @@ make loadtest          # 持续并发
 | [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md) | 拓扑、边缘流水线、层级/信号、世界、事件、故障行为 |
 | [docs/DECISIONS.zh-CN.md](docs/DECISIONS.zh-CN.md) | 设计决策与理由 |
 | [docs/TESTING.zh-CN.md](docs/TESTING.zh-CN.md) | 测试套件、覆盖内容、参考证据 |
+| [docs/ROUTE_RANDOMIZATION.zh-CN.md](docs/ROUTE_RANDOMIZATION.zh-CN.md) | 可选的逐种子路由随机化与边缘路由表（[English](docs/ROUTE_RANDOMIZATION.md) · [繁中](docs/ROUTE_RANDOMIZATION.zh-TW.md)） |
 | [docs/HISTORY.zh-CN.md](docs/HISTORY.zh-CN.md) | 蓝图、构建前评审、实现复审 |
 | [SECURITY.zh-CN.md](SECURITY.zh-CN.md) | 威胁模型、强化、指纹卫生、限制 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 | [siem-rules/](siem-rules/README.zh-CN.md) | Sigma 规则与关联查询 |
 
-每篇文档都有英文版（`docs/*.md`、`SECURITY.md`）与 [繁體中文](README.zh-TW.md)
+除 `CHANGELOG.md` 外，每篇指南都有英文版（`docs/*.md`、`SECURITY.md`）与 [繁體中文](README.zh-TW.md)
 版（`docs/*.zh-TW.md`）。
 
 ## 已知限制
