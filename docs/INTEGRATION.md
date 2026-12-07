@@ -112,21 +112,78 @@ They are different controls.
 
 ---
 
-## Can I mount it under a production path instead?
+## Mounting under a production path — full capability (`base_path`)
 
-It works only as a reduced-capability mode:
+MirageGate can own a subpath of your production hostname (e.g.
+`https://www.example.com/staging/`) with the **complete** deception world:
+portal, login, robots/sitemap lures, chained staging API, dead ends, tarpits,
+T0–T4 scoring and the T4 drop. No capability downgrade.
 
-- Production keeps `/`, `/robots.txt`, `/sitemap.xml` and the app routes.
-- MirageGate sees only the decoy prefixes routed to it
-  (`/internal-staging/`, `/api/v2/debug/`, `/legacy-admin/`, `/config/`).
-- The full-world root, the robots.txt canary, the clean sitemap and the
-  `sid` cookie isolation are lost or shared with production.
-- The current edge has no `base_path` option. If you want the complete
-  world under a prefix, that is a new feature, not a configuration switch.
+### 1. Configure the prefix
 
-Use the dedicated hostname when "no downgrade" is a requirement. A commented
-path-prefix Nginx example is included for environments where a subdomain is
-impossible.
+```yaml
+# configs/miragegate.yaml
+base_path: /staging     # any clean URL path prefix; "/" = dedicated hostname
+exit_url: /             # exit links lead to the real production root
+```
+
+Then re-render and recreate:
+
+```sh
+python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
+make recreate
+```
+
+The edge validates the prefix identically in Go, the renderer and Lua; an
+invalid value fails startup (Go/renderer) or is logged loudly (edge).
+
+### 2. Route ONLY the prefix at your front proxy
+
+```nginx
+# production server block
+location /staging/ {
+    proxy_pass http://10.30.0.20:8080;   # the MirageGate edge
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+location = /staging { return 301 /staging/; }
+# everything else stays on production
+```
+
+Do **not** strip the prefix at the proxy — the edge expects and validates it.
+Requests outside the prefix that still reach the edge get a plain, unscored
+404 (defense in depth).
+
+### 3. Keep the crawler canary
+
+The domain-root `robots.txt` belongs to production (HTTP semantics: crawlers
+only read it at the root). Add one line to your production robots.txt:
+
+```text
+Disallow: /staging/
+```
+
+Agents that honor robots will probe the prefix — exactly the canary behavior
+the dedicated-hostname mode gets from its own robots.txt. The edge also serves
+prefix-scoped `robots.txt`/`sitemap.xml` under `/staging/` with re-anchored
+branches and zero decoy routes in the sitemap.
+
+### What is preserved vs. physically constrained
+
+| Capability | Path-prefix mode |
+| :--- | :--- |
+| Full shadow world, chained API, dead ends, tarpits, T4 drop | ✅ under the prefix |
+| T0–T4 scoring, actor identity, IP floor, locked seeds | ✅ unchanged (scoring uses the stripped route) |
+| `sid` cookie isolation | ✅ **improved**: `Path=/staging`, never touches production cookies |
+| Human exit link | ✅ **improved**: leads to the real production root |
+| World links / JSON chain references / robots branches | ✅ re-anchored under the prefix at preload |
+| Telemetry | ✅ keeps the FULL request URI for production-log correlation |
+| Domain-root `robots.txt` / `sitemap.xml` ownership | ⚠️ stays production's; use the `Disallow:` canary above |
+
+Verify the whole mode with `make e2e-base-path` (15 checks against
+`base_path: /staging`).
 
 ---
 

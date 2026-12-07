@@ -2,6 +2,7 @@
 -- Blocking file I/O is confined to this phase; request handlers only touch
 -- ngx.shared and (best effort, bounded) cosocket Redis.
 local cjson = require("cjson.safe")
+local pathutils = require("utils.path")
 
 local WORLDS_ROOT = "/var/www/worlds"
 local CONFIG_PATH = os.getenv("MIRAGE_EDGE_CONFIG") or "/etc/miragegate/edge.json"
@@ -107,6 +108,29 @@ else
 end
 local exit_repl = cfg.exit_url and cfg.exit_url:gsub("%%", "%%%%")
 
+-- Base path: serve the FULL world under a production path prefix (e.g.
+-- /staging). Validated here and in the Go loader/renderer; an invalid value
+-- is logged loudly and served at / rather than silently mis-routing.
+local base_path = pathutils.normalize(cfg.base_path)
+if base_path == nil then
+  log(ngx.ERR, "invalid base_path " .. tostring(cfg.base_path) .. "; serving at /")
+  base_path = "/"
+end
+cfg.base_path = base_path
+package.loaded["mirage_base_path"] = base_path
+
+-- Decoy route prefixes re-anchored under base_path inside baked artifacts so
+-- every world link, form action, JSON chain reference and robots branch stays
+-- inside the prefix. The human exit link (href="/") is deliberately NOT
+-- prefixed: under a production path it leads to the real site root.
+local ROUTE_PREFIXES = {
+  "/api/v2/debug/", "/internal-staging/", "/legacy-admin", "/config/",
+  "/login", "/robots.txt", "/sitemap.xml", "/home", "/index.html",
+}
+local function esc(s)
+  return (s:gsub("[%.%-]", "%%%1"))
+end
+
 package.loaded["mirage_config"] = cfg
 package.loaded["mirage_salt"] = os.getenv("MIRAGE_SESSION_SALT") or "miragegate-insecure-dev-salt"
 
@@ -120,6 +144,21 @@ local function store(seed, rel, body)
   if exit_repl and rel:sub(-5) == ".html" then
     body = body:gsub('href="/">Return to Main Site',
       'href="' .. exit_repl .. '">Return to Main Site', 1)
+  end
+  if base_path ~= "/" then
+    if rel:sub(-5) == ".html" then
+      for _, p in ipairs(ROUTE_PREFIXES) do
+        body = body:gsub('href="' .. esc(p), 'href="' .. base_path .. p)
+        body = body:gsub('action="' .. esc(p), 'action="' .. base_path .. p)
+      end
+    elseif rel:sub(-5) == ".json" then
+      for _, p in ipairs(ROUTE_PREFIXES) do
+        body = body:gsub('"' .. esc(p), '"' .. base_path .. p)
+      end
+    elseif rel:sub(-4) == ".txt" then
+      body = body:gsub("Disallow: /", "Disallow: " .. base_path .. "/")
+      body = body:gsub("Sitemap: /", "Sitemap: " .. base_path .. "/")
+    end
   end
   local ok, err = worlds:set("w:" .. seed .. ":" .. rel, body)
   if not ok then

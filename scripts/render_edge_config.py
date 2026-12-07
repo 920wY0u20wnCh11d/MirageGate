@@ -119,6 +119,15 @@ def _validate_types(cfg: dict) -> None:
     exit_url = cfg.get("exit_url")
     if exit_url is not None and not isinstance(exit_url, str):
         raise ValueError("exit_url must be a string")
+    base_path = cfg.get("base_path") or "/"
+    if not isinstance(base_path, str):
+        raise ValueError("base_path must be a string")
+    base_path = base_path.rstrip("/") or "/"
+    if base_path != "/":
+        if (len(base_path) > 64 or ".." in base_path
+                or not re.fullmatch(r"/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*", base_path)):
+            raise ValueError(f"base_path must be / or a clean URL path prefix like /staging (got {base_path!r})")
+    cfg["base_path"] = base_path
 
 
 def main() -> int:
@@ -136,6 +145,7 @@ def main() -> int:
         "pivot_prefixes": cfg.get("pivot_prefixes") or [],
         "t4_policy": cfg.get("t4_policy") or "exploit_only",
         "exit_url": cfg.get("exit_url") or "/",
+        "base_path": cfg.get("base_path") or "/",
         "webhook_configured": bool((cfg.get("webhooks") or {}).get("targets")),
         "dry_run_default": True,
     }

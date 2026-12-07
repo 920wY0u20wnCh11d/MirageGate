@@ -45,6 +45,14 @@ pivot_prefixes: []
 # only; anything else is ignored by the edge.
 exit_url: /
 
+# Production path-prefix mode. "/" = dedicated hostname (default). Set a clean
+# prefix (e.g. /staging) to serve the FULL world under a production path:
+# route only that prefix to the edge at your front proxy; the edge 404s
+# everything else, scopes the sid cookie to the prefix, and re-anchors every
+# world link/chain/robots branch under it. The exit link then leads to the
+# real production root. See docs/INTEGRATION.md.
+base_path: /
+
 # Always receive normal service. Add authorized scanner ranges here.
 allowlist_cidrs:
   - 127.0.0.1/32

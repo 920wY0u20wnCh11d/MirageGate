@@ -1,5 +1,6 @@
 -- T0-T4 scoring, allowlists, session identity and seed locking.
 local iputils = require("utils.ip")
+local pathutils = require("utils.path")
 local sanitize = require("utils.sanitize")
 local signals = require("utils.signals")
 local state = require("utils.state")
@@ -82,6 +83,13 @@ if not iputils.parse(ip) then
   ip = remote
 end
 local uri = sanitize.clean(ngx.var.uri, 512)
+-- Production path-prefix mode: the decoy owns ONLY its base path. Requests
+-- outside it are not scored, not logged and answered with a plain 404.
+local base_path = package.loaded["mirage_base_path"] or "/"
+local route = pathutils.strip(uri, base_path)
+if not route then
+  return ngx.exit(404)
+end
 local method = sanitize.clean(ngx.var.request_method, 16)
 local ua = sanitize.clean(ngx.var.http_user_agent, 256)
 local args = ngx.req.get_uri_args(32)
@@ -91,7 +99,7 @@ local dry_run = (os.getenv("MIRAGE_DRY_RUN") or "true") == "true"
 -- Scanner / crawler allowlist: never tarpit known good crawlers on ordinary
 -- paths. Trap-awareness probes still score. (UA spoofing caveat is documented.)
 local crawler = false
-if not signals.is_probe(uri, args) then
+if not signals.is_probe(route, args) then
   local lower_ua = ua:lower()
   for _, token in ipairs(cfg.crawler_allowlist or {}) do
     if token ~= "" and lower_ua:find(token, 1, true) then
@@ -114,6 +122,7 @@ if allowed or crawler then
     dry_run = dry_run,
     ip = ip,
     uri = uri,
+    route = route,
     method = method,
     ua = ua,
     args_clean = args_clean,
@@ -132,7 +141,9 @@ if not session_id or #session_id ~= 32 or not session_id:match("^%x+$") then
   session_id = ngx.md5(salt .. "|sid|" .. actor_key .. "|" .. tostring(ngx.now())
       .. "|" .. tostring(ngx.worker.pid()) .. "|" .. tostring(ngx.var.request_id)
       .. "|" .. tostring(math.random()))
-  local cookie = "sid=" .. session_id .. "; Path=/; HttpOnly; SameSite=Lax"
+  -- Cookie scoped to the decoy prefix: in path mode it never leaks to (or
+  -- collides with) production cookies on the same hostname.
+  local cookie = "sid=" .. session_id .. "; Path=" .. base_path .. "; HttpOnly; SameSite=Lax"
   if ngx.var.scheme == "https" then
     cookie = cookie .. "; Secure"
   end
@@ -183,7 +194,7 @@ local rate = rate_prev * (1 - (now - wid * RATE_WINDOW) / RATE_WINDOW) + rate_cu
 -- POST body must not be invisible just because the decoy never proxies it.
 local body = ""
 if method == "POST" or method == "PUT" or method == "PATCH" or method == "DELETE" then
-  if signals.is_decoy(uri) or uri == "/login" then
+  if signals.is_decoy(route) or route == "/login" then
     ngx.req.read_body()
     local data = ngx.req.get_body_data()
     if data then
@@ -193,7 +204,7 @@ if method == "POST" or method == "PUT" or method == "PATCH" or method == "DELETE
 end
 
 local signal = signals.detect({
-  uri = uri,
+  uri = route,
   args = args,
   ua = ua,
   method = method,
@@ -298,4 +309,5 @@ ngx.ctx.mirage = {
   ttl = TTL,
   family = family,
   language = language,
+  route = route,
 }

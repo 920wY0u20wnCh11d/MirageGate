@@ -142,7 +142,7 @@ fi
 chmod 0600 "$ENV_FILE" "$ACL_OUT"
 # Bind-mounted configs are read by non-root container UIDs; none contain secrets.
 for f in "$ROOT_DIR/configs/valkey.conf" "$ROOT_DIR/configs/vector.yaml" \
-         "$ROOT_DIR/configs/miragegate.e2e.yaml" \
+         "$ROOT_DIR/configs/miragegate.e2e.yaml" "$ROOT_DIR/configs/miragegate.basepath.yaml" \
          "$CFG_OUT" "$ROOT_DIR/configs/edge-config.json"; do
   if [ -f "$f" ]; then
     chmod 0644 "$f"

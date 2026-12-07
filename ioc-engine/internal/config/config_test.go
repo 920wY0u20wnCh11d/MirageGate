@@ -80,6 +80,28 @@ func TestRejectsInvalidCIDR(t *testing.T) {
 	}
 }
 
+func TestBasePathValidation(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "t4_policy: exploit_only\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BasePath != "/" {
+		t.Fatalf("default base_path should be /, got %q", cfg.BasePath)
+	}
+	cfg, err = Load(writeConfig(t, "base_path: /staging/\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BasePath != "/staging" {
+		t.Fatalf("trailing slash should normalize, got %q", cfg.BasePath)
+	}
+	for _, bad := range []string{"staging", "/a..b", "/staging;evil"} {
+		if _, err := Load(writeConfig(t, "base_path: "+bad+"\n")); err == nil {
+			t.Fatalf("expected base_path %q to be rejected", bad)
+		}
+	}
+}
+
 func TestMaxRetriesDefaultAndExplicitZero(t *testing.T) {
 	cfg, err := Load(writeConfig(t, "webhooks:\n  timeout_seconds: 5\n"))
 	if err != nil {

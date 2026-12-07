@@ -76,6 +76,26 @@ class RendererTests(unittest.TestCase):
         view = self.render('exit_url: "https://www.example.com/"\n')
         self.assertEqual(view["exit_url"], "https://www.example.com/")
 
+    def test_base_path_default_and_normalization(self) -> None:
+        view = self.render("t4_policy: exploit_only\n")
+        self.assertEqual(view["base_path"], "/")
+        view = self.render("base_path: /staging/\n")
+        self.assertEqual(view["base_path"], "/staging")
+        view = self.render("base_path: /internal/staging\n")
+        self.assertEqual(view["base_path"], "/internal/staging")
+
+    def test_base_path_invalid_rejected(self) -> None:
+        for bad in ("staging", "/a..b", "/staging;evil", '"/staging x"'):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "c.yaml"
+                out = Path(tmp) / "e.json"
+                src.write_text(f"base_path: {bad}\n", encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / "render_edge_config.py"), str(src), str(out)],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(proc.returncode, 0, f"expected rejection of {bad!r}")
+
     def test_threshold_type_mismatch_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "c.yaml"

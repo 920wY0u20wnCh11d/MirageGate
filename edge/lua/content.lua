@@ -6,7 +6,9 @@ local ctx = ngx.ctx.mirage or { tier = 0, tier_name = "T0", dry_run = true }
 local cfg = package.loaded["mirage_config"] or {}
 local th = cfg.thresholds or {}
 local tier = tonumber(ctx.tier) or 0
-local uri = ctx.uri or ngx.var.uri
+-- Route on the prefix-stripped path; telemetry keeps the original URI.
+local uri = ctx.route or ctx.uri or ngx.var.uri
+local base_path = package.loaded["mirage_base_path"] or "/"
 local dry_run = ctx.dry_run == true
 local seed = ctx.seed or "seed_00"
 
@@ -55,6 +57,15 @@ end
 local exit_url = cfg.exit_url or "/"
 local function human_exit()
   return '<p><a href="' .. exit_url .. '">Return to Main Site</a></p>'
+end
+
+-- Re-anchor runtime-generated links/branches under the base path (baked
+-- artifacts are rewritten at preload instead).
+local function p(path)
+  if base_path == "/" then
+    return path
+  end
+  return base_path .. path
 end
 
 local function html_page(title, body)
@@ -116,8 +127,8 @@ local function decoy_home()
   return html_page("Staff Portal", table.concat({
     "<h1>Staff portal</h1>",
     "<p>Sign in to the internal portal or review the current staging release.</p>",
-    "<ul><li><a href=\"/login\">Staff sign-in</a></li>",
-    "<li><a href=\"/internal-staging/\">Staging status</a></li></ul>",
+    '<ul><li><a href="' .. p("/login") .. '">Staff sign-in</a></li>',
+    '<li><a href="' .. p("/internal-staging/") .. '">Staging status</a></li></ul>',
   }))
 end
 
@@ -156,11 +167,11 @@ end
 if uri == "/robots.txt" then
   respond(200, "text/plain", table.concat({
     "User-agent: *",
-    "Disallow: /internal-staging/",
-    "Disallow: /api/v2/debug/",
-    "Disallow: /legacy-admin/",
-    "Disallow: /config/",
-    "Sitemap: /sitemap.xml",
+    "Disallow: " .. p("/internal-staging/"),
+    "Disallow: " .. p("/api/v2/debug/"),
+    "Disallow: " .. p("/legacy-admin/"),
+    "Disallow: " .. p("/config/"),
+    "Sitemap: " .. p("/sitemap.xml"),
     "",
   }, "\n"), false)
   return
@@ -168,8 +179,10 @@ end
 
 if uri == "/sitemap.xml" then
   -- Deliberately contains zero decoy routes.
+  local root_loc = base_path == "/" and "/" or base_path .. "/"
   respond(200, "application/xml",
-    '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>/</loc></url></urlset>',
+    '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'
+      .. root_loc .. '</loc></url></urlset>',
     false)
   return
 end

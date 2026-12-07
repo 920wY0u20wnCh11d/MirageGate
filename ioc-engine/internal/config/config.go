@@ -6,11 +6,15 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
+
+// basePathRe mirrors the edge Lua validator (utils/path.lua) exactly.
+var basePathRe = regexp.MustCompile(`^/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$`)
 
 type Thresholds struct {
 	T1Score           int `yaml:"t1_score"`
@@ -63,6 +67,8 @@ type Config struct {
 	TrustProxy     []string   `yaml:"trust_proxy_cidrs"`
 	T4Policy       string     `yaml:"t4_policy"`
 	PivotPrefixes  []string   `yaml:"pivot_prefixes"`
+	BasePath       string     `yaml:"base_path"`
+	ExitURL        string     `yaml:"exit_url"`
 	Webhooks       Webhooks   `yaml:"webhooks"`
 	Feeds          Feeds      `yaml:"feeds"`
 	API            API        `yaml:"api"`
@@ -131,6 +137,13 @@ func applyDefaults(c *Config) {
 	if c.T4Policy == "" {
 		c.T4Policy = "exploit_only"
 	}
+	if c.BasePath == "" {
+		c.BasePath = "/"
+	}
+	c.BasePath = strings.TrimSuffix(c.BasePath, "/")
+	if c.BasePath == "" {
+		c.BasePath = "/"
+	}
 
 	// ip_cooldown_minutes is intentionally not defaulted: 0 is a valid
 	// test-only value. Shipped production config sets 30 explicitly.
@@ -185,6 +198,11 @@ func (c Config) Validate() error {
 	case "exploit_only", "volume":
 	default:
 		return fmt.Errorf("t4_policy must be exploit_only or volume")
+	}
+	if c.BasePath != "/" {
+		if len(c.BasePath) > 64 || strings.Contains(c.BasePath, "..") || !basePathRe.MatchString(c.BasePath) {
+			return fmt.Errorf("base_path must be / or a clean URL path prefix like /staging (got %q)", c.BasePath)
+		}
 	}
 	if c.Feeds.IOCTTLHours < 1 || c.Feeds.IOCTTLHours > 8760 {
 		return fmt.Errorf("ioc_ttl_hours must be between 1 and 8760")

@@ -1,5 +1,37 @@
 # Verification Report
 
+## 2026-12-07 base_path feature verification (full-capability path prefix)
+
+| Command | Result |
+| :--- | :--- |
+| `./scripts/test-lua.sh` | PASS — 70 assertions (adds base-path normalize/strip cases) |
+| `python -m unittest discover -s tests` | PASS — 19 tests (adds renderer base_path parity) |
+| `go vet` / `gofmt` / `go test -race ./...` | PASS — adds Go base_path validation tests |
+| `make test-edge`, compose `config -q` (base + basepath) | PASS |
+| `make e2e-base-path` | **PASS — 15 checks** under `base_path: /staging` |
+| `make e2e` (root-mode regression) | PASS — 26 checks + 25 isolation (unchanged behavior at `/`) |
+
+```text
+PASS  edge owns only /staging; production paths get unscored 404
+PASS  T0 decoy home under prefix with re-anchored links and production exit
+PASS  robots lure served under prefix with prefixed Disallow branches
+PASS  sitemap under prefix contains zero decoy routes
+PASS  sid cookie scoped to Path=/staging and reused when valid
+PASS  T0 login under prefix is display-only
+PASS  benign cachebuster under prefix stays T0
+PASS  T1 escalation under prefix with slow-drip (0.532s)
+PASS  T1 locked world portal fully re-anchored under prefix
+PASS  T2 consistency probes byte-identical under prefix
+PASS  T3 turn budget + heavy tarpit under prefix (4.001s)
+PASS  T3 chained API fully re-anchored under prefix (JSON references included)
+PASS  active prefix actor appears in EDL
+PASS  T4 silent drop on credential attempt under prefix (RemoteDisconnected)
+PASS  telemetry retains full request URI for production-log correlation
+BASE-PATH E2E PASS: 15 checks
+```
+
+---
+
 ## 2026-12-07 re-verification (post-review fixes)
 
 Host: same Kali Linux host, Docker Engine 26.1.5. All review items in

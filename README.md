@@ -311,10 +311,14 @@ Nginx/Traefik/Cloudflare virtual host at it if you prefer; see
 Remember to overwrite `X-Forwarded-For` and set `trust_proxy_cidrs` to
 the proxy only.
 
-Path-prefix mounting on a production host is possible but **reduced
-capability**: production keeps `/`, `/robots.txt` and `/sitemap.xml`, and the
-full-world root/crawler lures are not reachable. Do not use it if “no
-downgrade” is a requirement.
+Path-prefix mounting on a production host is **full capability** via
+`base_path`: set e.g. `base_path: /staging`, route only that prefix to the
+edge, and the complete world (portal, lures, chained API, tarpits, T4 drop)
+lives under it with the `sid` cookie scoped to the prefix and exit links
+leading to the real production root. The only physical constraint is that the
+domain-root `robots.txt`/`sitemap.xml` stay production's — add
+`Disallow: /staging/` to your production robots.txt to keep the crawler
+canary. See [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ---
 
@@ -323,6 +327,7 @@ downgrade” is a requirement.
 ```text
 compose.yaml              four live containers + volume bootstrap
 compose.e2e.yaml          E2E-only overrides (dry-run off, mock webhook)
+compose.basepath.yaml     production path-prefix mode overrides (base_path)
 compose.baker.yaml        air-gapped deterministic/slm baker profiles
 configs/                  read-only runtime config, Valkey conf/ACL, Vector
 edge/                     OpenResty config, Dockerfile, Lua modules
@@ -371,6 +376,7 @@ Copied to `configs/miragegate.yaml` on first `make init`. It controls:
 | `t4_policy` | `exploit_only` (default) or legacy `volume` |
 | `pivot_prefixes` | Real production path prefixes that should trigger T4 |
 | `exit_url` | Where human-safe exit links point (`/` = decoy root; set your real site) |
+| `base_path` | `/` = dedicated hostname; a clean prefix (e.g. `/staging`) = full world under a production path |
 | `allowlist_cidrs` | Clients that bypass scoring and telemetry |
 | `crawler_allowlist` | UA tokens exempted on non-probe paths (spoofable; see limitations) |
 | `trust_proxy_cidrs` | Peers whose `X-Forwarded-For` is accepted |
@@ -517,6 +523,7 @@ pattern.
 | `make bake` / `make bake-slm` | Deterministic / llama.cpp worlds |
 | `make test` | Go, Python, Lua syntax + unit, Vector and OpenResty checks |
 | `make e2e` | Full container T0–T4 + webhook/feed suite |
+| `make e2e-base-path` | Full-capability production path-prefix suite |
 | `make verify-isolation` | Runtime boundary checks |
 | `make benchmark` | Live RAM/CPU/latency measurement |
 | `make loadtest` | Sustained concurrent load against the edge |
@@ -589,6 +596,7 @@ by itself.
 | :--- | :--- |
 | `make test` | Go `-race` + vet, baker schema/coherence/permission tests, renderer YAML-parity tests, Lua syntax **and Lua unit tests** (signals/IP/XFF/sanitize), Vector validate, OpenResty `-t` |
 | `make e2e` | 26 container checks: allowlist, T0, cookie reuse, display-only T0 login, cachebuster false-positive regression, T1/T2 consistency, restart + concurrent-probe monotonicity, T3 chain/tarpit, T4 on an active credential attempt, EDL/STIX, HMAC webhooks, OCSF via Vector, Valkey fail-open |
+| `make e2e-base-path` | 15 checks: full world under `/staging`, prefix ownership, re-anchored links/chain/robots, prefix-scoped cookie, production exit, T0–T4 ladder, full-URI telemetry |
 | `make verify-isolation` | 25 checks: read-only rootfs, cap drops, network segmentation, unreachable API, read-only mounts, ACL denials, loopback-only API |
 | `make benchmark` | Total live RSS, per-container CPU, edge/API p50/p95 latency, simulated agent turns |
 | `make loadtest` | Sustained concurrency: benign T0 p95 < 250 ms, T1 jitter budget, zero 5xx/connection errors |
@@ -665,8 +673,12 @@ placement makes the deception boundary and production trust boundary the same.
 
 **Can I use the same hostname and path prefix?**
 
-Yes, with reduced capability: production keeps `/`, `/robots.txt` and
-`/sitemap.xml`. Use a subdomain if you need the full world.
+Yes — full capability. Set `base_path: /staging` (any clean prefix), route
+only that prefix to the edge, and the entire world, tiering, cookie isolation
+and T4 drop work under it. The domain-root `robots.txt`/`sitemap.xml` remain
+production's (HTTP semantics); prefix-scoped versions are served under
+`/staging/`, and a `Disallow: /staging/` line in production robots.txt keeps
+the crawler canary.
 
 **Does it work on ARM64?**
 
@@ -678,9 +690,9 @@ your target architecture before production.
 SQLite WAL in `sqlite_data`, OCSF in `ocsf_logs`, sessions/streams in
 `valkey_data`, Vector checkpoints in `vector_buffer`.
 
-Per-request evidence in `ioc_events` is retained for 30 days and pruned by the
-same five-minute expire loop that deactivates stale IoCs. The latest-state
-`iocs` row remains until manually reset.
+Per-request evidence in `ioc_events` is retained for 30 days (capped at 1 M
+rows); latest-state `iocs` rows are deleted one IOC TTL after last seen. Both
+are pruned by the same five-minute expire loop.
 
 **How do I clear a blocked test IP?**
 
@@ -748,8 +760,9 @@ invariants:
   bursts should use disk buffering and a higher limit.
 - IP-level attribution can merge NAT peers; the IP tier floor may escalate a
   shared egress. Review the crossover rule before blocking automatically.
-- Path-prefix integration is reduced capability; a dedicated decoy hostname is
-  the supported full-capability mode.
+- Path-prefix integration is full capability via `base_path`; only the
+  domain-root `robots.txt`/`sitemap.xml` stay production's (prefix-scoped
+  versions are served, and a production `Disallow:` line keeps the canary).
 
 ---
 

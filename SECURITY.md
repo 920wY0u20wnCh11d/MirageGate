@@ -160,6 +160,10 @@ pipelines. It is not a substitute for treating log data as data in your SOC.
 
 - `allowlist_cidrs` (file) is unioned with `MIRAGE_ALLOWLIST_CIDRS` (env).
   Allowlisted clients bypass scoring entirely and produce no telemetry.
+- In `base_path` (production path-prefix) mode the edge owns only the prefix:
+  other paths get a plain unscored 404, and the `sid` cookie is scoped to
+  `Path=<prefix>` so it never collides with production cookies. Telemetry
+  keeps the full request URI for correlation with production logs.
 - `trust_proxy_cidrs` is empty by default; `X-Forwarded-For` is ignored
   unless the direct peer is in this list. When trusted, the chain is walked
   right-to-left, skipping trusted hops; the rightmost untrusted entry is the

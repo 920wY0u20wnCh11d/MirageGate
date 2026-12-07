@@ -328,3 +328,31 @@ found four reproduced defects and several gaps; all were addressed:
   per-seed response wording variants, configurable `exit_url`, entropy-backed
   RNG seed, bake-date-anchored worlds. (`ingress_net` stays non-internal:
   Docker discards published ports on internal networks.)
+
+---
+
+## 16. Full-capability production path prefix (`base_path`, 2026-12-07)
+
+The original integration guide called path-prefix mounting "reduced
+capability" and `base_path` "a new feature, not a configuration switch". It
+is now implemented with no capability downgrade:
+
+- `base_path` (default `/`) is validated identically by the Go loader, the
+  renderer and `edge/lua/utils/path.lua` (clean URL segments, ≤ 64 chars, no
+  `..`, no trailing slash after normalization). Invalid values fail startup
+  in Go/renderer; the edge logs loudly and serves at `/`.
+- The front proxy routes ONLY the prefix to the edge without stripping it.
+  The edge 404s everything outside the prefix before scoring (unscored,
+  unlogged) — defense in depth on top of proxy routing.
+- Signals/routing use the stripped route; telemetry keeps the full URI so
+  SOC correlation with production logs works.
+- Cookie isolation improves: `sid` is scoped to `Path=<prefix>`.
+- Preload rewrites re-anchor HTML links/actions, JSON chain references and
+  robots branches under the prefix. The exit link is exempt: under a
+  production path it leads to the real site root (human-safety improvement).
+- The only physical constraint: domain-root `robots.txt`/`sitemap.xml` belong
+  to production. Mitigation: prefix-scoped versions are served, and a
+  `Disallow: <prefix>/` line in production robots.txt preserves the crawler
+  canary. This is documented, not hidden.
+- `make e2e-base-path` (15 checks) proves prefix ownership, re-anchoring,
+  cookie scoping, the T0–T4 ladder and full-URI telemetry under `/staging`.

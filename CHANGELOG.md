@@ -5,6 +5,21 @@ All notable changes to MirageGate are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+
+- **Full-capability production path-prefix mode (`base_path`)**: the complete
+  deception world can live under a production path (e.g. `/staging`) with no
+  capability downgrade. The edge owns only the prefix (everything else gets a
+  plain unscored 404), scoring uses the stripped route while telemetry keeps
+  the full URI, the `sid` cookie is scoped to `Path=<prefix>`, baked links /
+  JSON chain references / robots branches are re-anchored at preload, and the
+  human exit link leads to the real production root. Prefix-scoped
+  `robots.txt`/`sitemap.xml` are served; a `Disallow: <prefix>/` line in
+  production robots.txt preserves the crawler canary (domain-root ownership is
+  the one physical constraint). Validated identically in Go, the renderer and
+  Lua; proven by `make e2e-base-path` (15 checks). See docs/INTEGRATION.md and
+  docs/DECISIONS.md §16.
+
 ### Fixed
 
 - Review fixes (see [review-2026-12-07.md](review-2026-12-07.md) and

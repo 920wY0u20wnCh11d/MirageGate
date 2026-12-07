@@ -38,17 +38,20 @@ server {
     }
 }
 
-# If you must keep a single production hostname, route only decoy prefixes and
-# accept reduced capability (production keeps /, robots.txt and sitemap.xml;
-# the full-world root and crawler lures are not reachable). Prefer the
-# dedicated hostname above.
+# Single production hostname: FULL capability via base_path. Set
+# `base_path: /staging` in configs/miragegate.yaml, re-render the edge JSON
+# and `make recreate`, then route ONLY that prefix here (do not strip it).
+# The edge serves the complete world under /staging/, scopes the sid cookie
+# to the prefix and 404s everything else. Add `Disallow: /staging/` to your
+# production robots.txt to keep the crawler canary. See docs/INTEGRATION.md.
 #
 # server {
 #     listen 443 ssl;
 #     http2 on;
 #     server_name app.example.com;
 #     location / { proxy_pass http://production_upstream; }
-#     location ~ ^/(internal-staging|api/v2/debug|legacy-admin|config)(/|$) {
+#     location = /staging { return 301 /staging/; }
+#     location /staging/ {
 #         proxy_pass http://miragegate_edge;
 #         proxy_http_version 1.1;
 #         proxy_set_header Host              $host;

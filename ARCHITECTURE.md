@@ -176,6 +176,25 @@ comments and the dry-run T4 reason vary **per locked seed** — deterministic
 inside a world, different across worlds — so no single body is a global
 fingerprint. Exact response bodies are deliberately not published here.
 
+### Production path-prefix mode (`base_path`)
+
+With `base_path: /staging` (any clean prefix), the edge owns only that
+subpath of a production hostname — full capability, no downgrade:
+
+- Requests outside the prefix get a plain, unscored 404 before any scoring.
+- Scoring, routing and content operate on the prefix-stripped route;
+  telemetry keeps the FULL request URI for production-log correlation.
+- The `sid` cookie is scoped to `Path=<prefix>` (no production collision).
+- Baked artifacts are re-anchored at preload: HTML links/form actions, JSON
+  chain references and robots `Disallow`/`Sitemap` branches gain the prefix.
+  The human exit link (`href="/`) is deliberately NOT prefixed — it leads to
+  the real production root.
+- Prefix-scoped `robots.txt`/`sitemap.xml` are served under the prefix; the
+  domain root stays production's (HTTP semantics). A `Disallow: <prefix>/`
+  line in production robots.txt preserves the crawler canary.
+- The prefix is validated identically in Go, the renderer and Lua
+  (`utils/path.lua`); `make e2e-base-path` proves the whole mode.
+
 ### Tarpit
 
 - T1: `ngx.sleep(200..800 ms)` once before the response.

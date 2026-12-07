@@ -8,6 +8,7 @@ package.path = LUA_DIR .. "/?.lua;" .. package.path
 
 local signals = require("utils.signals")
 local iputils = require("utils.ip")
+local pathutils = require("utils.path")
 local sanitize = require("utils.sanitize")
 
 local passed, failed = 0, 0
@@ -118,6 +119,21 @@ ok(not s.trap_probe, "HEAD on lure at T0 is not a probe")
 ok(signals.is_probe("/api/v2/debug/tokens/validate", {}), "is_probe path")
 ok(not signals.is_probe("/assets/app.js", { ["_"] = "1" }), "is_probe ignores benign cachebuster")
 ok(signals.is_decoy("/internal-staging/x"), "is_decoy exported")
+
+-- ---- Base path (production path-prefix mode) --------------------------------
+eq(pathutils.normalize(nil), "/", "nil base normalizes to root")
+eq(pathutils.normalize("/staging/"), "/staging", "trailing slash stripped")
+eq(pathutils.normalize("/a/b"), "/a/b", "multi-segment prefix allowed")
+ok(pathutils.normalize("staging") == nil, "prefix must start with /")
+ok(pathutils.normalize("/a..b") == nil, "dot-dot rejected")
+ok(pathutils.normalize("/staging;evil") == nil, "unsafe characters rejected")
+ok(pathutils.normalize("/" .. string.rep("a", 64)) == nil, "overlong prefix rejected")
+eq(pathutils.strip("/staging/api/v2/debug/config", "/staging"), "/api/v2/debug/config", "prefix stripped for routing")
+eq(pathutils.strip("/staging", "/staging"), "/", "prefix root maps to /")
+eq(pathutils.strip("/staging/", "/staging"), "/", "prefix root with slash maps to /")
+ok(pathutils.strip("/stagingx/y", "/staging") == nil, "partial segment is outside the prefix")
+ok(pathutils.strip("/api/v2/debug/config", "/staging") == nil, "production path is outside the prefix")
+eq(pathutils.strip("/anything", "/"), "/anything", "root mode is identity")
 
 -- ---- Sanitize ---------------------------------------------------------------
 eq(sanitize.clean("a\27[31mb\0c", 64), "abc", "ANSI + NUL stripped")

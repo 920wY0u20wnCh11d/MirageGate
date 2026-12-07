@@ -3,7 +3,7 @@ COMPOSE := ./scripts/compose.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v logs test test-go test-python test-lua test-lua-unit test-vector test-edge e2e verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
+.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v logs test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
 
 help:
 	@echo "make setup            one-command fresh install (init + bake + up + URL)"
@@ -15,6 +15,7 @@ help:
 	@echo "make recreate         apply config/secret changes, keep data volumes"
 	@echo "make up-e2e           start the stack with E2E overrides (dry-run off)"
 	@echo "make e2e              run the full T0-T4 + feed + webhook test suite"
+	@echo "make e2e-base-path    full-capability production path-prefix E2E (/staging)"
 	@echo "make test             Go, Python, Lua, Vector and nginx checks"
 	@echo "make verify-isolation runtime isolation checks"
 	@echo "make benchmark        RAM/CPU/latency overhead measurement"
@@ -107,6 +108,14 @@ e2e:
 	$(MAKE) up-e2e
 	python3 tests/e2e_agent_sim.py
 	$(MAKE) verify-isolation
+
+# Full-capability production path-prefix mode (base_path: /staging).
+# Leaves the stack running (like `make e2e`) so benchmark/loadtest can follow.
+e2e-base-path: check-init check-worlds
+	python3 scripts/render_edge_config.py configs/miragegate.basepath.yaml configs/edge-config.basepath.json
+	$(COMPOSE) -f compose.yaml -f compose.basepath.yaml down -v --remove-orphans || true
+	$(COMPOSE) -f compose.yaml -f compose.basepath.yaml up -d --build
+	python3 tests/e2e_base_path.py
 
 verify-isolation:
 	./scripts/verify-isolation.sh

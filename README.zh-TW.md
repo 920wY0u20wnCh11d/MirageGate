@@ -255,7 +255,7 @@ deception.example.com.  A  10.30.0.20
 
 MirageGate 對該網域擁有 `/`，因此完整世界、`robots.txt`、`sitemap.xml`、T0–T4 與 T4 中斷都能運作。也可以把既有 Nginx/Traefik/Cloudflare 虛擬主機指向它；詳見 [docs/INTEGRATION.md](docs/INTEGRATION.md) 與 [deploy/nginx-miragegate.conf.example](deploy/nginx-miragegate.conf.example)。記得覆寫 `X-Forwarded-For`，並只在 `trust_proxy_cidrs` 中信任代理位址。
 
-把 MirageGate 掛在正式主機的路徑前綴下雖然可行，但**能力會降級**：正式環境仍擁有 `/`、`/robots.txt` 與 `/sitemap.xml`，完整世界根目錄與爬蟲誘餌不可達。若「不降級」是必要條件，請不要使用路徑前綴模式。
+透過 `base_path` 把 MirageGate 掛在正式主機的路徑前綴下是**完整能力**：設定如 `base_path: /staging`，只把該前綴路由到邊緣，完整世界（入口、誘餌、串接 API、泥沼、T4 中斷）都在其下運行，`sid` Cookie 限定於前綴，退出連結指向真實正式環境根目錄。唯一的物理限制是網域根部的 `robots.txt`/`sitemap.xml` 仍屬正式環境——在正式 robots.txt 加入 `Disallow: /staging/` 即可保留爬蟲誘餌。詳見 [docs/INTEGRATION.md](docs/INTEGRATION.md)。
 
 ---
 
@@ -311,6 +311,8 @@ docs/                     整合、設計決策、驗證報告
 | `thresholds` | T1/T2/T3/T4 分數、獨立訊號下限、回合預算、工作階段 TTL、節奏窗、T1/T3 延遲、Webhook 冷卻 |
 | `t4_policy` | `exploit_only`（預設）或舊版 `volume` |
 | `pivot_prefixes` | 應觸發 T4 的真實生產路徑前綴 |
+| `exit_url` | 人類安全退出連結的目標（`/` = 誘捕根；可設真實站點） |
+| `base_path` | `/` = 專用網域；乾淨前綴（如 `/staging`）= 正式路徑下的完整世界 |
 | `allowlist_cidrs` | 繞過評分與遙測的用戶端 |
 | `crawler_allowlist` | 非探測路徑可豁免的 UA token（可被偽造，見限制） |
 | `trust_proxy_cidrs` | 可提供 `X-Forwarded-For` 的對端 |
@@ -423,6 +425,7 @@ OCSF 告警為 `Detection Finding`，`class_uid 2004` / `type_uid 200401`，`met
 | `make bake` / `make bake-slm` | 決定性／llama.cpp 世界 |
 | `make test` | Go、Python、Lua 語法＋單元、Vector、OpenResty 檢查 |
 | `make e2e` | 完整容器 T0–T4 + Webhook／feed 測試 |
+| `make e2e-base-path` | 正式路徑前綴完整能力測試 |
 | `make verify-isolation` | 執行期邊界檢查 |
 | `make benchmark` | 即時記憶體／CPU／延遲量測 |
 | `make loadtest` | 對邊緣的持續並行負載測試 |
@@ -475,6 +478,7 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 | :--- | :--- |
 | `make test` | Go `-race` + vet、baker schema／一致性／權限測試、轉譯器 YAML 一致性測試、Lua 語法**與 Lua 單元測試**（訊號/IP/XFF/清洗）、Vector 驗證、OpenResty `-t` |
 | `make e2e` | 26 項容器檢查：允許清單、T0、Cookie 复用、T0 展示型登入、cachebuster 誤報回歸、T1/T2 一致性、重啟＋並行探測單調性、T3 串接／泥沼、T4 主動憑證嘗試、EDL/STIX、HMAC Webhook、Vector OCSF、Valkey fail-open |
+| `make e2e-base-path` | 15 項檢查：`/staging` 下完整世界、前綴所有權、連結／串接／robots 重錨定、前綴 Cookie、正式環境退出、T0–T4 階梯、完整 URI 遙測 |
 | `make verify-isolation` | 25 項檢查：唯讀根檔案系統、能力丟棄、網路分段、API 不可達、唯讀掛載、ACL 拒絕、API 僅 loopback |
 | `make benchmark` | 總記憶體、各容器 CPU、邊緣／API p50/p95、模擬代理回合 |
 | `make loadtest` | 持續並行：良性 T0 p95 < 250 ms、T1 抖動預算、零 5xx／連線錯誤 |
@@ -536,7 +540,7 @@ T4 時會在自己的邊緣中斷連線（關閉試跑時），T3+ 會啟用 EDL
 不建議。請使用專用誘捕網域，或只路由誘捕分支；內嵌會讓誘捕邊界與正式信任邊界重合。
 
 **可以共用主機名與路徑前綴嗎？**  
-可以，但能力會降級：正式環境仍擁有 `/`、`/robots.txt` 與 `/sitemap.xml`。需要完整世界時請使用子網域。
+可以——完整能力。設定 `base_path: /staging`（任意乾淨前綴），只把該前綴路由到邊緣，整個世界、層級評分、Cookie 隔離與 T4 中斷都在其下運行。網域根部的 `robots.txt`/`sitemap.xml` 仍屬正式環境（HTTP 語義）；前綴版本在 `/staging/` 下提供，正式 robots.txt 中的 `Disallow: /staging/` 行保留爬蟲誘餌。
 
 **支援 ARM64 嗎？**  
 釘選映像是多架構；參考執行為 amd64。正式使用前請在目標架構建置與測試。
@@ -597,7 +601,7 @@ SQLite WAL 在 `sqlite_data`、OCSF 在 `ocsf_logs`、工作階段／串流在 `
 - 主機出口隔離（`DOCKER-USER`）需要 root，且 Docker daemon 重啟後需重新套用。
 - Vector 記憶體上限（128 MB）刻意偏緊；大量 SIEM sink 流量請使用磁碟緩衝並提高上限。
 - IP 層級歸因可能合併 NAT 使用者；IP 下限可能升級共用出口。自動封鎖前請先檢視 crossover 規則。
-- 路徑前綴整合為降級能力；專用誘捕網域才是支援的完整模式。
+- 路徑前綴整合透過 `base_path` 提供完整能力；僅網域根部 `robots.txt`/`sitemap.xml` 仍屬正式環境（前綴版本照常提供，正式 `Disallow:` 行保留誘餌）。
 
 ## 文件
 
