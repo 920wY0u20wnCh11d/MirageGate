@@ -356,3 +356,45 @@ is now implemented with no capability downgrade:
   canary. This is documented, not hidden.
 - `make e2e-base-path` (15 checks) proves prefix ownership, re-anchoring,
   cookie scoping, the T0–T4 ladder and full-URI telemetry under `/staging`.
+
+---
+
+## 17. Operator-owned world zone and branding (`configs/world.json`, 2026-12-07)
+
+Worlds previously always lived under the reserved `.mirage.invalid` zone with
+procedural fictional branding. That is safe (never resolves, never points at
+third-party infrastructure) but reads as a honeypot to sophisticated agents.
+
+The baker now accepts an optional world config (`configs/world.json`, created
+from `configs/world.example.json` by `make init`, mounted read-only into the
+air-gapped baker):
+
+- `domain`: zone the worlds live in. `null`/unset keeps the safe default
+  `.mirage.invalid`; an operator-owned domain (e.g. `example.com`) makes
+  hosts `<prefix>.<org-slug>.<domain>` — realistic because it is *their*
+  infrastructure, which they can DNS to the decoy or a blackhole.
+- `organization`: brand used in pages and hostname slugs, so the world can
+  look like a leak of the operator's own staging setup.
+- `staging_host` / `service`: optional overrides.
+
+Safety and testability rules:
+
+- Validation refuses any `staging_host` outside the configured zone, the bare
+  zone itself, and third-party lookalikes; the zone is recorded in every
+  ledger as `world_zone` so artifacts are self-describing and auditable.
+- `validate_zone` rejects uppercase, single-label (`localhost`), schemes,
+  paths, ports, trailing dots and malformed labels; `validate_organization`
+  rejects HTML/quote metacharacters so template substitution cannot inject
+  markup (the ledger schema enforces the same pattern).
+- Credentials stay synthetic and explicitly invalid; only the zone/brand
+  change.
+- Precedence: operator config > SLM slot > procedural default (an
+  operator's explicit brand/host must never be overridden by model output).
+- Deterministic output for a given (seed, bake date, config); default config
+  output is unchanged.
+- Verified by 10 new baker unit tests (29 Python tests total), plus an
+  end-to-end container bake with `domain: corp.example.net` /
+  `organization: Example Holdings` producing
+  `stage-01.example-holdings.corp.example.net` with every host (portal, JWT
+  `iss`, chained JSON, appsettings DB/cache) inside that zone and no
+  `mirage.invalid` left in the ledger.

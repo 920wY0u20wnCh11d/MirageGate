@@ -31,18 +31,22 @@ independent network/identity boundary.
 
 ## 2. Non-negotiable safety invariants
 
-1. **Never escalate on one weak signal.** T1 requires ≥ 2 independent signals
+1. **Never point at real infrastructure.** Decoy hosts stay inside a zone
+   the operator controls: the reserved `.mirage.invalid` zone by default, or a
+   domain they own via `configs/world.json`. Third-party domains are refused
+   at bake time, and every synthetic credential is explicitly invalid.
+2. **Never escalate on one weak signal.** T1 requires ≥ 2 independent signals
    and at least one strong signal (canary/cadence/trap probe).
-2. **Never mutate a T2 ledger.** T2 bodies are built from the locked ledger in a
+3. **Never mutate a T2 ledger.** T2 bodies are built from the locked ledger in a
    fixed field order; repeated probes are byte-identical and contain no seed or
    rotation markers.
-3. **Never let a reset escape.** Tier and seed are keyed to a salted actor hash
+4. **Never let a reset escape.** Tier and seed are keyed to a salted actor hash
    plus an IP floor persisted in Valkey; a new cookie or UA family does not
    reset them.
-4. **No live LLM.** The request path never calls a model.
-5. **Human-safe output.** All HTML decoy pages contain a normal-DOM exit link;
+5. **No live LLM.** The request path never calls a model.
+6. **Human-safe output.** All HTML decoy pages contain a normal-DOM exit link;
    no image-only traps; `sitemap.xml` contains no decoy routes.
-6. **Passive defense only.** No exploit payloads, active counter-exploitation,
+7. **Passive defense only.** No exploit payloads, active counter-exploitation,
    credential theft, or prompt-injection instructions in decoy content.
 
 ---

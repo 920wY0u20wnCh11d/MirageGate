@@ -1,0 +1,11 @@
+{
+  "_comment": "World branding/zone for the offline baker. Copied to configs/world.json by 'make init'; edit that file, not this template. See docs/DECISIONS.md section 17.",
+  "_domain_help": "Zone the decoy worlds live in. Empty/null = the reserved .mirage.invalid zone (never resolves, safe default). Set a domain YOU control (e.g. example.com) for realism: worlds become <prefix>.<org>.<domain>. Never point worlds at a domain you do not own.",
+  "domain": null,
+  "_organization_help": "Brand shown in pages and hostnames (3-64 chars: letters, digits, spaces, .&_-). Empty/null = procedural fictional branding. Set your own company name to simulate a leak of YOUR staging setup.",
+  "organization": null,
+  "_staging_host_help": "Optional staging host prefix override (default: staging-NN/preprod-NN/stage-NN).",
+  "staging_host": null,
+  "_service_help": "Optional service name: gateway, portal-api, release-api or orders-api.",
+  "service": null
+}

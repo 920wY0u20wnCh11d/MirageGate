@@ -225,8 +225,9 @@ worlds/manifest.json                  aggregate world hashes
 ```
 
 `ledger_schema.json` enforces chain order, expired JWT expiry, invalid
-signature marker, `.mirage.invalid` hostnames, synthetic token shape and
-file-level metadata. The deterministic generator is reproducible for a given
+signature marker, host-inside-configured-zone (`world_zone`; the reserved
+`.mirage.invalid` by default, or an operator-owned domain from
+`configs/world.json`), synthetic token shape and file-level metadata. The deterministic generator is reproducible for a given
 (seed, bake date): worlds anchor to the bake day so "active deployments" look
 current while all synthetic credentials stay expired. `--mode=slm` uses
 llama.cpp (pinned release) JSON grammar slots with schema validation and

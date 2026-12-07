@@ -149,4 +149,5 @@ clean:
 		rmdir worlds 2>/dev/null || true; \
 	fi
 	rm -rf certs
-	rm -f configs/valkey.acl configs/edge-config.json configs/miragegate.yaml
+	rm -f configs/valkey.acl configs/edge-config.json configs/miragegate.yaml \
+	      configs/edge-config.basepath.json configs/world.json

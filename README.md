@@ -275,6 +275,21 @@ tokens, chained staging JSON and configs. Every world is schema-validated and
 manifested with SHA-256. The edge preloads artifacts into shared memory at
 startup; request handlers never read the filesystem.
 
+Branding and zone are operator-configurable in `configs/world.json` (created
+by `make init`, see `configs/world.example.json`):
+
+| Key | Default | Effect |
+| :--- | :--- | :--- |
+| `domain` | unset → `.mirage.invalid` | Zone worlds live in. Set a domain **you own** (e.g. `example.com`) for realism; hosts become `<prefix>.<org-slug>.<domain>`. Never point it at a third party. |
+| `organization` | procedural | Brand in pages/hostnames (e.g. `Acme Corp`) to simulate a leak of *your* staging setup. |
+| `staging_host` / `service` | procedural | Optional host-prefix / service-name overrides. |
+
+The reserved `.mirage.invalid` default can never resolve — an agent that
+pivots to the "leaked" host goes nowhere and no real infrastructure is
+touched. A real owned domain is more convincing while remaining safe, and the
+zone is recorded in every ledger (`world_zone`) and enforced by validation:
+a host outside the configured zone is rejected at bake time.
+
 ### Failure behavior
 
 - **Valkey down:** edge keeps serving from shared memory; hydration/XADD are
@@ -383,6 +398,10 @@ Copied to `configs/miragegate.yaml` on first `make init`. It controls:
 | `webhooks` | Read-only targets, timeout, max retries, backoff base, private-target test flag |
 | `feeds` | IOC TTL and EDL size cap |
 | `api` | Pull API listen address |
+
+World branding/zone for the offline baker lives in `configs/world.json`
+(separate from runtime policy; baked into artifacts, never read at request
+time). See [Shadow worlds](#shadow-worlds).
 
 The edge consumes a rendered JSON view (`configs/edge-config.json`) because
 LuaJIT has no YAML parser. The renderer uses PyYAML for exact parity with the
@@ -679,6 +698,15 @@ and T4 drop work under it. The domain-root `robots.txt`/`sitemap.xml` remain
 production's (HTTP semantics); prefix-scoped versions are served under
 `/staging/`, and a `Disallow: /staging/` line in production robots.txt keeps
 the crawler canary.
+
+**Why do pages show `.mirage.invalid` hostnames?**
+
+That is the safe default: RFC 2606 reserves `.invalid`, so a real-looking
+"leaked staging host" can never resolve or point attack traffic at someone
+else's infrastructure. It is also a deception tell to sophisticated agents.
+If you want realism, set `domain` (a domain **you** own) and `organization`
+in `configs/world.json` and re-bake — the decoy then looks like a leak of
+your own staging environment, while still never touching third-party hosts.
 
 **Does it work on ARM64?**
 

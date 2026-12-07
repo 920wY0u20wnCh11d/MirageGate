@@ -187,6 +187,32 @@ Verify the whole mode with `make e2e-base-path` (15 checks against
 
 ---
 
+## World realism: your own domain and brand
+
+By default every world lives under the RFC 2606-reserved `.mirage.invalid`
+zone with fictional branding. That is safe (never resolves, never points at
+third-party infrastructure) but is itself a honeypot tell.
+
+For realism, edit `configs/world.json` (created by `make init`; now owned by
+you) and re-bake:
+
+```json
+{
+  "domain": "example.com",
+  "organization": "Example Holdings"
+}
+```
+
+Worlds then render as `stage-01.example-holdings.example.com` — a plausible
+leak of *your* staging setup. Safety is unchanged: credentials stay synthetic
+and expiry-marked, the zone is recorded in each ledger (`world_zone`), and
+the baker refuses any host outside the configured zone. Use a zone you
+actually control (point it at the decoy, or leave it non-resolving); never a
+third-party domain. Set `domain` back to `null` (or delete the file and
+re-run `make init`) to return to the reserved-zone default.
+
+---
+
 ## Downstream blocking
 
 Path routing decides where traffic goes. Blocking is separate:

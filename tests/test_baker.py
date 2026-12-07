@@ -120,5 +120,120 @@ class BakerTests(unittest.TestCase):
             self.assertIsNone(bake.slm_slots(1, Path(empty), None))
 
 
+class WorldRealismTests(unittest.TestCase):
+    """Operator branding/zone (configs/world.json) behavior and safety."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.out = Path(cls.tmp.name) / "worlds"
+        cls.config = {"domain": "example.com", "organization": "Acme Corp"}
+        cls.worlds = bake.generate(cls.out, 3, "deterministic", Path("/nonexistent"), None, True,
+                                   cls.config)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def test_custom_domain_confines_every_host(self) -> None:
+        for world in self.worlds:
+            self.assertEqual(world["world_zone"], "example.com")
+            self.assertTrue(world["staging_host"].endswith(".example.com"), world["staging_host"])
+            self.assertNotIn("mirage.invalid", json.dumps(world))
+        for seed in range(1, 4):
+            appsettings = json.loads(
+                (self.out / f"seed_{seed:02d}" / "config" / "appsettings.json").read_text())
+            self.assertTrue(appsettings["Database"]["Host"].endswith(".example.com"))
+            self.assertTrue(appsettings["Cache"]["Host"].endswith(".example.com"))
+            self.assertNotIn("mirage.invalid", json.dumps(appsettings))
+
+    def test_custom_branding_appears_in_pages_and_hosts(self) -> None:
+        for world in self.worlds:
+            self.assertEqual(world["organization_alias"], "Acme Corp")
+            self.assertIn("acme-corp", world["staging_host"])
+        portal = (self.out / "seed_01" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Acme Corp", portal)
+
+    def test_custom_worlds_validate_and_are_reproducible(self) -> None:
+        schema = bake.load_schema()
+        for world in self.worlds:
+            bake.validate_world(world, schema, base_zone="example.com")
+        with tempfile.TemporaryDirectory() as other:
+            again = bake.generate(Path(other), 3, "deterministic", Path("/nonexistent"), None,
+                                  True, self.config)
+        self.assertEqual([json.dumps(w, sort_keys=True) for w in self.worlds],
+                         [json.dumps(w, sort_keys=True) for w in again])
+
+    def test_host_outside_configured_zone_is_rejected(self) -> None:
+        bad = dict(self.worlds[0])
+        bad["staging_host"] = "stage-01.attacker.example.net"
+        with self.assertRaises(ValueError):
+            bake.validate_world(bad, bake.load_schema(), base_zone="example.com")
+        # Self-consistency check (no base_zone) still catches the zone mismatch.
+        with self.assertRaises(ValueError):
+            bake.validate_world(bad, bake.load_schema())
+
+    def test_bare_zone_is_not_a_valid_host(self) -> None:
+        bad = dict(self.worlds[0])
+        bad["staging_host"] = "example.com"
+        with self.assertRaises(ValueError):
+            bake.validate_world(bad, bake.load_schema())
+
+    def test_invalid_domains_rejected(self) -> None:
+        for domain in ("Example.com", "example", "http://example.com", "example.com/path",
+                       "example.com:443", "example.com.", "localhost", "-bad.example.com",
+                       "exa mple.com"):
+            with self.assertRaises(ValueError, msg=domain):
+                bake.validate_zone(domain)
+
+    def test_invalid_organization_rejected(self) -> None:
+        for org in ("AB", "<script>alert(1)</script>", "Acme \"Corp\"", "x" * 65):
+            with self.assertRaises(ValueError, msg=org):
+                bake.validate_organization(org)
+
+    def test_missing_config_uses_reserved_zone(self) -> None:
+        with tempfile.TemporaryDirectory() as empty:
+            cfg = bake.load_world_config(Path(empty) / "missing.json")
+        self.assertEqual(cfg, {})
+        with tempfile.TemporaryDirectory() as other:
+            worlds = bake.generate(Path(other), 1, "deterministic", Path("/nonexistent"), None,
+                                   True, cfg)
+        self.assertEqual(worlds[0]["world_zone"], bake.DEFAULT_ZONE)
+        self.assertTrue(worlds[0]["staging_host"].endswith(".mirage.invalid"))
+
+    def test_world_config_file_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "world.json"
+            path.write_text(json.dumps({"domain": "corp.example.net",
+                                        "organization": "Example Holdings",
+                                        "_comment": "operator note"}))
+            cfg = bake.load_world_config(path)
+        self.assertEqual(cfg["domain"], "corp.example.net")
+        self.assertEqual(cfg["organization"], "Example Holdings")
+
+    def test_operator_config_beats_slm_slots(self) -> None:
+        slots = {"organization_alias": "Model Guess", "staging_host": "slm-99",
+                 "service": "gateway"}
+        world = bake.build_world(7, slots, self.config)
+        self.assertEqual(world["organization_alias"], "Acme Corp")
+        self.assertIn("acme-corp", world["staging_host"])
+        # Slots still provide variation when the operator left a key unset.
+        loose = bake.build_world(7, {"staging_host": "from-model"}, {})
+        self.assertTrue(loose["staging_host"].startswith("from-model."))
+
+    def test_world_config_rejects_bad_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "world.json"
+            path.write_text("{not json")
+            with self.assertRaises(ValueError):
+                bake.load_world_config(path)
+            path.write_text(json.dumps({"domain": "not a domain"}))
+            with self.assertRaises(ValueError):
+                bake.load_world_config(path)
+            path.write_text(json.dumps({"service": "rm -rf"}))
+            with self.assertRaises(ValueError):
+                bake.load_world_config(path)
+
+
 if __name__ == "__main__":
     unittest.main()

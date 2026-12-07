@@ -3,6 +3,7 @@ configs/valkey.acl
 configs/edge-config.json
 configs/edge-config.basepath.json
 configs/miragegate.yaml
+configs/world.json
 certs/
 models/*.gguf
 worlds/

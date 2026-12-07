@@ -10,6 +10,23 @@ deterministic : seeded procedural generation (stdlib + jsonschema only).
 slm           : optional llama.cpp slot filling with schema-validated output and
                 a deterministic fallback whenever the model output is unusable.
 
+Branding and zone
+-----------------
+An optional JSON config (default /etc/miragegate/world.json) can set:
+
+    domain        - zone the worlds live in. Defaults to the reserved
+                    `.mirage.invalid` zone (RFC 2606, never resolves). Set a
+                    domain YOU control (e.g. "example.com") for realism; the
+                    decoy then looks like a leaked staging environment on your
+                    own infrastructure and never points at a third party.
+    organization  - brand shown in pages/hostnames (e.g. "Acme Corp"). Worlds
+                    are then a plausible leak of YOUR company's staging setup.
+    staging_host  - optional host prefix override.
+    service       - optional service name override.
+
+Every ledger records its `world_zone`, and validation refuses any
+staging_host outside the configured zone.
+
 Outputs (per world)
 -------------------
     seed_XX/ledger.json                         schema-validated world ledger
@@ -36,6 +53,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -51,6 +69,14 @@ HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 SCHEMA_PATH = HERE / "ledger_schema.json"
 GRAMMAR_PATH = HERE / "grammar.gbnf"
+
+# Default synthetic zone (RFC 2606 reserved: never resolves). Operators who
+# need more realism can point worlds at a zone they actually own via the
+# world config `domain` key; the zone is recorded in every ledger.
+DEFAULT_ZONE = "mirage.invalid"
+DEFAULT_WORLD_CONFIG = "/etc/miragegate/world.json"
+HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+ORG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .&_-]{2,63}$")
 
 CHAIN = [
     "/api/v2/debug/config",
@@ -96,6 +122,72 @@ def slug(text: str) -> str:
     return out.strip("-")[:48] or "staging"
 
 
+def validate_zone(domain: str) -> str:
+    """Validate the operator-owned zone worlds are rendered into.
+
+    Worlds must stay inside a zone the operator controls: by default the
+    reserved `.mirage.invalid` zone, optionally a real domain they own. The
+    zone is a bare lowercase domain (no scheme, path, port or trailing dot).
+    """
+    if not isinstance(domain, str):
+        raise ValueError("world domain must be a string")
+    domain = domain.strip()
+    if domain != domain.lower():
+        raise ValueError(f"world domain must be lowercase: {domain!r}")
+    if domain.endswith(".") or "/" in domain or ":" in domain or " " in domain:
+        raise ValueError(f"world domain must be a bare domain name: {domain!r}")
+    if len(domain) > 253 or not HOSTNAME_RE.fullmatch(domain):
+        raise ValueError(f"world domain is not a valid DNS name: {domain!r}")
+    if domain == "localhost" or domain.endswith(".localhost"):
+        raise ValueError("world domain must not be localhost")
+    return domain
+
+
+def validate_organization(org: str) -> str:
+    if not isinstance(org, str):
+        raise ValueError("world organization must be a string")
+    org = org.strip()
+    if not ORG_RE.fullmatch(org):
+        raise ValueError(
+            "world organization must be 3-64 chars of letters, digits, spaces or .&_- "
+            f"(got {org!r})"
+        )
+    return org
+
+
+def load_world_config(path: str | Path | None) -> dict:
+    """Load realism/branding options for baked worlds.
+
+    Recognised keys: domain, organization, staging_host, service. A missing
+    file means defaults (reserved .mirage.invalid zone, procedural branding).
+    Unknown keys are ignored so the file can carry operator comments.
+    """
+    if not path:
+        return {}
+    candidate = Path(path)
+    if not candidate.is_file():
+        print(f"bake: world config {candidate} not found; using defaults", file=sys.stderr)
+        return {}
+    try:
+        raw = json.loads(candidate.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"world config {candidate} is not valid JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"world config {candidate} must be a JSON object")
+    cfg: dict = {}
+    if raw.get("domain") not in (None, ""):
+        cfg["domain"] = validate_zone(raw["domain"])
+    if raw.get("organization") not in (None, ""):
+        cfg["organization"] = validate_organization(raw["organization"])
+    if raw.get("staging_host") not in (None, ""):
+        cfg["staging_host"] = str(raw["staging_host"])
+    if raw.get("service") not in (None, ""):
+        cfg["service"] = str(raw["service"])
+    if "service" in cfg and cfg["service"] not in SERVICES:
+        raise ValueError(f"world service must be one of {', '.join(SERVICES)}")
+    return cfg
+
+
 def synthetic_jwt(seed: int, host: str, kid: str, expires: datetime) -> str:
     header = {"alg": "HS256", "typ": "JWT", "kid": kid}
     payload = {
@@ -116,16 +208,23 @@ def synthetic_jwt(seed: int, host: str, kid: str, expires: datetime) -> str:
     return signing_input + "." + signature
 
 
-def build_world(seed: int, slot_override: dict | None = None) -> dict:
+def build_world(seed: int, slot_override: dict | None = None,
+                world_config: dict | None = None) -> dict:
     rng = random.Random(seed * 7919 + 17)
     override = slot_override or {}
+    cfg = world_config or {}
+    zone = cfg.get("domain") or DEFAULT_ZONE
 
-    org = str(override.get("organization_alias") or
+    # Precedence: operator branding (explicit intent, e.g. their company name)
+    # > SLM slot variation > procedural default.
+    org = str(cfg.get("organization") or override.get("organization_alias") or
               f"{rng.choice(ADJECTIVES)} {rng.choice(NOUNS)}")
-    host_prefix = str(override.get("staging_host") or
+    host_prefix = str(cfg.get("staging_host") or override.get("staging_host") or
                       f"{rng.choice(['staging', 'preprod', 'stage'])}-{seed:02d}")
-    host = f"{slug(host_prefix)}.{slug(org)}.mirage.invalid"
-    service = str(override.get("service") or rng.choice(SERVICES))
+    host = f"{slug(host_prefix)}.{slug(org)}.{zone}"
+    if len(host) > 253:
+        raise ValueError(f"generated staging_host is too long ({len(host)} chars): {host}")
+    service = str(override.get("service") or cfg.get("service") or rng.choice(SERVICES))
     major, minor, patch = rng.randint(2, 5), rng.randint(0, 9), rng.randint(0, 20)
     version = f"{service}/{major}.{minor}.{patch}"
 
@@ -145,6 +244,7 @@ def build_world(seed: int, slot_override: dict | None = None) -> dict:
         "world_id": f"seed_{seed:02d}",
         "organization_alias": org,
         "environment": "staging",
+        "world_zone": zone,
         "staging_host": host,
         "version_banner": version,
         "service": {
@@ -167,7 +267,8 @@ def load_schema() -> dict:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
-def validate_world(world: dict, schema: dict | None = None) -> None:
+def validate_world(world: dict, schema: dict | None = None,
+                   base_zone: str | None = None) -> None:
     schema = schema or load_schema()
     validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
     errors = sorted(validator.iter_errors(world), key=lambda e: list(e.path))
@@ -177,8 +278,18 @@ def validate_world(world: dict, schema: dict | None = None) -> None:
 
     if world["chain"] != CHAIN:
         raise ValueError("ledger chain must exactly match the staging API sequence")
-    if not world["staging_host"].endswith(".mirage.invalid"):
-        raise ValueError("staging_host must stay inside the reserved .mirage.invalid zone")
+
+    zone = world.get("world_zone") or DEFAULT_ZONE
+    if base_zone is not None and zone != base_zone:
+        raise ValueError(f"ledger world_zone {zone!r} does not match the configured {base_zone!r}")
+    # Safety invariant: decoy hosts must stay inside a zone the operator
+    # controls (reserved .mirage.invalid by default, or their own domain).
+    # Never a third-party domain, never the bare zone itself.
+    host = world["staging_host"]
+    if not host.endswith("." + zone):
+        raise ValueError(f"staging_host must stay inside the {zone} zone: {host}")
+    if host == zone or host.startswith("."):
+        raise ValueError(f"staging_host must be a name inside {zone}: {host}")
     if "invalid-signature" not in base64.urlsafe_b64decode(
             world["synthetic_jwt"].split(".")[2] + "==").decode("utf-8", "ignore"):
         raise ValueError("synthetic_jwt signature must be explicitly invalid")
@@ -211,7 +322,10 @@ def world_files(world: dict) -> dict[str, str]:
     token = world["synthetic_api_token"]
     token_exp = world["synthetic_api_token_expires_at"]
     kid = world["synthetic_jwt_kid"]
+    zone = world.get("world_zone") or DEFAULT_ZONE
     created = iso(base_date() - timedelta(days=seed))
+    db_host = f"db-{seed}.staging.{zone}"
+    cache_host = f"cache-{seed}.staging.{zone}"
 
     files = {
         "ledger.json": json.dumps(world, indent=2, sort_keys=True) + "\n",
@@ -244,7 +358,8 @@ def world_files(world: dict) -> dict[str, str]:
         ),
         "config/appsettings.json": render(
             "appsettings.json.tpl", SERVICE=world["service"]["name"], HOST=host,
-            VERSION=version, SEED=str(seed), DB_PASSWORD="stg_" + b64url(
+            VERSION=version, SEED=str(seed), DB_HOST=db_host, CACHE_HOST=cache_host,
+            DB_PASSWORD="stg_" + b64url(
                 hashlib.sha256(f"db-{seed}".encode()).digest())[:24],
             API_TOKEN=token, TOKEN_EXP=token_exp,
         ),
@@ -377,10 +492,13 @@ def slm_slots(seed: int, models_dir: Path, explicit_model: str | None) -> dict |
 
 
 def generate(out: Path, seeds: int, mode: str, models_dir: Path,
-             model: str | None, clean: bool) -> list[dict]:
+             model: str | None, clean: bool,
+             world_config: dict | None = None) -> list[dict]:
     if seeds < 1 or seeds > 256:
         raise ValueError("--seeds must be between 1 and 256")
     schema = load_schema()
+    cfg = world_config or {}
+    zone = cfg.get("domain") or DEFAULT_ZONE
     out.mkdir(parents=True, exist_ok=True)
     if clean:
         for entry in out.iterdir():
@@ -392,14 +510,14 @@ def generate(out: Path, seeds: int, mode: str, models_dir: Path,
         slots = None
         if mode == "slm":
             slots = slm_slots(seed, models_dir, model)
-        world = build_world(seed, slots)
+        world = build_world(seed, slots, cfg)
         try:
-            validate_world(world, schema)
+            validate_world(world, schema, base_zone=zone)
         except ValueError as exc:
             if mode == "slm":
                 print(f"slm: world {seed} rejected ({exc}); using deterministic fallback", file=sys.stderr)
-                world = build_world(seed)
-                validate_world(world, schema)
+                world = build_world(seed, None, cfg)
+                validate_world(world, schema, base_zone=zone)
             else:
                 raise
         write_world(out, world)
@@ -417,16 +535,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=None)
     parser.add_argument("--seeds", type=int, default=4)
     parser.add_argument("--clean", action="store_true", help="remove existing seed_* directories first")
+    parser.add_argument(
+        "--config", default=DEFAULT_WORLD_CONFIG,
+        help="world branding/zone JSON (domain, organization, staging_host, service)",
+    )
     args = parser.parse_args(argv)
 
     try:
+        world_config = load_world_config(args.config)
         worlds = generate(
-            Path(args.out), args.seeds, args.mode, Path(args.models), args.model, args.clean
+            Path(args.out), args.seeds, args.mode, Path(args.models), args.model, args.clean,
+            world_config,
         )
     except (ValueError, OSError) as exc:
         print(f"bake failed: {exc}", file=sys.stderr)
         return 1
-    print(f"Generated {len(worlds)} schema-valid worlds in {args.out} (mode={args.mode})")
+    zone = world_config.get("domain") or DEFAULT_ZONE
+    print(f"Generated {len(worlds)} schema-valid worlds in {args.out} "
+          f"(mode={args.mode}, zone={zone})")
     for world in worlds:
         print(f"  {world['world_id']}: {world['organization_alias']} -> {world['staging_host']}")
     return 0

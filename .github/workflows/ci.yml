@@ -52,6 +52,29 @@ jobs:
               bake.validate_world(json.loads(path.read_text()), schema)
               print("valid", path)
           PY
+      - name: Bake with an operator-owned domain and brand
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          pathlib.Path(os.environ["RUNNER_TEMP"], "world.json").write_text(
+              json.dumps({"domain": "corp.example.net", "organization": "Example Holdings"}))
+          PY
+          python baker/bake.py --mode=deterministic --seeds=2 --clean \
+            --config="$RUNNER_TEMP/world.json" --out="$RUNNER_TEMP/worlds-custom"
+          python - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, "baker")
+          import bake
+          schema = bake.load_schema()
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "worlds-custom"
+          for path in sorted(root.glob("seed_*/ledger.json")):
+              world = json.loads(path.read_text())
+              assert world["world_zone"] == "corp.example.net", world
+              assert world["staging_host"].endswith(".corp.example.net"), world
+              assert world["organization_alias"] == "Example Holdings", world
+              bake.validate_world(world, schema, base_zone="corp.example.net")
+              print("valid custom-zone world", path)
+          PY
 
   lua:
     name: Lua syntax and unit tests

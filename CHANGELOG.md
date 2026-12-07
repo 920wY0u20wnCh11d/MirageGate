@@ -7,6 +7,14 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Operator-owned world zone and branding (`configs/world.json`)**: the
+  offline baker can render worlds inside a domain the operator actually owns
+  (`domain: example.com` instead of the reserved `.mirage.invalid` default)
+  and with their own organization name, so the decoy reads as a plausible leak
+  of *their* staging environment instead of a honeypot — while still never
+  pointing at third-party infrastructure. Validation rejects hosts outside
+  the configured zone; the zone is recorded in every ledger (`world_zone`);
+  credentials stay synthetic. Default output is unchanged. 10 new baker tests.
 - **Full-capability production path-prefix mode (`base_path`)**: the complete
   deception world can live under a production path (e.g. `/staging`) with no
   capability downgrade. The edge owns only the prefix (everything else gets a

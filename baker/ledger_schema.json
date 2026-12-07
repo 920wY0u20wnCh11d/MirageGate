@@ -13,6 +13,7 @@
     "world_id",
     "organization_alias",
     "environment",
+    "world_zone",
     "staging_host",
     "version_banner",
     "service",
@@ -52,6 +53,12 @@
     },
     "environment": {
       "const": "staging"
+    },
+    "world_zone": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
     },
     "staging_host": {
       "type": "string",

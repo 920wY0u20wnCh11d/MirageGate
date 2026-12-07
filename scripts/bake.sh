@@ -17,6 +17,15 @@ WORLDS="$ROOT_DIR/worlds"
 SEEDS="${MIRAGE_WORLDS:-4}"
 MODE="${1:-deterministic}"
 
+# World branding/zone config. Must exist before the container starts: a
+# missing bind-mount source would be created as a directory.
+WORLD_CONFIG="$ROOT_DIR/configs/world.json"
+if [ ! -f "$WORLD_CONFIG" ]; then
+  mkdir -p "$ROOT_DIR/configs"
+  cp "$ROOT_DIR/configs/world.example.json" "$WORLD_CONFIG"
+  chmod 0644 "$WORLD_CONFIG"
+fi
+
 case "$MODE" in
   deterministic)
     SERVICE="baker"
@@ -44,6 +53,7 @@ trap restore EXIT INT TERM
 # shellcheck disable=SC2086
 "$ROOT_DIR/scripts/compose.sh" -f "$ROOT_DIR/compose.baker.yaml" $PROFILE \
   run --rm --no-deps --build "$SERVICE" \
-  python bake.py --mode="$MODE" --out=/out/worlds --seeds="$SEEDS" --clean $EXTRA
+  python bake.py --mode="$MODE" --out=/out/worlds --seeds="$SEEDS" --clean \
+  --config=/etc/miragegate/world.json $EXTRA
 
 printf 'Baked %s worlds into %s (mode=%s)\n' "$SEEDS" "$WORLDS" "$MODE"

@@ -23,6 +23,7 @@ services:
       HOME: /tmp
     volumes:
       - ./worlds:/out/worlds:rw
+      - ./configs/world.json:/etc/miragegate/world.json:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     command:
@@ -54,6 +55,7 @@ services:
     volumes:
       - ./worlds:/out/worlds:rw
       - ./models:/models:ro
+      - ./configs/world.json:/etc/miragegate/world.json:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     command:

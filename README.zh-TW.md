@@ -226,6 +226,16 @@ make e2e
 
 baker 會產生一致的帳本、入口頁面、合成 JWT/API token、串接 staging JSON 與設定。每個世界都通過 schema 驗證並附 SHA-256 清單。邊緣在啟動時把產物預載到共享記憶體；請求處理程序不讀取檔案系統。
 
+頁面所見的主機名取自 bake 時的「世界區域與品牌」設定 `configs/world.json`（`make init` 會從 `configs/world.example.json` 建立，可編輯）：
+
+| 鍵 | 預設 | 作用 |
+| :--- | :--- | :--- |
+| `domain` | 未設定 → `.mirage.invalid` | 世界所在的區域。設為**你擁有**的網域（如 `example.com`）可提升真實感，主機名變為 `<prefix>.<org-slug>.<domain>`；絕不要指向他人網域。 |
+| `organization` | 程序化產生 | 頁面與主機名中的品牌（如 `Acme Corp`），可模擬「你自己」的 staging 洩漏。 |
+| `staging_host` / `service` | 程序化產生 | 可選的主機前綴／服務名覆寫。 |
+
+`.mirage.invalid` 是 RFC 2606 保留區域，永遠無法解析：攻擊者轉向「洩漏主機」會落空，也不會誤傷真實基礎設施——但對成熟的代理而言是明顯的蜜罐特徵。改用你自己擁有的網域既能更可信、也依然安全；區域會記錄在每個帳本（`world_zone`）中，bake 時拒絕區域外的主機名。
+
 ### 故障行為
 
 - **Valkey 中斷：** 邊緣以共享記憶體繼續服務；hydration/XADD 有界且 fail-open。
@@ -319,6 +329,8 @@ docs/                     整合、設計決策、驗證報告
 | `webhooks` | 唯讀目標、逾時、最大重試、退避基數、私有目標測試旗標 |
 | `feeds` | IoC TTL 與 EDL 筆數上限 |
 | `api` | Pull API 監聽位址 |
+
+baker 的世界品牌／區域在 `configs/world.json`（與執行期策略分離，僅烘焙進產物，請求時從不讀取）。
 
 邊緣讀取渲染後的 JSON（`configs/edge-config.json`），因為 LuaJIT 沒有 YAML 解析器。轉譯器使用 PyYAML 與 Go 設定載入器保持完全一致（無依賴的回退解析器遇到嚴格子集之外的輸入會直接失敗），兩半系統絕不會默默執行不同策略。Webhook 目標**只**從這個唯讀檔案載入，無法透過 API 修改。
 

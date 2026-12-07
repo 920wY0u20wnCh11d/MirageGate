@@ -1,5 +1,23 @@
 # Verification Report
 
+## 2026-12-07 world zone/branding (`configs/world.json`)
+
+| Command | Result |
+| :--- | :--- |
+| `python -m unittest discover -s tests` | PASS — 29 tests (10 new realism/zone cases) |
+| `make bake` (default config) | PASS — zone `mirage.invalid`, output unchanged |
+| Container bake with `domain: corp.example.net`, `organization: Example Holdings` | PASS — `stage-01.example-holdings.corp.example.net`, every host (portal, JWT iss, chained JSON, appsettings DB/cache) inside the zone, no `mirage.invalid` in the ledger |
+| Edge preload after rebake | PASS — `loaded 48 artifacts across 4 world(s)`, fresh-IP client gets 200 |
+
+Safety checks enforced by tests: hosts outside the configured zone, the bare
+zone, and third-party lookalikes are refused; invalid zones (uppercase,
+single-label/`localhost`, scheme, path, port, trailing dot, bad labels) and
+organizations (HTML metacharacters, too short/long) are rejected; the default
+reserved-zone output is byte-identical to before.
+
+---
+
+
 ## 2026-12-07 base_path feature verification (full-capability path prefix)
 
 | Command | Result |
