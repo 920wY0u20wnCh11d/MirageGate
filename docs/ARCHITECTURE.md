@@ -1,5 +1,7 @@
 # MirageGate Architecture
 
+> English · [简体中文](ARCHITECTURE.zh-CN.md) · [繁體中文](ARCHITECTURE.zh-TW.md)
+
 This document describes the implemented system. The original blueprint is
 the original blueprint in [archive/design-blueprint.md](archive/design-blueprint.md);
 policy decisions and rationale are in [DECISIONS.md](DECISIONS.md).

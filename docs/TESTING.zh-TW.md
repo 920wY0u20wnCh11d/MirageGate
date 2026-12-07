@@ -1,0 +1,109 @@
+# 測試與驗證
+
+> 繁體中文版 · [English](TESTING.md) · [简体中文](TESTING.zh-CN.md)
+
+> 繁體中文版 · [English](TESTING.md) · [简体中文](TESTING.zh-CN.md)
+
+如何驗證 MirageGate 部署，以及每個套件證明了什麼。這些是 CI 執行的套件；
+參考主機上的證據在文末。
+
+> **警告：** `make e2e` 與 `make e2e-base-path` 會重設容器**與具名資料卷**
+> （IoC/OCSF 資料會被刪除）。若在意歷史，請先備份 `sqlite_data` 與
+> `ocsf_logs`，或在臨時主機上執行。
+
+## 1. 快速矩陣
+
+| 命令 | 需求 | 證明 |
+| :--- | :--- | :--- |
+| `make test-go` | Go 1.26+ | store/去重/TTL/保留、清理、API/STIX、OCSF、HMAC/SSRF 撥號器、重試 |
+| `make test-python` | Python 3.10+ | baker schema/一致性/權限、世界區域 + 品牌、渲染器 YAML 一致性 |
+| `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 語法；訊號、IP/CIDR/XFF、清理、措辭變體 |
+| `make test-vector` | Docker | `configs/vector.yaml` 驗證通過 |
+| `make test-edge` | Docker | 以真實設定與憑證執行 OpenResty `-t` |
+| `make e2e` | Docker、堆疊 | 28 項容器檢查（T0–T4、feed、Webhook、OCSF、fail-open、指紋） |
+| `make e2e-base-path` | Docker、堆疊 | 15 項完整能力 `base_path` 模式檢查 |
+| `make verify-isolation` | 執行中的堆疊 | 25 項執行期邊界/ACL 檢查 |
+| `make benchmark` | 執行中的堆疊 | 記憶體上限、edge/API 延遲、代理回合成本 |
+| `make loadtest` | 執行中的堆疊 | 持續並行、無 5xx/連線錯誤 |
+| `make validate` | Docker、Go、Python | compose 設定 + 上述靜態套件 |
+
+`make test` 執行 Go、Python、Lua（語法 + 單元）、Vector 與 OpenResty 檢查。
+
+## 2. 各套件涵蓋內容
+
+### Go（`go vet`、`gofmt -l`、`go test -race ./...`）
+
+- SQLite store：IOC upsert 語意、層級過濾、TTL 刪除、證據保留/上限、Webhook
+  佇列生命週期、去重視窗。
+- 清理：ANSI/控制/雙向字元清除、HTML 轉義、rune 安全截斷、嚴格 IP/層級驗證。
+- API：驗證（恆定時間）、EDL、STIX（穩定 ID、毫秒時間戳記、IPv6 模式、過期
+  排除）、IoC 詳細資料/事件。
+- 消費者：證據累積、單調層級、Webhook 規劃。
+- OCSF：必要欄位、穩定發現 UID、依層級的信心度、可觀測項、輪換、有界去重映射。
+- Webhook：HMAC 簽章/驗證、拒絕重新導向、撥號期 SSRF 檢查（含 DNS 解析到
+  loopback）、重試/退避/死信、`max_retries: 0`。
+- 設定：預設值、驗證、重試/`base_path` 邊界情況。
+
+### Python
+
+- Baker：每個帳本通過 `ledger_schema.json` 驗證；鏈、主機區域、過期 JWT/無效
+  簽章、manifest 雜湊、權限、人類退出連結、誘餌內容不自報、確定性輸出、SLM
+  回退。
+- 世界區域/品牌：主機限制在設定的區域內、品牌出現在頁面/主機名、無效區域/組織
+  的拒絕、缺失/損壞的設定、操作者設定優先於 SLM。
+- 渲染器：edge JSON 符合真實 YAML 語意（內嵌註解），拒絕無效的
+  `base_path`/`t4_policy`/閾值類型。
+
+### Lua
+
+語法（`lint-lua.sh`）加上單元測試（`scripts/test-lua.sh`），涵蓋安全關鍵的純
+模組：訊號擷取/誤報（cachebuster、主體中的利用）、與 Go 一致的 IP/CIDR 解析、
+最右側不可信 XFF 的走訪、清理、確定性措辭變體，以及路徑前綴的正規化/剝離。
+
+### 容器 E2E（`make e2e`）
+
+允許清單繞過與無遙測；T0 單一 canary（無泥沼/Webhook）；Cookie 簽發/重複使用；
+T0 僅顯示的登入；cachebuster 誤報回歸；T1 升級與 IP 下限重置抵抗；T2 逐位元組
+一致的死路；重新啟動 + 並行探測保持層級/世界；T3 鏈 + 泥沼；憑證嘗試時 T4 靜默
+丟棄；EDL/STIX 啟用；HMAC Webhook；經 Vector 的 OCSF；Valkey fail-open；以及
+指紋不變量（無 `Server` 標頭、無 nginx/產品標記、無 Cookie 的絕對可快取
+robots/sitemap、無合成泥沼註解）。
+
+### 基礎路徑 E2E（`make e2e-base-path`，`base_path: /staging`）
+
+前綴擁有權與前綴外的不計分 404；重新錨定的入口/鏈/robots/sitemap；前綴限定的
+Cookie 重複使用；正式退出連結；前綴下的 T0–T4 階梯；完整 URI 遙測保留。
+
+### 隔離（`make verify-isolation`）
+
+唯讀根檔案系統（4 個服務）、`cap_drop: ALL` + no-new-privileges、網路分段
+（edge 無法按名稱/IP 觸達 IoC/SIEM 網路或 API）、唯讀 worlds/OCSF 掛載、
+Valkey ACL 最小權限拒絕、未經驗證的存取遭拒、API 僅 loopback、Valkey 無發布
+連接埠。
+
+## 3. 效能與負載
+
+`make benchmark` 在總即時 RSS 超過 300 MiB 或健康檢查 p95 超過 100 ms 時失敗。
+`make loadtest` 在良性 T0 p95 超過 250 ms、誘餌 p95 超過 1.5 s，或出現任何
+5xx/連線錯誤時失敗。兩者都從一次性的全新 IP 容器進行探測，使先前的誘捕狀態
+（IP 層級下限）無法扭曲結果。
+
+## 4. 參考證據（2026-12-07）
+
+主機：Kali Linux，核心 6.10.9，x86_64，8 vCPU / 16 GB，Docker 26.1.5。
+
+| 檢查 | 結果 |
+| :--- | :--- |
+| Go `vet`/`gofmt`/`test -race` | PASS（所有套件） |
+| Python unittest | PASS — 44 項測試 |
+| Lua 語法 + 單元 | PASS — 78 項斷言 |
+| `make test-edge`、Vector validate、compose config | PASS |
+| `make e2e` | PASS — **28/28** |
+| `make verify-isolation` | PASS — **25/25** |
+| `make e2e-base-path` | PASS — **15/15** |
+| `make benchmark` | PASS — 總計 **135.9 MiB**；edge `/` p50 1.6 ms / p95 3.4 ms；API p95 1.7 ms |
+| `make loadtest` | PASS — 18 075 次請求 / 15 秒（約 1 200 請求/秒），零 5xx/連線錯誤 |
+| 指紋探測 | 無 `Server` 標頭、無 nginx/產品標記、絕對可快取且無 Cookie 的 robots/sitemap、TLS 上 `h2` |
+
+歷史驗證執行、建置前評審與完整實作複審保存在 [archive/](HISTORY.zh-TW.md) 中，
+以便稽核。

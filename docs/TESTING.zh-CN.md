@@ -1,0 +1,105 @@
+# 测试与验证
+
+> 简体中文版 · [English](TESTING.md) · [繁體中文](TESTING.zh-TW.md)
+
+如何验证 MirageGate 部署，以及每个套件证明了什么。这些是 CI 运行的套件；
+参考主机上的证据在文末。
+
+> **警告：** `make e2e` 与 `make e2e-base-path` 会重置容器**与命名卷**
+> （IoC/OCSF 数据被删除）。若在意历史，请先备份 `sqlite_data` 与
+> `ocsf_logs`，或在临时主机上运行。
+
+## 1. 快速矩阵
+
+| 命令 | 需要 | 证明 |
+| :--- | :--- | :--- |
+| `make test-go` | Go 1.26+ | store/去重/TTL/保留、清洗、API/STIX、OCSF、HMAC/SSRF 拨号器、重试 |
+| `make test-python` | Python 3.10+ | baker schema/一致性/权限、世界区域+品牌、渲染器 YAML 一致性 |
+| `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 语法；信号、IP/CIDR/XFF、清洗、措辞变体 |
+| `make test-vector` | Docker | `configs/vector.yaml` 可验证 |
+| `make test-edge` | Docker | 用真实配置与证书执行 OpenResty `-t` |
+| `make e2e` | Docker、堆栈 | 28 项容器检查（T0–T4、feeds、webhook、OCSF、fail-open、指纹） |
+| `make e2e-base-path` | Docker、堆栈 | 15 项完整能力 `base_path` 模式检查 |
+| `make verify-isolation` | 运行中的堆栈 | 25 项运行时边界/ACL 检查 |
+| `make benchmark` | 运行中的堆栈 | 内存上限、edge/API 延迟、代理回合成本 |
+| `make loadtest` | 运行中的堆栈 | 持续并发、无 5xx/连接错误 |
+| `make validate` | Docker、Go、Python | compose 配置 + 上述静态套件 |
+
+`make test` 运行 Go、Python、Lua（语法 + 单元）、Vector 与 OpenResty 检查。
+
+## 2. 各套件覆盖内容
+
+### Go（`go vet`、`gofmt -l`、`go test -race ./...`）
+
+- SQLite store：IOC upsert 语义、层级过滤、TTL 删除、证据保留/上限、webhook
+  队列生命周期、去重窗口。
+- 清洗：ANSI/控制/双向字符清除、HTML 转义、rune 安全截断、严格 IP/层级校验。
+- API：认证（恒定时间）、EDL、STIX（稳定 ID、毫秒时间戳、IPv6 模式、过期
+  排除）、IoC 详情/事件。
+- 消费者：证据积累、单调层级、webhook 规划。
+- OCSF：必需字段、稳定发现 UID、按层级置信度、可观测项、轮换、有界去重映射。
+- Webhook：HMAC 签名/验证、拒绝重定向、拨号期 SSRF 检查（含 DNS 解析到
+  loopback）、重试/退避/死信、`max_retries: 0`。
+- 配置：默认值、校验、重试/`base_path` 边界情况。
+
+### Python
+
+- Baker：每个账本通过 `ledger_schema.json` 验证；链、主机区域、过期 JWT/无效
+  签名、清单哈希、权限、人类退出链接、诱捕内容不自报、确定性输出、SLM 回退。
+- 世界区域/品牌：主机限制在配置区域内、品牌出现在页面/主机名、无效区域/组织
+  拒绝、缺失/损坏配置、操作者配置优先于 SLM。
+- 渲染器：edge JSON 匹配真实 YAML 语义（内联注释），拒绝无效
+  `base_path`/`t4_policy`/阈值类型。
+
+### Lua
+
+语法（`lint-lua.sh`）加单元测试（`scripts/test-lua.sh`），覆盖安全关键的纯
+模块：信号提取/误报（cachebuster、主体内利用）、与 Go 一致的 IP/CIDR 解析、
+最右不可信 XFF 遍历、清洗、确定性措辞变体与路径前缀规范化/剥离。
+
+### 容器 E2E（`make e2e`）
+
+允许列表绕过与无遥测；T0 单诱饵（无泥沼/webhook）；cookie 签发/复用；T0
+仅展示登录；cachebuster 误报回归；T1 升级与 IP 下限重置抵抗；T2 逐字节一致
+死路；重启 + 并发探测保持层级/世界；T3 链 + 泥沼；凭据尝试时 T4 静默丢弃；
+EDL/STIX 激活；HMAC webhook；经 Vector 的 OCSF；Valkey fail-open；以及指纹
+不变量（无 `Server` 头、无 nginx/产品标记、无 cookie 的绝对可缓存
+robots/sitemap、无合成泥沼注释）。
+
+### 基础路径 E2E（`make e2e-base-path`，`base_path: /staging`）
+
+前缀所有权与前缀外不计分 404；重新锚定的门户/链/robots/sitemap；前缀限定
+cookie 复用；生产退出链接；前缀下 T0–T4 阶梯；完整 URI 遥测保留。
+
+### 隔离（`make verify-isolation`）
+
+只读根文件系统（4 个服务）、`cap_drop: ALL` + no-new-privileges、网络分段
+（edge 无法按名称/IP 到达 IoC/SIEM 网络或 API）、只读 worlds/OCSF 挂载、
+Valkey ACL 最小权限拒绝、未认证访问被拒、API 仅 loopback、Valkey 无发布端口。
+
+## 3. 性能与负载
+
+`make benchmark` 在总实时 RSS 超过 300 MiB 或健康 p95 超过 100 ms 时失败。
+`make loadtest` 在良性 T0 p95 超过 250 ms、诱饵 p95 超过 1.5 s 或出现任何
+5xx/连接错误时失败。两者都从一次性新 IP 容器探测，使先前的诱捕状态（IP
+层级下限）无法扭曲结果。
+
+## 4. 参考证据（2026-12-07）
+
+主机：Kali Linux，内核 6.10.9，x86_64，8 vCPU / 16 GB，Docker 26.1.5。
+
+| 检查 | 结果 |
+| :--- | :--- |
+| Go `vet`/`gofmt`/`test -race` | PASS（所有包） |
+| Python unittest | PASS — 44 项测试 |
+| Lua 语法 + 单元 | PASS — 78 条断言 |
+| `make test-edge`、Vector validate、compose config | PASS |
+| `make e2e` | PASS — **28/28** |
+| `make verify-isolation` | PASS — **25/25** |
+| `make e2e-base-path` | PASS — **15/15** |
+| `make benchmark` | PASS — 总 **135.9 MiB**；edge `/` p50 1.6 ms / p95 3.4 ms；API p95 1.7 ms |
+| `make loadtest` | PASS — 18 075 次请求 / 15 秒（约 1 200 请求/秒），零 5xx/连接错误 |
+| 指纹探测 | 无 `Server` 头、无 nginx/产品标记、绝对可缓存无 cookie 的 robots/sitemap、TLS 上 `h2` |
+
+历史验证运行、构建前评审与完整实现复审保存在 [archive/](HISTORY.md) 中以便
+审计。

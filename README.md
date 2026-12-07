@@ -124,8 +124,14 @@ care about IoC history).
 | [docs/HISTORY.md](docs/HISTORY.md) | blueprint, pre-build critique, implementation review |
 | [SECURITY.md](SECURITY.md) | threat model, hardening, fingerprint hygiene, limitations |
 | [CHANGELOG.md](CHANGELOG.md) | release notes |
-| [siem-rules/](siem-rules/README.md) | Sigma rules and correlation queries |
-| [README.zh-CN.md](README.zh-CN.md) · [README.zh-TW.md](README.zh-TW.md) | 中文快速開始 |
+| [siem-rules/](siem-rules/README.md) | Sigma rules and correlation queries ([中文](siem-rules/README.zh-CN.md) · [繁中](siem-rules/README.zh-TW.md)) |
+
+Every doc above has a Simplified and Traditional Chinese edition:
+[README.zh-CN.md](README.zh-CN.md) · [README.zh-TW.md](README.zh-TW.md), and
+`docs/*.zh-CN.md` / `docs/*.zh-TW.md` (for example
+[docs/OPERATIONS.zh-CN.md](docs/OPERATIONS.zh-CN.md),
+[docs/OPERATIONS.zh-TW.md](docs/OPERATIONS.zh-TW.md),
+[SECURITY.zh-CN.md](SECURITY.zh-CN.md), [SECURITY.zh-TW.md](SECURITY.zh-TW.md)).
 
 ## Limitations
 

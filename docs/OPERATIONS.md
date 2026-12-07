@@ -1,5 +1,7 @@
 # Operations & Integration
 
+> English · [简体中文](OPERATIONS.zh-CN.md) · [繁體中文](OPERATIONS.zh-TW.md)
+
 Deployment, configuration, API/feeds and day-2 operations for MirageGate.
 For the design see [ARCHITECTURE.md](ARCHITECTURE.md); for policy rationale see
 [DECISIONS.md](DECISIONS.md); for tests and evidence see [TESTING.md](TESTING.md).

@@ -90,14 +90,17 @@ make loadtest          # 持續並行
 
 | 文件 | 內容 |
 | :--- | :--- |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | 部署、代理、base_path、設定、API、Webhook、SIEM、維運、排錯 |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 拓撲、邊緣流水線、層級/訊號、世界、事件、故障行為 |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | 設計決策與理由 |
-| [docs/TESTING.md](docs/TESTING.md) | 測試套件、覆蓋內容、參考證據 |
-| [docs/HISTORY.md](docs/HISTORY.md) | 藍圖、建置前評審、實作複審 |
-| [SECURITY.md](SECURITY.md) | 威脅模型、強化、指紋衛生、限制 |
+| [docs/OPERATIONS.zh-TW.md](docs/OPERATIONS.zh-TW.md) | 部署、代理、base_path、設定、API、Webhook、SIEM、維運、排錯 |
+| [docs/ARCHITECTURE.zh-TW.md](docs/ARCHITECTURE.zh-TW.md) | 拓撲、邊緣流水線、層級/訊號、世界、事件、故障行為 |
+| [docs/DECISIONS.zh-TW.md](docs/DECISIONS.zh-TW.md) | 設計決策與理由 |
+| [docs/TESTING.zh-TW.md](docs/TESTING.zh-TW.md) | 測試套件、覆蓋內容、參考證據 |
+| [docs/HISTORY.zh-TW.md](docs/HISTORY.zh-TW.md) | 藍圖、建置前評審、實作複審 |
+| [SECURITY.zh-TW.md](SECURITY.zh-TW.md) | 威脅模型、強化、指紋衛生、限制 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本變更 |
-| [siem-rules/](siem-rules/README.md) | Sigma 規則與關聯查詢 |
+| [siem-rules/](siem-rules/README.zh-TW.md) | Sigma 規則與關聯查詢 |
+
+每篇文件都有英文版（`docs/*.md`、`SECURITY.md`）與 [简体中文](README.zh-CN.md)
+版（`docs/*.zh-CN.md`）。
 
 ## 已知限制
 

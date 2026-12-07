@@ -1,5 +1,7 @@
 # History & Archive
 
+> English · [简体中文](HISTORY.zh-CN.md) · [繁體中文](HISTORY.zh-TW.md)
+
 MirageGate was built from a written blueprint, reviewed before coding, and
 later audited. Those documents are preserved here unchanged for auditability;
 they are **historical**, not current documentation.

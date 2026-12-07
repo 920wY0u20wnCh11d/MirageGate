@@ -1,0 +1,72 @@
+# SIEM 集成
+
+> 简体中文版 · [English](README.md) · [繁體中文](README.zh-TW.md)
+
+MirageGate 输出 OCSF v1.10.0 `Detection Finding` NDJSON，并提供需认证的 EDL
+与 STIX 2.1 bundle。本目录中的规则是起点；交叉规则假设你的 SIEM 能用
+MirageGate 行为者层级来富化生产 WAF/认证事件。
+
+## 1. 输送 OCSF 发现
+
+在 `configs/vector.yaml` 中启用一个磁盘缓冲 sink（Splunk HEC、
+Elastic/OpenSearch、Azure Sentinel、Chronicle 或 OTLP）。Vector 校验
+`class_uid == 2004` 并添加 `ingested_at` / `event_source`。
+
+## 2. 向 SIEM 发布 EDL
+
+用 bearer 令牌轮询 Pull API：
+
+```sh
+curl -fsS -H "Authorization: Bearer $IOC_API_BEARER_TOKEN" \
+  http://127.0.0.1:9090/api/v1/feeds/edl.txt > miragegate_edl.txt
+```
+
+把它作为名为 `miragegate_edl`、单列 `ip` 的 lookup/watchlist 输送。若希望 T2
+行为者进入交叉集合，使用 `min_tier=T2`。
+
+## 3. 关联示例
+
+### Splunk
+
+```spl
+index=prod (sourcetype=waf OR sourcetype=auth)
+    [ | inputlookup miragegate_edl.csv
+      | fields ip
+      | rename ip AS src_ip
+      | format ]
+| stats count min(_time) as first_seen max(_time) as last_seen by src_ip, index, sourcetype
+| where count > 0
+```
+
+### Elastic / OpenSearch EQL
+
+```eql
+sequence by source.ip with maxspan=5m
+  [ any where event.dataset == "miragegate.finding" and miragegate.tier in ("T2","T3","T4") ]
+  [ any where event.dataset in ("waf","auth") ]
+```
+
+### Microsoft Sentinel（KQL）
+
+```kusto
+let mirage = _GetWatchlist('MirageGateEDL')
+    | project ip = tostring(column_ifexists('ip', ''));
+CommonSecurityLog
+| where DeviceEventCategory in ("waf", "auth")
+| where SourceIP in (mirage)
+| project TimeGenerated, SourceIP, RequestURL, DeviceAction
+```
+
+### Google Chronicle（UDM）
+
+把 WAF/AUTH 发现中的 `principal.ip` 与 EDL 参考列表关联，然后在同一 principal
+于 5 分钟内出现 `miragegate.tier` 为 T2+ 时告警。
+
+## 4. 响应剧本
+
+1. 确认行为者 IP 不是授权扫描器或 NAT 对端。
+2. 检查 EDL/STIX 记录中的层级、种子与会话信号。
+3. 把该 IP 保留在 EDL 中并在 WAF/edge 封锁。
+4. 若行为者表现出 T2 感知（轮换提示），轮换影子世界池。
+5. 为事件记录保留 OCSF 发现与 webhook 载荷；不要存储未经已应用清洗的原始
+   不可信字段。

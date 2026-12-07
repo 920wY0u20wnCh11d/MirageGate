@@ -7,6 +7,12 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Simplified and Traditional Chinese editions of the documentation**:
+  `SECURITY.zh-CN.md`/`.zh-TW.md`, `docs/{OPERATIONS,ARCHITECTURE,DECISIONS,TESTING,HISTORY}.zh-CN.md`/`.zh-TW.md`
+  and `siem-rules/README.zh-CN.md`/`.zh-TW.md`, mirroring the English documents
+  section for section (verified parity of headings/tables, no untranslated
+  prose), with language switchers on every document and updated README doc
+  tables.
 - **World zone/brand defaults in `.env`**: `WORLD_DOMAIN` and
   `WORLD_ORGANIZATION` set the baked-world zone and branding without editing
   `configs/world.json` (which remains a per-checkout override and wins where

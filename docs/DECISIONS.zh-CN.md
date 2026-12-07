@@ -1,0 +1,161 @@
+# 设计决策
+
+> 简体中文版 · [English](DECISIONS.md) · [繁體中文](DECISIONS.zh-TW.md)
+
+策略参考与理由。精确拓扑、信号表、转移条件与响应矩阵见
+[ARCHITECTURE.md](ARCHITECTURE.md)；部署流程见
+[OPERATIONS.md](OPERATIONS.md)；历史蓝图/评审见 [HISTORY.md](HISTORY.md)。
+
+---
+
+## 1. 层级模型、信号与升级
+
+- 五个层级 T0–T4；升级对行为者会话**单调**，且需 **≥ 2 个独立信号类别**。
+  权重与条件见 ARCHITECTURE §信号。
+- T2/T3 需要**先前已持久化的层级**（“已是 T1+/T2+”），因此阶梯每个请求至多
+  前进一步。只有 `exploit_attempt` 或 `pivot_attempt` 可直接跳到 T4。
+- `t4_policy: exploit_only` 为默认：扫描/枚举停留在 T1–T3；T4 保留给主动
+  利用、凭据尝试或配置的生产枢转路径。旧版 `volume` 模式（T3 之后
+  `turns ≥ 16`）为围堵部署保留。
+- 通用 cachebuster 参数（`_`、`check`）仅在诱饵路径上计为陷阱探测；显式探测
+  词汇在任何位置都计分。这防止普通浏览器流量升级。
+- T0 登录页仅供展示：可提交表单会把好奇的人类引向将其整个 IP 打到 T4 的
+  凭据 POST。
+- 状态 TTL 随活动滑动（静默一小时则会话过期）；层级下限也按 IP 持久化。
+
+## 2. TLS
+
+由 `make init` 为 `TLS_HOSTNAME` 生成自签证书（825 天，SAN 主机名 +
+localhost + 127.0.0.1），由 `init-volumes` 助手以 0400/0444 交付到卷中供
+UID 10001 使用。启用 TLS 1.2/1.3 与 HTTP/2；操作者替换文件并 `make recreate`
+用于生产。自签默认是一个文档化的指纹——见 §13。
+
+## 3. Compose 挂载与卷属主
+
+命名卷首次创建时属 root，而服务以固定非 root UID 运行，因此一次性
+`init-volumes` 容器（root，仅 `CHOWN`/`FOWNER`/`DAC_OVERRIDE`，无网络）在
+实时服务启动前复制配置/TLS 并修正属主。`valkey_config`（0440）与
+`edge_tls`（密钥 0400）是卷而非主机 bind 挂载，因为主机文件无法在不放宽主机
+权限的情况下被 UID 999/10001 读取。世界产物为 0755/0644（baker），使 edge
+可只读读取。
+
+## 4. 故障行为
+
+- edge 热状态在 `ngx.shared`；Valkey 仅是持久镜像。hydration 与遥测限定
+  100 ms **含 DNS**（`resolver_timeout 100ms`）并 fail-open。
+- 水合采用**合并**（层级/回合/探测取最大；种子/首次出现仅在缺失时写入），
+  因此陈旧快照绝不会降级并发升级或切换锁定种子。
+- ioc-engine 独立于 Valkey 提供 API 并重试消费者组创建；消费者在启动时重放
+  待处理条目并回收空闲条目（`XAUTOCLAIM`），仅在成功处理后确认。
+- Webhook 由 SQLite 支撑且异步；失效目标绝不阻塞消费者或 API。
+- 故障模式矩阵：ARCHITECTURE §故障行为。
+
+## 5. 主机防火墙
+
+`scripts/harden-dmz-firewall.sh` 构建挂在 `DOCKER-USER` 上的 `MIRAGEGATE`
+链：允许真实源范围上的 edge→valkey，接受 established/related，丢弃**两个**
+edge 子网的其他 NEW 出口；不开放通用 DNS（Docker 内嵌 DNS 是容器本地的，
+绝不经过 DOCKER-USER——对任意目标的 `:53` ACCEPT 会成为外渗通道）；SIEM
+出口拒绝 RFC1918/loopback/CGNAT/link-local/metadata/multicast，并为本地
+SIEM 提供显式 `MIRAGE_SIEM_ALLOW_CIDRS` 例外列表；IPv6 规则仅限 MirageGate
+子网。`ingress_net` 必须保持非内部，因为 Docker 在内部网络上会丢弃发布
+端口。持久化示例：`deploy/miragegate-firewall.service`。
+
+## 6. 会话与行为者身份
+
+- `actor_key = H(salt | client_ip | UA_family | language_family)`；
+  `session_id` cookie 不透明、32 位十六进制，不用于身份信任。
+- `sid` cookie 在有效时复用（长度 + 十六进制类校验；Lua 模式没有 `{n}`
+  重复），并限定于 `base_path`。
+- 层级/种子/回合/探测镜像到 `sess:<actor>`；IP 下限镜像到 `sess:ip:<ip>`，
+  可在 cookie/UA 重置与 edge 重启后存活。
+- 除非直连对端在 `trust_proxy_cidrs` 中，否则忽略 XFF；受信任时，链
+  **从右向左遍历并跳过可信跳**，因此覆写式与追加式代理都安全。
+- 爬虫 UA 允许列表明确可被伪造；对已验证的爬虫范围使用网络允许列表，或移除
+  这些条目。
+
+## 7. 陷阱一致性与误报
+
+- T2 死路按固定字段顺序从锁定账本构建，不含时间戳/随机值/种子/轮换标记，
+  因此重复探测逐字节一致（E2E 断言）。
+- 措辞、泥沼行为与试跑 T4 原因**按锁定世界**变化（T0 时按部署变化），因此
+  没有单一响应体是全局指纹，而同一世界内的重复保持一致。
+- 穿越/注入标记在 URI、参数与有界 POST 主体中检查；检测解码后的空字节。
+- 泥沼在 T3 按定时分块流式传输真实响应体（无合成标记）；T1 增加
+  200–800 ms 抖动。
+
+## 8. SSRF 与 webhook 投递
+
+- 目标仅来自只读配置，绝不来自 API；scheme 限于 http/https，无 userinfo。
+- 拨号期 `Control` 重新检查解析出的地址（抵御 DNS rebinding），拒绝
+  loopback/RFC1918/ULA/link-local/CGNAT/metadata/multicast/保留范围；拒绝
+  重定向；禁用代理。
+- 载荷上限 64 KB；对 `timestamp.body` 做 HMAC-SHA256；持久化重试，指数退避
+  （最多 5 次；显式 `0` 禁用）与死信；`sending` 行 10 分钟后回收；sent/dead
+  行 7 天后清理。
+- 仅在 T3/T4 转移时触发，带按 IP/按层级冷却。
+
+## 9. OCSF、STIX 与 EDL
+
+- OCSF v1.10.0 Detection Finding，`class_uid 2004`、`type_uid 200401`、
+  严重度 T1 Informational → T4 High、按层级 `confidence_id`、稳定
+  `finding_info.uid`（IP+层级的 UUIDv5）、毫秒时间戳、带 `type_id` 的可观测
+  项，以及 `unmapped` 证据块。
+- 去重是持久化的按 (IP,层级) **滑动**窗口（不用时钟小时桶，那会在边界处
+  重复发射），外加有界的进程内 10 分钟窗口。
+- STIX 2.1 bundle，含稳定的按 IP indicator ID、族正确的
+  `ipv4-addr`/`ipv6-addr` 模式、毫秒时间戳；过期 IOC 被排除，而非用新的有效
+  窗口重新激活。
+- EDL 为纯文本，每行一个活跃 IP（层级 ≥ T3，未过期）。
+- 证据保留：30 天且 100 万行；IOC 行在最后一次出现后一个 TTL 删除。
+
+## 10. 允许列表信任
+
+`allowlist_cidrs` 绕过评分且不产生遥测。爬虫 UA 允许列表是独立的且可伪造。
+代理地址绝不可加入允许列表——用 `trust_proxy_cidrs` 做头部信任，允许列表
+仅用于授权扫描器/监控。CIDR 在 Go 加载时与 Lua 匹配器中校验（与 `netip`
+一致：拒绝前导零八位组与畸形 IPv6；规范化十六进制形式的 IPv4 映射 IPv6）。
+
+## 11. 生产路径前缀（`base_path`）
+
+edge 可以仅拥有生产主机名的一个子路径并具备**完整能力**
+（`base_path: /staging`）。前置代理路由该前缀且不剥离它；edge 在评分前对
+前缀之外的一切返回 404。评分使用去除前缀的路由，而遥测保留完整 URI；`sid`
+cookie 限定于前缀；预加载重新锚定烘焙链接/action、JSON 链引用与 robots
+分支；退出链接刻意指向真实生产根。域名根的 `robots.txt`/`sitemap.xml` 仍属
+生产（HTTP 语义）——在那里加 `Disallow: <prefix>/` 以保留爬虫诱饵。前缀在
+Go、渲染器与 Lua 中以相同方式校验。由 `make e2e-base-path` 验证。
+
+## 12. 世界区域与品牌（`configs/world.json`）
+
+世界默认位于 RFC 2606 保留的 `.mirage.invalid` 区域，配程序化品牌（安全：
+永不解析、绝不指向第三方基础设施）。操作者可设置自有 `domain` 与其
+`organization`（部署默认在 `.env` 中为 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`，
+按检出的覆盖在 `configs/world.json`，文件优先），使世界看起来像其自身
+staging 环境的泄漏。校验拒绝配置区域之外、裸区域与第三方仿冒的主机；区域
+记录在每个账本（`world_zone`）；凭据保持合成。优先级：操作者配置 > SLM
+槽位 > 程序化默认。默认输出不变。
+
+## 13. 诱捕指纹
+
+对外表面不得暴露软件身份。已移除：`Server` 头、nginx 签名错误页
+（400/413/414/404/405/408/5xx 含内部 494–497）、重复 `nosniff`、爬虫文件上
+的 cookie、相对（无效）robots/sitemap URL、合成泥沼注释、跨部署一致的措辞、
+`MG-` 工单前缀与带品牌的回退世界、仅 HTTP/1.1。已添加：带静态元数据的绝对、
+可缓存、无 cookie 爬虫文件，按部署/按世界的措辞变体，轮换的 robots 分支，
+HTTP/2。
+
+残留的、由操作者控制的可识别特征：`.mirage.invalid` 默认区域（§12）、自签
+证书（§2），以及对人类安全的退出链接（设计使然）。`make info` 对前两者发出
+警告；TLS 证书应匹配诱捕主机名。
+
+## 14. 相对原始蓝图的偏差
+
+- 新增 `/api/v2/debug/tokens/validate` 作为显式的陷阱感知路由。
+- 新增 `init-volumes` 助手以处理非 root 命名卷属主。
+- 因主机权限约束，Valkey 配置/ACL 存放在卷中。
+- Webhook 冷却按 (IP, 层级)，而非按 IP。
+- E2E 使用仅测试配置（`allow_private_targets`、私有 webhook 接收器）；生产
+  出厂为空目标。
+- `base_path`、世界区域/品牌与指纹加固在初始实现之后添加（见
+  [HISTORY.md](HISTORY.md)）。

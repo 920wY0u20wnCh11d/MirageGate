@@ -1,5 +1,7 @@
 # SIEM Integration
 
+> English · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)
+
 MirageGate emits OCSF v1.10.0 `Detection Finding` NDJSON and exposes an
 authenticated EDL and STIX 2.1 bundle. The rules in this directory are starters;
 the crossover rule assumes your SIEM can enrich production WAF/auth events with

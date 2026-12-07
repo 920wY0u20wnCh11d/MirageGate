@@ -1,5 +1,7 @@
 # MirageGate Security
 
+> English · [简体中文](SECURITY.zh-CN.md) · [繁體中文](SECURITY.zh-TW.md)
+
 MirageGate is a **hostile-DMZ decoy perimeter**. Treat the host, the Docker
 socket, and every generated world as untrusted. It must never be deployed
 inline with production traffic, and production assets must remain behind an

@@ -1,0 +1,451 @@
+# 运维与集成
+
+> 简体中文版 · [English](OPERATIONS.md) · [繁體中文](OPERATIONS.zh-TW.md)
+
+MirageGate 的部署、配置、API/feeds 与日常运维。设计见
+[ARCHITECTURE.md](ARCHITECTURE.md)；策略理由见 [DECISIONS.md](DECISIONS.md)；
+测试与证据见 [TESTING.md](TESTING.md)。
+
+MirageGate **不是内联生产代理**。它是一个诱捕边界，拥有自己的 HTTP 主机名
+——或通过 `base_path` 拥有生产主机名的一个子路径（完整能力，见下文）。
+
+---
+
+## 1. 部署：专用诱捕主机名
+
+### 1.1 把 edge 指向 DMZ 并选择主机名
+
+在仓库根目录运行。内联值会持久化进 `.env`。
+
+```sh
+TLS_HOSTNAME=deception.example.com \
+EDGE_BIND_IP=10.30.0.20 \
+EDGE_HTTPS_PORT=443 \
+make setup
+```
+
+- `TLS_HOSTNAME` 是你控制的 DNS 名，也是证书主题。
+- `EDGE_BIND_IP` 是 DMZ 接口地址（用真实地址，而非 `0.0.0.0`）。
+- `EDGE_HTTPS_PORT=443` 假设 443 端口空闲；否则保留 `8443` 并在前面放反向
+  代理。
+
+`make setup` 重置容器/卷、生成密钥、烘焙世界、启动堆栈并打印 URL 与 DNS
+步骤。它对现有 MirageGate 卷是破坏性的——用 `make init && make recreate`
+在保留数据的同时应用配置或密钥变更。
+
+### 1.2 创建 DNS 记录
+
+```text
+deception.example.com.  A  10.30.0.20
+```
+
+若 DMZ edge 有公网/ULA IPv6 地址，使用 AAAA。edge 在容器内监听 IPv4 与
+IPv6；要直接 IPv6 入口，发布绑定也须覆盖 IPv6（`EDGE_BIND_IP`），或在主机
+代理处终结 IPv6。
+
+### 1.3 验证
+
+```sh
+curl -k https://deception.example.com/robots.txt   # decoy branches
+curl -k https://deception.example.com/sitemap.xml  # zero decoy routes
+docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # edge health
+```
+
+把 `certs/tls.crt` / `certs/tls.key` 替换为该主机名的真实证书并运行
+`make recreate`。自签默认是剩余两个诱捕指纹之一；`make info` 在其使用时
+发出警告。
+
+**在路由与客户端 IP 验证之前，不要设置 `MIRAGE_DRY_RUN=false`。**
+
+---
+
+## 2. 前置反向代理（Nginx / ingress）
+
+把专用主机名作为新的虚拟服务器；完整示例见
+[deploy/nginx-miragegate.conf.example](../deploy/nginx-miragegate.conf.example)。
+
+```nginx
+upstream miragegate_edge { server 10.30.0.20:8080; }
+
+server {
+    listen 443 ssl;
+    server_name deception.example.com;
+
+    ssl_certificate     /etc/ssl/deception.example.com.crt;
+    ssl_certificate_key /etc/ssl/deception.example.com.key;
+
+    location / {
+        proxy_pass http://miragegate_edge;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        # Overwrite, do not append client-supplied XFF.
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+然后让 edge **仅信任该代理**：
+
+```yaml
+# configs/miragegate.yaml
+trust_proxy_cidrs:
+  - 10.30.0.10/32     # the Nginx peer, not client ranges
+```
+
+edge 从右向左遍历 XFF 链并跳过可信跳，因此覆写式（`$remote_addr`）与追加式
+（`proxy_add_x_forwarded_for`）代理都安全；覆写最简单。
+
+**不要**把代理地址放进 `MIRAGE_ALLOWLIST_CIDRS`：允许列表意为“永不评分”，
+信任代理列表意为“接受其 XFF”。
+
+编辑策略配置后：
+
+```sh
+python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
+make recreate
+```
+
+在第一个经代理的请求后验证客户端 IP：
+
+```sh
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?limit=10'
+```
+
+返回的 `ip` 必须是真实客户端，而非代理或 `172.30.10.1`。
+
+---
+
+## 3. 部署在生产路径下（`base_path`）
+
+MirageGate 可以拥有生产主机名的一个子路径（如
+`https://www.example.com/staging/`）并具备**完整**世界：门户、登录、
+robots/sitemap 诱饵、串联 staging API、死路、泥沼、T0–T4 评分与 T4 丢弃。
+无能力降级。
+
+```yaml
+# configs/miragegate.yaml
+base_path: /staging     # any clean URL prefix; "/" = dedicated hostname
+exit_url: /             # exit links lead to the real production root
+```
+
+```sh
+python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
+make recreate
+```
+
+在前置代理仅路由该前缀，且**不要剥离它**：
+
+```nginx
+location = /staging { return 301 /staging/; }
+location /staging/ {
+    proxy_pass http://10.30.0.20:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+# everything else stays on production
+```
+
+域名根的 `robots.txt`/`sitemap.xml` 仍属生产（HTTP 语义）。在生产
+robots.txt 中加 `Disallow: /staging/` 以保留爬虫诱饵；前缀限定版本在
+`/staging/` 下提供，分支已重新锚定。
+
+| 能力 | 路径前缀模式 |
+| :--- | :--- |
+| 完整世界、API 链、死路、泥沼、T4 丢弃 | ✅ 在前缀下 |
+| T0–T4 评分、行为者身份、IP 下限、锁定种子 | ✅ 不变 |
+| `sid` cookie 隔离 | ✅ `Path=/staging`，不与生产冲突 |
+| 人类退出链接 | ✅ 指向真实生产根 |
+| 遥测 | ✅ 保留完整请求 URI |
+| 域名根 robots/sitemap 所有权 | ⚠️ 仍属生产；用 `Disallow:` 诱饵 |
+
+用 `make e2e-base-path`（15 项检查）验证。仍到达 edge 的前缀之外请求获得
+普通的、不计分的 404。
+
+---
+
+## 4. 世界真实感：你自己的域名与品牌
+
+世界默认位于 RFC 2606 保留的 `.mirage.invalid` 区域，配虚构品牌（安全：
+永不解析、绝不指向第三方基础设施，但是一个蜜罐特征）。从 `.env` 控制区域：
+
+```sh
+# .env
+WORLD_DOMAIN=example.com            # a domain YOU own
+WORLD_ORGANIZATION="Example Holdings"
+```
+
+然后重新烘焙并 recreate：
+
+```sh
+make bake && make recreate
+# bake output: ... (mode=deterministic, zone=example.com)
+```
+
+内联覆盖也可用（`WORLD_DOMAIN=staging.example.com make bake`）。高级的按
+检出文件 `configs/world.json`（由 `make init` 创建，
+`domain`/`organization`/`staging_host`/`service`）仍然存在，且在设置非空值
+处**优先于 `.env`**，因此 `.env` 是部署默认，文件是具体覆盖。
+
+世界随后渲染为 `stage-01.example-holdings.example.com`——一个可信的*你的*
+staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区域记录在每个账本
+（`world_zone`），baker 拒绝配置区域之外的任何主机。使用你控制的区域并把它
+指向诱捕或保持不解析；绝不用第三方域名。清空 `WORLD_DOMAIN`（并把
+`configs/world.json` 的 `domain` 设为 `null`）可回到保留区域默认。
+`make info` 在默认使用时发出警告。
+
+---
+
+## 5. 配置参考
+
+### 5.1 环境（`.env`）
+
+由 `make init` 生成；模板见 [.env.example](../.env.example)。
+
+| 变量 | 默认 | 用途 |
+| :--- | :--- | :--- |
+| `EDGE_BIND_IP` | `0.0.0.0` | edge 发布地址；限定到 DMZ 接口 |
+| `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主机端口映射（直连时用 443） |
+| `TLS_HOSTNAME` | `miragegate.invalid` | 证书主机名与安装摘要 |
+| `MGMT_BIND_IP` | `127.0.0.1` | Pull API 绑定地址 |
+| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 生成 | ACL 凭据 |
+| `IOC_API_BEARER_TOKEN` | 生成 | Pull API bearer 令牌 |
+| `WEBHOOK_HMAC_SECRET` | 生成 | Webhook 签名密钥 |
+| `MIRAGE_DRY_RUN` | `true` | `true` = 仅评分/观察；无泥沼或 444 |
+| `MIRAGE_ALLOWLIST_CIDRS` | loopback/示例 | 与配置文件允许列表取并集 |
+| `MIRAGE_SESSION_SALT` | 生成 | 行为者键盐（跨 `make init` 保留） |
+| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 仅这些对端可提供 `X-Forwarded-For` |
+| `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的世界数 |
+| `WORLD_DOMAIN` | 空 | 烘焙世界的区域（空 = 保留 `.mirage.invalid`）；设置你拥有的域名 |
+| `WORLD_ORGANIZATION` | 空 | 诱捕页面/主机名中的品牌（空 = 虚构）；含空格的值请加引号 |
+
+### 5.2 运行时策略（`configs/miragegate.yaml`）
+
+首次 `make init` 时从 `configs/miragegate.example.yaml` 复制。
+
+| 节 | 可调项 |
+| :--- | :--- |
+| `thresholds` | 层级分值/信号下限/回合预算、会话 TTL、节奏、泥沼时间、webhook 冷却 |
+| `t4_policy` | `exploit_only`（默认）或旧版 `volume` |
+| `pivot_prefixes` | 应触发 T4 的生产路径前缀 |
+| `exit_url` | 对人类安全的退出链接目标（`/` = 诱捕根） |
+| `base_path` | `/` = 专用主机名；干净前缀 = 生产路径下的完整世界 |
+| `allowlist_cidrs` | 绕过评分与遥测的客户端 |
+| `crawler_allowlist` | 在非探测路径豁免的 UA token（可伪造） |
+| `trust_proxy_cidrs` | 其 `X-Forwarded-For` 被接受的对端 |
+| `webhooks` | 目标、超时、重试、退避基数、私有目标测试旗标 |
+| `feeds` | IOC TTL 与 EDL 大小上限 |
+| `api` | Pull API 监听地址 |
+
+世界品牌/区域在 `configs/world.json`（仅烘焙期，请求期从不读取）。edge
+消费渲染后的 JSON 视图（`configs/edge-config.json`），因为 LuaJIT 没有
+YAML 解析器；渲染器用 PyYAML 与 Go 加载器精确一致（其回退在严格子集之外
+会大声失败），因此两半始终执行相同策略。
+
+---
+
+## 6. 密钥、TLS 与状态
+
+- `make init` 轮换所有生成的密钥，**会话盐除外**（保留以免重新初始化使
+  行为者层级/种子成为孤儿；删除 `MIRAGE_SESSION_SALT` 可显式轮换）。用
+  `make recreate`（保留卷）或 `make setup`（完全重置）应用。怀疑主机被攻陷
+  后，做完全重置并重新签发密钥。
+- TLS：`make init` 为 `TLS_HOSTNAME` 创建自签证书。在
+  `certs/tls.crt|tls.key` 安装真实证书并 `make recreate`；主机名变更时重新
+  运行 `make init`。主机密钥保持 0600；卷引导把它复制为 UID 10001 拥有的
+  0400 文件。
+- 若 IoC 历史重要，备份状态卷：
+
+```sh
+docker run --rm -v miragegate_sqlite_data:/data:ro -v "$PWD":/backup \
+  busybox tar czf /backup/miragegate-sqlite.tgz -C /data .
+docker run --rm -v miragegate_ocsf_logs:/data:ro -v "$PWD":/backup \
+  busybox tar czf /backup/miragegate-ocsf.tgz -C /data .
+```
+
+### 数据生命周期
+
+| 数据 | 位置 | 默认保留 |
+| :--- | :--- | :--- |
+| 行为者层级、种子、IP 下限 | shared dict + `valkey_data` | 1 小时滑动会话 TTL |
+| IoC | `sqlite_data` + Pull API/EDL/STIX | 最后一次出现后 24 小时删除 |
+| 请求证据（`ioc_events`） | `sqlite_data` | 30 天，上限 100 万行 |
+| OCSF 发现 | `ocsf_logs` | 10 MB × 3 轮换文件 |
+| Webhook 冷却/历史 | SQLite | 7 天 |
+| 已发送/死信 webhook 任务 | SQLite | 7 天 |
+| 容器日志 | Docker json-file | 10 MB × 3 |
+| 世界 / 证书 | `worlds/` / `certs/` | 直到 `make clean` / 被替换 |
+
+默认值可在 `configs/miragegate.example.yaml` 与 `configs/vector.yaml`
+配置；edge 会话 TTL 渲染进 `configs/edge-config.json`。
+
+---
+
+## 7. 主机防火墙（DMZ 出口锁）
+
+在 Linux DMZ 主机上，于堆栈启动后及 Docker 守护进程重启后应用出口锁：
+
+```sh
+sudo ./scripts/harden-dmz-firewall.sh apply
+sudo ./scripts/harden-dmz-firewall.sh check
+```
+
+该脚本约束 MirageGate 容器出口（两个 edge 源范围；不开放通用 DNS）。内部
+SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 例外；持久化见
+[deploy/miragegate-firewall.service](../deploy/miragegate-firewall.service)。
+它不动态封锁攻击者 IP——那是 EDL/webhook 集成的职责。
+
+---
+
+## 8. Pull API
+
+所有 `/api/*` 路由需要 `Authorization: Bearer <IOC_API_BEARER_TOKEN>`；
+比较是对 SHA-256 摘要的恒定时间比较。`/healthz` 仅在其 loopback 绑定上
+公开；edge 没有公开健康端点。
+
+| 端点 | 说明 |
+| :--- | :--- |
+| `GET /healthz` | 管理 API 存活探针（loopback） |
+| `GET /api/v1/iocs` | JSON IoC，可过滤 |
+| `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
+| `GET /api/v1/iocs/{ip}` | 单个 IoC 及累计证据 |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | 仅追加请求证据，最新优先 |
+| `GET /api/v1/feeds/edl.txt` | 活跃 IP，每行一个 |
+
+`/api/v1/iocs` 查询参数：`min_tier`（T0–T4，默认全部）、`since`
+（RFC3339，默认 24 小时前）、`active`（`true`/`false`，默认 false）、
+`format`（`json`/`stix`，默认 JSON）、`limit`（1–1000，默认 500）。
+
+```sh
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+
+curl -s -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:9090/api/v1/iocs?min_tier=T3&since=2026-01-01T00:00:00Z&active=true'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?format=stix'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/feeds/edl.txt'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7/events?limit=20'
+```
+
+JSON 形态：
+
+```json
+{"count": 1, "iocs": [
+  {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
+   "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
+   "active": true, "seed": "seed_02", "confidence": 75, "rotation_hint": true,
+   "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
+   "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
+   "last_escalation": {
+     "from": "T1", "to": "T3", "at": "2026-12-06T10:02:57Z",
+     "request_id": "4cf6...", "uri": "/api/v2/debug/config",
+     "method": "OPTIONS", "signals": ["canary", "trap_probe"],
+     "score": 7, "independent": 2, "turns": 12
+   }}
+]}
+```
+
+`signals` 是最近一次请求的列表；`signal_counts` 是累计；`last_escalation`
+记录触发请求。`/events` 返回仅追加的证据历史，最新优先。
+
+### Webhook
+
+仅在状态转移时 POST（首次 T3、T4 升级），带按 IP/按层级冷却、有界指数退避
+（最多 5 次重试；`0` 禁用）、SQLite 持久化与死信状态。
+
+```json
+{"event": "miragegate.state_transition", "ip": "203.0.113.7",
+ "tier": "T3", "previous_tier": "T2", "session_id": "...",
+ "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
+ "signals": "canary,cadence,tooling,trap_probe", "score": 7,
+ "rotation_hint": true, "timestamp": 1796552891}
+```
+
+头部：`X-MirageGate-Timestamp: <unix-seconds>` 与
+`X-MirageGate-Signature-256: sha256=<hex HMAC of timestamp + "." + body>`。
+
+```python
+import hashlib, hmac
+expected = "sha256=" + hmac.new(
+    secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256
+).hexdigest()
+ok = hmac.compare_digest(expected, received_signature)
+```
+
+接收方应以恒定时间比较验证并拒绝陈旧时间戳。
+
+---
+
+## 9. SIEM 与下游封锁
+
+- OCSF NDJSON 写入 `ocsf_logs` 卷，由 Vector 只读读取。在
+  `configs/vector.yaml` 启用一个磁盘缓冲 sink（Splunk HEC、
+  Elastic/OpenSearch、Sentinel、Chronicle、OTLP）。console sink 默认启用。
+- 入门 Sigma 规则与关联查询见 [siem-rules/](../siem-rules/README.md)。
+- OCSF 发现是 `Detection Finding` `class_uid 2004` / `type_uid 200401`、
+  `metadata.version "1.10.0"`、严重度 T1 Informational → T4 High，带稳定的
+  按 IP/层级 `finding_info.uid`、毫秒时间戳、可观测项与 `unmapped` 证据块。
+- STIX 输出是稳定 `indicator--uuid` 对象的 `bundle--uuid`
+  （`spec_version 2.1`、族正确的 `ipv4-addr`/`ipv6-addr` 模式、毫秒时间戳）；
+  过期 IOC 被排除而非重新激活。
+- 封锁与路由分离：拉取 EDL 或消费 T3/T4 webhook 并调用你的 WAF/防火墙 API。
+  MirageGate 仅在自己的 edge 丢弃（T4）。
+
+---
+
+## 10. 命令
+
+| 命令 | 用途 |
+| :--- | :--- |
+| `make setup` | 全新安装：init + bake + up + info（重置卷） |
+| `make info` | 有效 URL、DNS 步骤、试跑状态与指纹警告 |
+| `make init` | 生成/轮换密钥、ACL、edge JSON 与 TLS 证书 |
+| `make recreate` | 应用新密钥/配置，保留数据卷 |
+| `make up` / `make down` | 启动 / 停止（**down 保留数据卷**） |
+| `make down-v` | 停止并删除数据卷（破坏性） |
+| `make logs` | 跟随所有实时日志 |
+| `make bake` / `make bake-slm` | 确定性 / llama.cpp 世界 |
+| `make test` | Go、Python、Lua 语法 + 单元、Vector 与 OpenResty 检查 |
+| `make e2e` / `make e2e-base-path` | 完整容器套件（根 / 路径前缀） |
+| `make verify-isolation` | 运行时边界检查 |
+| `make benchmark` / `make loadtest` | 内存/延迟与持续并发 |
+| `make firewall-apply` / `make firewall-check` | 主机 DMZ 出口锁（root） |
+
+测试细节与当前证据：[TESTING.md](TESTING.md)。
+
+---
+
+## 11. 故障排除
+
+| 症状 | 可能原因 | 处理 |
+| :--- | :--- | :--- |
+| `{"error":"blocked",...}`（403） | 客户端 IP 处于 T4 且试跑开启 | 等待 1 小时 TTL、换新 IP，或 `make setup` |
+| 空回复 / `444` | `MIRAGE_DRY_RUN=false` 下的 T4 围堵 | 预期行为；换 IP 或重置状态 |
+| `403 not_available` | T1 死路 | 进一步升级或重置；不是服务器错误 |
+| 浏览器证书警告 | 自签诱捕证书 | 安装真实证书，或验证时用 `-k` |
+| 客户端 IP 是代理 / `172.30.10.1` | XFF 未覆写或代理未受信任 | 设置 `proxy_set_header X-Forwarded-For $remote_addr` 与 `trust_proxy_cidrs` |
+| 配置 `permission denied` | bind 挂载文件模式 | 运行 `make init`（它会 chmod 只读配置） |
+| Valkey `NOAUTH` / `WRONGPASS` | 密钥已变、容器未 recreate | `make init && make recreate` |
+| 端口 8080/8443/9090 被占用 | 主机冲突 | 更改 `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` / `MGMT_BIND_IP` |
+| Vector 接近内存上限 | 大 sink 突发 | 保持磁盘缓冲、提高 `mem_limit`，或减少 sink |
+| 世界缺失 | 未烘焙 | `make bake` |
+| `make down` 丢数据 | 用了 `down -v` / `make down-v` | 设计上破坏性；从备份恢复 |
+
+---
+
+## 12. 生产检查清单
+
+- [ ] 专用 DMZ VM/VLAN；不与生产同机。
+- [ ] 专用诱捕主机名与真实 TLS 证书。
+- [ ] `EDGE_BIND_IP` = DMZ 接口；`MGMT_BIND_IP` loopback 或管理 VLAN。
+- [ ] 授权扫描器/监控在允许列表；绝不包含代理。
+- [ ] 代理覆写 `X-Forwarded-For`；`trust_proxy_cidrs` 仅设为代理。
+- [ ] 应用主机 `DOCKER-USER` 出口锁（Docker 重启后再次应用）。
+- [ ] 专用 SIEM sink；如需则配 EDL/webhook 封锁接收器。
+- [ ] 以试跑启动；验证 T0/T1/T2 与真实客户端 IP。
+- [ ] 设置 `MIRAGE_DRY_RUN=false`；在受控测试中验证 T3/T4。
+- [ ] 配置 `configs/world.json`（自有域名/品牌）并重新烘焙。
+- [ ] 备份 `sqlite_data`/`ocsf_logs`；安排密钥与证书轮换。

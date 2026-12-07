@@ -1,5 +1,7 @@
 # Testing & Verification
 
+> English · [简体中文](TESTING.zh-CN.md) · [繁體中文](TESTING.zh-TW.md)
+
 How to validate a MirageGate deployment and what each suite proves. These are
 the suites CI runs; evidence from the reference host is at the bottom.
 
@@ -100,7 +102,7 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | Check | Result |
 | :--- | :--- |
 | Go `vet`/`gofmt`/`test -race` | PASS (all packages) |
-| Python unittest | PASS — 30 tests |
+| Python unittest | PASS — 44 tests |
 | Lua syntax + unit | PASS — 78 assertions |
 | `make test-edge`, Vector validate, compose config | PASS |
 | `make e2e` | PASS — **28/28** |

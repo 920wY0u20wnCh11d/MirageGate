@@ -1,0 +1,456 @@
+# 維運與整合
+
+> 繁體中文版 · [English](OPERATIONS.md) · [简体中文](OPERATIONS.zh-CN.md)
+
+> 繁體中文版 · [English](OPERATIONS.md)
+
+MirageGate 的部署、設定、API/feeds 與日常維運。設計見
+[ARCHITECTURE.zh-TW.md](ARCHITECTURE.zh-TW.md)；策略理由見
+[DECISIONS.zh-TW.md](DECISIONS.zh-TW.md)；測試與證據見
+[TESTING.zh-TW.md](TESTING.zh-TW.md)。
+
+MirageGate **不是內聯的正式環境代理**。它是一個誘捕邊界，擁有自己的 HTTP
+主機名——或透過 `base_path` 擁有正式主機名的一個子路徑（完整能力，見下文）。
+
+---
+
+## 1. 部署：專用誘捕主機名
+
+### 1.1 將邊緣指向 DMZ 並選擇主機名
+
+在儲存庫根目錄執行。內聯值會持久化進 `.env`。
+
+```sh
+TLS_HOSTNAME=deception.example.com \
+EDGE_BIND_IP=10.30.0.20 \
+EDGE_HTTPS_PORT=443 \
+make setup
+```
+
+- `TLS_HOSTNAME` 是你控制的 DNS 名稱，也是憑證主體。
+- `EDGE_BIND_IP` 是 DMZ 介面位址（請使用真實位址，而非 `0.0.0.0`）。
+- `EDGE_HTTPS_PORT=443` 假設 443 連接埠空閒；否則保留 `8443` 並在前方放置反向
+  代理。
+
+`make setup` 會重設容器/資料卷、產生密鑰、烘焙影子世界、啟動堆疊並印出 URL
+與 DNS 步驟。它對現有的 MirageGate 資料卷具破壞性——若要在保留資料的同時套用
+設定或密鑰變更，請使用 `make init && make recreate`。
+
+### 1.2 建立 DNS 記錄
+
+```text
+deception.example.com.  A  10.30.0.20
+```
+
+若 DMZ 邊緣具有公網/ULA IPv6 位址，請使用 AAAA。邊緣會在容器內同時監聽 IPv4
+與 IPv6；若要直接以 IPv6 入口，發布綁定也必須涵蓋 IPv6（`EDGE_BIND_IP`），或
+在主機代理處終結 IPv6。
+
+### 1.3 驗證
+
+```sh
+curl -k https://deception.example.com/robots.txt   # decoy branches
+curl -k https://deception.example.com/sitemap.xml  # zero decoy routes
+docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # edge health
+```
+
+請將 `certs/tls.crt` / `certs/tls.key` 替換為該主機名的真實憑證，並執行
+`make recreate`。自簽的預設憑證是剩餘兩項誘捕指紋之一；`make info` 會在其使用
+期間發出警告。
+
+**在路由與用戶端 IP 驗證完成之前，請勿設定 `MIRAGE_DRY_RUN=false`。**
+
+---
+
+## 2. 前置反向代理（Nginx / ingress）
+
+將專用主機名作為新的虛擬伺服器；完整範例見
+[deploy/nginx-miragegate.conf.example](../deploy/nginx-miragegate.conf.example)。
+
+```nginx
+upstream miragegate_edge { server 10.30.0.20:8080; }
+
+server {
+    listen 443 ssl;
+    server_name deception.example.com;
+
+    ssl_certificate     /etc/ssl/deception.example.com.crt;
+    ssl_certificate_key /etc/ssl/deception.example.com.key;
+
+    location / {
+        proxy_pass http://miragegate_edge;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        # Overwrite, do not append client-supplied XFF.
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+然後讓邊緣**只信任該代理**：
+
+```yaml
+# configs/miragegate.yaml
+trust_proxy_cidrs:
+  - 10.30.0.10/32     # the Nginx peer, not client ranges
+```
+
+邊緣會由右至左走訪 XFF 鏈並跳過受信任的跳點，因此覆寫式（`$remote_addr`）與附加
+式（`proxy_add_x_forwarded_for`）代理都安全；覆寫是最簡單的做法。
+
+**請勿**將代理位址放入 `MIRAGE_ALLOWLIST_CIDRS`：允許清單代表「永不評分」，信任
+代理清單代表「接受其 XFF」。
+
+編輯策略設定後：
+
+```sh
+python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
+make recreate
+```
+
+在第一個經代理的請求之後驗證用戶端 IP：
+
+```sh
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?limit=10'
+```
+
+傳回的 `ip` 必須是真實用戶端，而不是代理或 `172.30.10.1`。
+
+---
+
+## 3. 部署於正式環境路徑下（`base_path`）
+
+MirageGate 可以擁有正式主機名的一個子路徑（例如
+`https://www.example.com/staging/`），並具備**完整**影子世界：入口網站、登入、
+robots/sitemap 誘餌、串接的 staging API、死路、泥沼、T0–T4 評分與 T4 中斷。
+沒有能力降級。
+
+```yaml
+# configs/miragegate.yaml
+base_path: /staging     # any clean URL prefix; "/" = dedicated hostname
+exit_url: /             # exit links lead to the real production root
+```
+
+```sh
+python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
+make recreate
+```
+
+在前置代理**僅**路由該前綴，且**不要剝離**它：
+
+```nginx
+location = /staging { return 301 /staging/; }
+location /staging/ {
+    proxy_pass http://10.30.0.20:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+# everything else stays on production
+```
+
+網域根層的 `robots.txt`/`sitemap.xml` 仍屬於正式環境（HTTP 語意）。請在正式環境的
+robots.txt 加入 `Disallow: /staging/` 以保留爬蟲誘餌；前綴範圍的版本會在
+`/staging/` 下提供，分支已重新錨定。
+
+| 能力 | 路徑前綴模式 |
+| :--- | :--- |
+| 完整影子世界、API 鏈、死路、泥沼、T4 中斷 | ✅ 位於前綴下 |
+| T0–T4 評分、行為者身分、IP 下限、鎖定種子 | ✅ 不變 |
+| `sid` cookie 隔離 | ✅ `Path=/staging`，不與正式環境衝突 |
+| 人類退出連結 | ✅ 指向真實的正式環境根 |
+| 遙測 | ✅ 保留完整請求 URI |
+| 網域根層 robots/sitemap 擁有權 | ⚠️ 仍屬正式環境；請使用 `Disallow:` 誘餌 |
+
+以 `make e2e-base-path`（15 項檢查）驗證。前綴之外但仍到達邊緣的請求，會取得
+單純且不計分的 404。
+
+---
+
+## 4. 影子世界真實感：你自己的網域與品牌
+
+影子世界預設使用 RFC 2606 保留的 `.mirage.invalid` 區域，以及虛構品牌（安全：
+永不解析、絕不指向第三方基礎設施，但會是蜜罐的破綻）。可從 `.env` 控制該區域：
+
+```sh
+# .env
+WORLD_DOMAIN=example.com            # a domain YOU own
+WORLD_ORGANIZATION="Example Holdings"
+```
+
+然後重新烘焙並重建：
+
+```sh
+make bake && make recreate
+# bake output: ... (mode=deterministic, zone=example.com)
+```
+
+內聯覆寫同樣可行（`WORLD_DOMAIN=staging.example.com make bake`）。進階的每個檢出
+各自獨立的檔案 `configs/world.json`（由 `make init` 建立，包含
+`domain`/`organization`/`staging_host`/`service`）仍然存在，且在設定非空值時
+**優先於 `.env`**，因此 `.env` 是部署預設值，而該檔案則是特定覆寫。
+
+影子世界隨後會渲染為 `stage-01.example-holdings.example.com`——一個看似合理的
+*你*的 staging 環境外洩。安全性不變：憑證維持合成且標記到期，區域會記錄在每個
+帳本（`world_zone`）中，且 baker 會拒絕設定區域之外的任何主機。請使用你控制的
+區域，將它指向誘餌，或讓它保持不解析；絕不使用第三方網域。清除 `WORLD_DOMAIN`
+（並將 `configs/world.json` 中的 `domain` 設為 `null`）即可回到保留區域的預設
+值。`make info` 在預設值使用期間會發出警告。
+
+---
+
+## 5. 設定參考
+
+### 5.1 環境（`.env`）
+
+由 `make init` 產生；範本見 [.env.example](../.env.example)。
+
+| 變數 | 預設值 | 用途 |
+| :--- | :--- | :--- |
+| `EDGE_BIND_IP` | `0.0.0.0` | 邊緣發布位址；限制為 DMZ 介面 |
+| `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主機連接埠對應（直連時為 443） |
+| `TLS_HOSTNAME` | `miragegate.invalid` | 憑證主機名與安裝摘要 |
+| `MGMT_BIND_IP` | `127.0.0.1` | Pull API 綁定位址 |
+| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 產生 | ACL 憑證 |
+| `IOC_API_BEARER_TOKEN` | 產生 | Pull API Bearer 權杖 |
+| `WEBHOOK_HMAC_SECRET` | 產生 | Webhook 簽章密鑰 |
+| `MIRAGE_DRY_RUN` | `true` | `true` = 僅評分/觀察；不啟用泥沼或 444 |
+| `MIRAGE_ALLOWLIST_CIDRS` | loopback/範例 | 與設定檔允許清單取聯集 |
+| `MIRAGE_SESSION_SALT` | 產生 | 行為者鍵鹽（跨 `make init` 保留） |
+| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 僅這些對端可提供 `X-Forwarded-For` |
+| `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的影子世界數量 |
+| `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.mirage.invalid`）；請設定你擁有的網域 |
+| `WORLD_ORGANIZATION` | 空 | 誘餌頁面/主機名中的品牌（空 = 虛構）；含空格的值請加引號 |
+
+### 5.2 執行期策略（`configs/miragegate.yaml`）
+
+首次 `make init` 時從 `configs/miragegate.example.yaml` 複製。
+
+| 區段 | 可調項 |
+| :--- | :--- |
+| `thresholds` | 層級分值/訊號下限/回合預算、工作階段 TTL、節奏、泥沼時間、Webhook 冷卻 |
+| `t4_policy` | `exploit_only`（預設）或舊版 `volume` |
+| `pivot_prefixes` | 應觸發 T4 的正式環境路徑前綴 |
+| `exit_url` | 對人類安全的退出連結目標（`/` = 誘餌根） |
+| `base_path` | `/` = 專用主機名；乾淨前綴 = 正式環境路徑下的完整影子世界 |
+| `allowlist_cidrs` | 繞過評分與遙測的用戶端 |
+| `crawler_allowlist` | 在非探測路徑豁免的 UA token（可偽造） |
+| `trust_proxy_cidrs` | 其 `X-Forwarded-For` 被接受的對端 |
+| `webhooks` | 目標、逾時、重試次數、退避基數、私有目標測試旗標 |
+| `feeds` | IOC TTL 與 EDL 大小上限 |
+| `api` | Pull API 監聽位址 |
+
+影子世界的品牌/區域位於 `configs/world.json`（僅在烘焙時使用，請求期間絕不
+讀取）。邊緣會取用渲染後的 JSON 檢視（`configs/edge-config.json`），因為 LuaJIT
+沒有 YAML 解析器；渲染器使用 PyYAML，以與 Go 載入器完全一致（其回退機制在嚴格
+子集之外會直接報錯），因此兩半始終執行相同的策略。
+
+---
+
+## 6. 密鑰、TLS 與狀態
+
+- `make init` 會輪換所有產生的密鑰，**工作階段鹽除外**（保留它，以免重新初始化
+  使行為者層級/種子變成孤兒；刪除 `MIRAGE_SESSION_SALT` 可明確輪換）。請以
+  `make recreate`（保留資料卷）或 `make setup`（完全重設）套用。懷疑主機遭入侵
+  後，請完全重設並重新簽發密鑰。
+- TLS：`make init` 會為 `TLS_HOSTNAME` 建立自簽憑證。請在
+  `certs/tls.crt|tls.key` 安裝真實憑證並執行 `make recreate`；主機名變更時請
+  重新執行 `make init`。主機金鑰維持 0600；資料卷引導程序會將它複製為由
+  UID 10001 擁有的 0400 檔案。
+- 若 IoC 歷史紀錄重要，請備份狀態資料卷：
+
+```sh
+docker run --rm -v miragegate_sqlite_data:/data:ro -v "$PWD":/backup \
+  busybox tar czf /backup/miragegate-sqlite.tgz -C /data .
+docker run --rm -v miragegate_ocsf_logs:/data:ro -v "$PWD":/backup \
+  busybox tar czf /backup/miragegate-ocsf.tgz -C /data .
+```
+
+### 資料生命週期
+
+| 資料 | 位置 | 預設保留期 |
+| :--- | :--- | :--- |
+| 行為者層級、種子、IP 下限 | shared dict + `valkey_data` | 1 小時滑動工作階段 TTL |
+| IoC | `sqlite_data` + Pull API/EDL/STIX | 最後出現後 24 小時刪除 |
+| 請求證據（`ioc_events`） | `sqlite_data` | 30 天，上限 100 萬列 |
+| OCSF 發現 | `ocsf_logs` | 10 MB × 3 個輪替檔案 |
+| Webhook 冷卻/歷史 | SQLite | 7 天 |
+| 已送出/死信 Webhook 工作 | SQLite | 7 天 |
+| 容器日誌 | Docker json-file | 10 MB × 3 |
+| 影子世界 / 憑證 | `worlds/` / `certs/` | 直到 `make clean` / 被替換 |
+
+預設值可在 `configs/miragegate.example.yaml` 與 `configs/vector.yaml` 中設定；
+邊緣工作階段 TTL 會渲染進 `configs/edge-config.json`。
+
+---
+
+## 7. 主機防火牆（DMZ 出口鎖）
+
+在 Linux DMZ 主機上，於堆疊啟動後以及 Docker 守護程序重新啟動後套用出口鎖：
+
+```sh
+sudo ./scripts/harden-dmz-firewall.sh apply
+sudo ./scripts/harden-dmz-firewall.sh check
+```
+
+該指令碼會限制 MirageGate 容器的出口流量（兩個邊緣來源範圍；不提供全面性的
+DNS 允許）。內部 SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 設為
+例外；持久化見
+[deploy/miragegate-firewall.service](../deploy/miragegate-firewall.service)。它
+不會動態封鎖攻擊者 IP——那是 EDL/Webhook 整合的職責。
+
+---
+
+## 8. Pull API
+
+所有 `/api/*` 路由都需要 `Authorization: Bearer <IOC_API_BEARER_TOKEN>`；比較是
+對 SHA-256 摘要進行的恆定時間比較。`/healthz` 僅在其 loopback 綁定位址上公開；
+邊緣沒有公開的健康檢查端點。
+
+| 端點 | 說明 |
+| :--- | :--- |
+| `GET /healthz` | 管理 API 存活探針（loopback） |
+| `GET /api/v1/iocs` | JSON IoC，可篩選 |
+| `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
+| `GET /api/v1/iocs/{ip}` | 單一 IoC 與累計證據 |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | 僅附加的請求證據，最新優先 |
+| `GET /api/v1/feeds/edl.txt` | 作用中 IP，每行一個 |
+
+`/api/v1/iocs` 查詢參數：`min_tier`（T0–T4，預設全部）、`since`（RFC3339，預設
+24 小時前）、`active`（`true`/`false`，預設 false）、`format`（`json`/`stix`，
+預設 JSON）、`limit`（1–1000，預設 500）。
+
+```sh
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+
+curl -s -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:9090/api/v1/iocs?min_tier=T3&since=2026-01-01T00:00:00Z&active=true'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?format=stix'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/feeds/edl.txt'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7'
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7/events?limit=20'
+```
+
+JSON 結構：
+
+```json
+{"count": 1, "iocs": [
+  {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
+   "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
+   "active": true, "seed": "seed_02", "confidence": 75, "rotation_hint": true,
+   "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
+   "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
+   "last_escalation": {
+     "from": "T1", "to": "T3", "at": "2026-12-06T10:02:57Z",
+     "request_id": "4cf6...", "uri": "/api/v2/debug/config",
+     "method": "OPTIONS", "signals": ["canary", "trap_probe"],
+     "score": 7, "independent": 2, "turns": 12
+   }}
+]}
+```
+
+`signals` 是最近一次請求的訊號清單；`signal_counts` 是累計值；`last_escalation`
+記錄觸發升級的請求。`/events` 傳回僅附加的證據歷史，最新優先。
+
+### Webhook
+
+僅在狀態轉移時 POST（首次 T3、T4 升級），並具備依 IP/依層級的冷卻、有界指數
+退避（最多 5 次重試；`0` 表示停用）、SQLite 持久化與死信狀態。
+
+```json
+{"event": "miragegate.state_transition", "ip": "203.0.113.7",
+ "tier": "T3", "previous_tier": "T2", "session_id": "...",
+ "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
+ "signals": "canary,cadence,tooling,trap_probe", "score": 7,
+ "rotation_hint": true, "timestamp": 1796552891}
+```
+
+標頭：`X-MirageGate-Timestamp: <unix-seconds>` 與
+`X-MirageGate-Signature-256: sha256=<hex HMAC of timestamp + "." + body>`。
+
+```python
+import hashlib, hmac
+expected = "sha256=" + hmac.new(
+    secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256
+).hexdigest()
+ok = hmac.compare_digest(expected, received_signature)
+```
+
+接收端應以恆定時間比較進行驗證，並拒絕過舊的時間戳記。
+
+---
+
+## 9. SIEM 與下游封鎖
+
+- OCSF NDJSON 會寫入 `ocsf_logs` 資料卷，並由 Vector 以唯讀方式讀取。請在
+  `configs/vector.yaml` 啟用磁碟緩衝的 sink（Splunk HEC、Elastic/OpenSearch、
+  Sentinel、Chronicle、OTLP）。console sink 預設為啟用。
+- 入門 Sigma 規則與關聯查詢位於 [siem-rules/](../siem-rules/README.md)。
+- OCSF 發現為 `Detection Finding` `class_uid 2004` / `type_uid 200401`、
+  `metadata.version "1.10.0"`、嚴重度 T1 Informational → T4 High，並具備穩定的
+  依 IP/依層級 `finding_info.uid`、毫秒時間戳記、可觀測項與 `unmapped` 證據
+  區塊。
+- STIX 輸出是穩定 `indicator--uuid` 物件的 `bundle--uuid`
+  （`spec_version 2.1`、位址族正確的 `ipv4-addr`/`ipv6-addr` 模式、毫秒時間
+  戳記）；過期 IoC 會被排除，而不是重新活化。
+- 封鎖與路由分離：拉取 EDL 或消費 T3/T4 Webhook，並呼叫你的 WAF/防火牆 API。
+  MirageGate 僅在自己的邊緣中斷（T4）。
+
+---
+
+## 10. 命令
+
+| 命令 | 用途 |
+| :--- | :--- |
+| `make setup` | 全新安裝：init + bake + up + info（重設資料卷） |
+| `make info` | 有效 URL、DNS 步驟、試跑狀態與指紋警告 |
+| `make init` | 產生/輪換密鑰、ACL、邊緣 JSON 與 TLS 憑證 |
+| `make recreate` | 套用新密鑰/設定，保留資料卷 |
+| `make up` / `make down` | 啟動 / 停止（**down 會保留資料卷**） |
+| `make down-v` | 停止並刪除資料卷（破壞性） |
+| `make logs` | 追蹤所有即時日誌 |
+| `make bake` / `make bake-slm` | 確定性 / llama.cpp 影子世界 |
+| `make test` | Go、Python、Lua 語法 + 單元測試、Vector 與 OpenResty 檢查 |
+| `make e2e` / `make e2e-base-path` | 完整容器測試套件（根 / 路徑前綴） |
+| `make verify-isolation` | 執行期邊界檢查 |
+| `make benchmark` / `make loadtest` | 記憶體/延遲與持續並行 |
+| `make firewall-apply` / `make firewall-check` | 主機 DMZ 出口鎖（root） |
+
+測試細節與目前證據：[TESTING.zh-TW.md](TESTING.zh-TW.md)。
+
+---
+
+## 11. 疑難排解
+
+| 症狀 | 可能原因 | 處理方式 |
+| :--- | :--- | :--- |
+| `{"error":"blocked",...}`（403） | 用戶端 IP 處於 T4 且試跑開啟 | 等待 1 小時 TTL、改用全新 IP，或執行 `make setup` |
+| 空回應 / `444` | `MIRAGE_DRY_RUN=false` 下的 T4 圍堵 | 預期行為；改用其他 IP 或重設狀態 |
+| `403 not_available` | T1 死路 | 進一步升級或重設；不是伺服器錯誤 |
+| 瀏覽器憑證警告 | 自簽誘餌憑證 | 安裝真實憑證，或在驗證時使用 `-k` |
+| 用戶端 IP 是代理 / `172.30.10.1` | XFF 未覆寫或代理未受信任 | 設定 `proxy_set_header X-Forwarded-For $remote_addr` 與 `trust_proxy_cidrs` |
+| 設定檔出現 `permission denied` | 綁定掛載檔案模式 | 執行 `make init`（它會 chmod 唯讀設定檔） |
+| Valkey 出現 `NOAUTH` / `WRONGPASS` | 密鑰已變更、容器未重建 | `make init && make recreate` |
+| 連接埠 8080/8443/9090 被佔用 | 主機衝突 | 變更 `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` / `MGMT_BIND_IP` |
+| Vector 接近記憶體上限 | sink 大量突發 | 保持磁碟緩衝、提高 `mem_limit`，或減少 sink |
+| 影子世界缺失 | 尚未烘焙 | `make bake` |
+| `make down` 遺失資料 | 使用了 `down -v` / `make down-v` | 設計上即具破壞性；請從備份還原 |
+
+---
+
+## 12. 正式環境上線檢查清單
+
+- [ ] 專用 DMZ VM/VLAN；不與正式環境共置。
+- [ ] 專用誘捕主機名與真實 TLS 憑證。
+- [ ] `EDGE_BIND_IP` = DMZ 介面；`MGMT_BIND_IP` 為 loopback 或管理 VLAN。
+- [ ] 授權掃描器/監控納入允許清單；絕不包含代理。
+- [ ] 代理覆寫 `X-Forwarded-For`；`trust_proxy_cidrs` 僅設為該代理。
+- [ ] 已套用主機 `DOCKER-USER` 出口鎖（Docker 重新啟動後須再次套用）。
+- [ ] 專用 SIEM sink；如有需要，設定 EDL/Webhook 封鎖接收端。
+- [ ] 以試跑模式啟動；驗證 T0/T1/T2 與真實用戶端 IP。
+- [ ] 設定 `MIRAGE_DRY_RUN=false`；在受控測試中驗證 T3/T4。
+- [ ] 設定 `configs/world.json`（自有網域/品牌）並重新烘焙。
+- [ ] 備份 `sqlite_data`/`ocsf_logs`；安排密鑰與憑證輪換。

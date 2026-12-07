@@ -1,5 +1,7 @@
 # Design Decisions
 
+> English · [简体中文](DECISIONS.zh-CN.md) · [繁體中文](DECISIONS.zh-TW.md)
+
 Policy reference and rationale. Exact topology, signal tables, transition
 conditions and response matrix live in [ARCHITECTURE.md](ARCHITECTURE.md);
 deployment procedures in [OPERATIONS.md](OPERATIONS.md); historical
