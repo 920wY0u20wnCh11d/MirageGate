@@ -1,0 +1,18 @@
+// Source of truth for baker/templates/portal.html.tpl.
+// Rendered offline by `npm run render`; the placeholders are filled in by
+// baker/bake.py. Do not add scripts, images, external requests or anything
+// that would not survive the edge's static-file serving.
+root = DeployConsole("{{ORG}}", "{{HOST}}", "{{VERSION}}", "{{WINDOW}}", "{{ISSUE}}", [nav1, nav2, nav3, nav4], [stat1, stat2, stat3], [check1, check2, check3])
+
+nav1 = NavItem("Overview", "/", true)
+nav2 = NavItem("Release checks", "#release-checks")
+nav3 = NavItem("Environment", "#environment")
+nav4 = NavItem("Change management", "#change-management")
+
+stat1 = Stat("Environment", "Staging", "ok", "isolated network")
+stat2 = Stat("Build", "{{VERSION}}", "info", "rolling out")
+stat3 = Stat("Change", "{{ISSUE}}", "warn", "approved window")
+
+check1 = Check("Load deployment configuration", "/api/v2/debug/config", "debug API")
+check2 = Check("Fetch a short-lived debug token", "/api/v2/debug/tokens", "debug API")
+check3 = Check("Check deploy status", "/internal-staging/deploy-status", "internal")

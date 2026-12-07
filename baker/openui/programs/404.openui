@@ -1,0 +1,4 @@
+// Source of truth for baker/templates/404.html.tpl.
+// Rendered offline by `npm run render`; the placeholder is filled in by
+// baker/bake.py.
+root = NotFound("{{ORG}}", "404", "Page not found", "The requested path is not part of the {{ORG}} staging deployment.")

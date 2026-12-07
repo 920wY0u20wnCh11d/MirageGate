@@ -1,0 +1,10 @@
+// Source of truth for baker/templates/login.html.tpl.
+// Rendered offline by `npm run render`; the placeholders are filled in by
+// baker/bake.py. The form action is the legacy-admin route the edge already
+// tiers on; keep it if the template is edited.
+root = SignIn("{{ORG}}", "Staff sign-in", "Use your directory account. Access to this environment is limited to the release team.", [fact1, fact2, fact3, fact4], "Issue {{ISSUE}} tracks the maintenance on {{HOST}}.")
+
+fact1 = Fact("Host", "{{HOST}}")
+fact2 = Fact("Build", "{{VERSION}}")
+fact3 = Fact("Change", "{{ISSUE}}")
+fact4 = Fact("Access", "directory groups")

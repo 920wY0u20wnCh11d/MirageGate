@@ -1,0 +1,22 @@
+{
+  "name": "miragegate-openui-decoy-templates",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OpenUI Lang source and build-time SSR renderer for MirageGate's static decoy pages",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "render": "node render.mjs",
+    "check": "node render.mjs --check"
+  },
+  "dependencies": {
+    "@openuidev/lang-core": "1.2.1",
+    "@openuidev/react-lang": "1.2.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.1.13"
+  }
+}

@@ -263,6 +263,15 @@ uses a built-in human-safe fallback world so the edge still starts. The
 optional `exit_url` config retargets the human-safe "Return to Main Site"
 links (including baked pages, rewritten at preload) to a real public site.
 
+The three HTML pages are authored as OpenUI Lang programs
+(`baker/openui/programs/*.openui`) and server-rendered offline by a small
+decoy component library (`baker/openui/library.mjs`). Only the resulting
+static `.html.tpl` files enter the baker image and the edge: the rendered
+pages carry no JavaScript, images, external fonts or network requests, and
+OpenUI itself is a build-time tool, never part of the live stack. Regenerate
+with `npm run render` in `baker/openui`; see
+[baker/openui/README.md](../baker/openui/README.md).
+
 ---
 
 ## 5. Event and persistence model
