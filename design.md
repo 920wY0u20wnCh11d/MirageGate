@@ -35,7 +35,7 @@ Rather than competing in a brittle "human vs. bot" classification race, MirageGa
 | **T1** | Weak signal + tool-call cadence or path-depth anomaly (>= 2 independent signals) | Bind session seed to one locked pre-baked world (`worlds/seed_XX`); light non-blocking slow-drip (200–800 ms jitter) | Emit OCSF `Informational` finding |
 | **T2** | Consistency probe / trap-awareness pattern detected | **Keep active session ledger locked**; return consistent dead ends (`403`, expired synthetic JWT, maintenance JSON); flag world pool for cross-session rotation | Emit OCSF `Low` finding; record IoC in SQLite |
 | **T3** | Reasoning-turn or request budget ceiling exceeded | Heavy slow-drip tarpit + multi-step reasoning traps (chained fake staging APIs & synthetic configs) | Emit OCSF `Medium` finding; fire **first state-transition HMAC webhook** (with cooldown); publish IP to EDL feed |
-| **T4** | Continued persistence past `T3` threshold | Drop TCP connection silently (`ngx.exit(444)`) | Emit OCSF `High` finding; fire escalation webhook; extend IoC block TTL |
+| **T4** | Active exploitation, credential attempt or configured pivot path (default `exploit_only`; legacy volume mode uses persistence) | Drop TCP connection silently (`ngx.exit(444)`) | Emit OCSF `High` finding; fire escalation webhook; extend IoC block TTL |
 | **T5** | Post-containment (async) | N/A | Extract/deduplicate IoCs, update EDL & STIX 2.1 feeds, rotate offline shadow-world pools |
 
 ---
@@ -214,7 +214,7 @@ Create this exact layout:
   - **T1 (>= 2 independent signals, e.g., canary + cadence or path-depth anomaly):** Bind session to deterministic `seed_XX`; serve locked shadow world with light non-blocking chunked slow-drip (200-800ms jitter).
   - **T2 (trap-awareness / consistency probe):** Keep `seed_XX` locked (zero mid-session mutation); return consistent dead ends (`403`, expired synthetic JWT, maintenance JSON) without `seed` or `rotation_hint` fields; record `rotation_hint: true` in telemetry only.
   - **T3 (budget/turn threshold exceeded):** Heavy slow-drip tarpit + multi-step reasoning traps (chained fake staging APIs requiring multiple verification turns).
-  - **T4 (persistence past T3):** Immediately execute `ngx.exit(444)` to drop the TCP connection silently.
+  - **T4 (active exploit/pivot):** Under the default `t4_policy: exploit_only`, immediately execute `ngx.exit(444)` for an active exploit, credential attempt or configured pivot path. Legacy `t4_policy: volume` retains the persistence-past-T3 behavior.
 - **Telemetry:** `log_by_lua` uses `ngx.timer.at(0, ...)` to `XADD ioc:events MAXLEN ~ 50000 * payload <sanitized_json>` using `edge_user`.
 
 ### B. Valkey (`configs/valkey.conf`, `configs/valkey.acl.tmpl`)

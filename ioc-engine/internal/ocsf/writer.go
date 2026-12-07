@@ -16,12 +16,17 @@ import (
 type Finding struct {
 	IP           string
 	Tier         string
+	PreviousTier string
 	URI          string
 	ActorKey     string
 	SessionID    string
 	Seed         string
 	Signals      string
+	SignalCounts map[string]int
 	Score        int
+	Independent  int
+	Turns        int
+	RequestID    string
 	RotationHint bool
 }
 
@@ -124,6 +129,10 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 
 	severityID, severityName := severity(f.Tier)
 	findingUID := newUID("finding")
+	signalCounts := f.SignalCounts
+	if signalCounts == nil {
+		signalCounts = map[string]int{}
+	}
 	record := map[string]any{
 		"class_uid":     2004,
 		"class_name":    "Detection Finding",
@@ -164,11 +173,16 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 		},
 		"unmapped": map[string]any{
 			"tier":          f.Tier,
+			"previous_tier": f.PreviousTier,
 			"score":         f.Score,
+			"independent":   f.Independent,
+			"turns":         f.Turns,
 			"signals":       f.Signals,
+			"signal_counts": signalCounts,
 			"seed":          f.Seed,
 			"session_id":    f.SessionID,
 			"actor_key":     f.ActorKey,
+			"request_id":    f.RequestID,
 			"rotation_hint": f.RotationHint,
 		},
 	}

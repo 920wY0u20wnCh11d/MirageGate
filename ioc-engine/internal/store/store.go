@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,20 +16,61 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// Escalation captures the request that raised an actor's tier. It is the
+// durable "why" record; the top-level IOC fields remain the latest state.
+type Escalation struct {
+	From        string    `json:"from,omitempty"`
+	To          string    `json:"to"`
+	At          time.Time `json:"at"`
+	RequestID   string    `json:"request_id,omitempty"`
+	URI         string    `json:"uri,omitempty"`
+	Method      string    `json:"method,omitempty"`
+	UA          string    `json:"ua,omitempty"`
+	Signals     []string  `json:"signals,omitempty"`
+	Score       int       `json:"score"`
+	Independent int       `json:"independent"`
+	Turns       int       `json:"turns,omitempty"`
+}
+
 type IOC struct {
+	IP             string         `json:"ip"`
+	ActorKey       string         `json:"actor_key,omitempty"`
+	Tier           string         `json:"tier"`
+	PreviousTier   string         `json:"previous_tier,omitempty"`
+	FirstSeen      time.Time      `json:"first_seen"`
+	LastSeen       time.Time      `json:"last_seen"`
+	Active         bool           `json:"active"`
+	Seed           string         `json:"seed,omitempty"`
+	SessionID      string         `json:"session_id,omitempty"`
+	Signals        string         `json:"signals,omitempty"`
+	URI            string         `json:"uri,omitempty"`
+	Confidence     int            `json:"confidence"`
+	RotationHint   bool           `json:"rotation_hint"`
+	FirstTier      string         `json:"first_tier,omitempty"`
+	TierSince      *time.Time     `json:"tier_since,omitempty"`
+	SignalCounts   map[string]int `json:"signal_counts,omitempty"`
+	LastEscalation *Escalation    `json:"last_escalation,omitempty"`
+}
+
+// IOCEvent is an append-only evidence record for one observed request.
+type IOCEvent struct {
+	ID           int64     `json:"id"`
 	IP           string    `json:"ip"`
-	ActorKey     string    `json:"actor_key,omitempty"`
+	RequestID    string    `json:"request_id,omitempty"`
+	Time         time.Time `json:"time"`
 	Tier         string    `json:"tier"`
 	PreviousTier string    `json:"previous_tier,omitempty"`
-	FirstSeen    time.Time `json:"first_seen"`
-	LastSeen     time.Time `json:"last_seen"`
-	Active       bool      `json:"active"`
-	Seed         string    `json:"seed,omitempty"`
-	SessionID    string    `json:"session_id,omitempty"`
-	Signals      string    `json:"signals,omitempty"`
+	Score        int       `json:"score"`
+	Independent  int       `json:"independent"`
+	Turns        int       `json:"turns,omitempty"`
+	Signals      []string  `json:"signals,omitempty"`
 	URI          string    `json:"uri,omitempty"`
-	Confidence   int       `json:"confidence"`
-	RotationHint bool      `json:"rotation_hint"`
+	Method       string    `json:"method,omitempty"`
+	UA           string    `json:"ua,omitempty"`
+	ActorKey     string    `json:"actor_key,omitempty"`
+	SessionID    string    `json:"session_id,omitempty"`
+	Seed         string    `json:"seed,omitempty"`
+	Status       int       `json:"status,omitempty"`
 }
 
 type WebhookJob struct {
@@ -86,7 +128,11 @@ func (s *Store) migrate() error {
   signals TEXT NOT NULL DEFAULT '',
   uri TEXT NOT NULL DEFAULT '',
   confidence INTEGER NOT NULL DEFAULT 0,
-  rotation_hint INTEGER NOT NULL DEFAULT 0
+  rotation_hint INTEGER NOT NULL DEFAULT 0,
+  first_tier TEXT NOT NULL DEFAULT '',
+  tier_since INTEGER NOT NULL DEFAULT 0,
+  signal_counts TEXT NOT NULL DEFAULT '{}',
+  last_escalation TEXT NOT NULL DEFAULT ''
 )`,
 		"CREATE INDEX IF NOT EXISTS idx_iocs_last_seen ON iocs(last_seen)",
 		`CREATE TABLE IF NOT EXISTS webhook_events(
@@ -115,11 +161,93 @@ func (s *Store) migrate() error {
   dedupe_key TEXT PRIMARY KEY,
   emitted_at INTEGER NOT NULL
 )`,
+		`CREATE TABLE IF NOT EXISTS ioc_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ip TEXT NOT NULL,
+  request_id TEXT NOT NULL DEFAULT '',
+  ts INTEGER NOT NULL,
+  tier TEXT NOT NULL,
+  previous_tier TEXT NOT NULL DEFAULT '',
+  score INTEGER NOT NULL DEFAULT 0,
+  independent INTEGER NOT NULL DEFAULT 0,
+  turns INTEGER NOT NULL DEFAULT 0,
+  signals TEXT NOT NULL DEFAULT '[]',
+  uri TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT '',
+  ua TEXT NOT NULL DEFAULT '',
+  actor_key TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  seed TEXT NOT NULL DEFAULT '',
+  status INTEGER NOT NULL DEFAULT 0
+)`,
+		"CREATE INDEX IF NOT EXISTS idx_ioc_events_ip_ts ON ioc_events(ip, ts DESC)",
+		"CREATE INDEX IF NOT EXISTS idx_ioc_events_ts ON ioc_events(ts)",
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
+	}
+
+	// Existing databases predate the evidence columns. SQLite cannot add
+	// multiple columns in one statement, so apply each missing column.
+	columns := []struct {
+		name string
+		ddl  string
+	}{
+		{"first_tier", "ALTER TABLE iocs ADD COLUMN first_tier TEXT NOT NULL DEFAULT ''"},
+		{"tier_since", "ALTER TABLE iocs ADD COLUMN tier_since INTEGER NOT NULL DEFAULT 0"},
+		{"signal_counts", "ALTER TABLE iocs ADD COLUMN signal_counts TEXT NOT NULL DEFAULT '{}'"},
+		{"last_escalation", "ALTER TABLE iocs ADD COLUMN last_escalation TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, column := range columns {
+		if err := s.ensureColumn("iocs", column.name, column.ddl); err != nil {
+			return err
+		}
+	}
+
+	// Backfill the new fields from the columns that already existed.
+	if _, err := s.db.Exec("UPDATE iocs SET first_tier=tier WHERE first_tier=''"); err != nil {
+		return fmt.Errorf("backfill first_tier: %w", err)
+	}
+	if _, err := s.db.Exec("UPDATE iocs SET tier_since=first_seen WHERE tier_since=0"); err != nil {
+		return fmt.Errorf("backfill tier_since: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ensureColumn(table, column, ddl string) error {
+	rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", table, err)
+	}
+	found := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("inspect %s column: %w", table, err)
+		}
+		if name == column {
+			found = true
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	if _, err := s.db.Exec(ddl); err != nil {
+		return fmt.Errorf("add %s.%s: %w", table, column, err)
 	}
 	return nil
 }
@@ -142,9 +270,32 @@ func (s *Store) UpsertIOC(ctx context.Context, i IOC) error {
 	if i.LastSeen.IsZero() {
 		i.LastSeen = time.Now().UTC()
 	}
+	if i.FirstTier == "" {
+		i.FirstTier = i.Tier
+	}
+	var tierSince int64
+	if i.TierSince != nil {
+		tierSince = i.TierSince.Unix()
+	}
+	signalCounts := "{}"
+	if len(i.SignalCounts) > 0 {
+		encoded, err := json.Marshal(i.SignalCounts)
+		if err != nil {
+			return fmt.Errorf("encode signal counts: %w", err)
+		}
+		signalCounts = string(encoded)
+	}
+	lastEscalation := ""
+	if i.LastEscalation != nil {
+		encoded, err := json.Marshal(i.LastEscalation)
+		if err != nil {
+			return fmt.Errorf("encode escalation: %w", err)
+		}
+		lastEscalation = string(encoded)
+	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(ip) DO UPDATE SET
   actor_key=excluded.actor_key,
   tier=excluded.tier,
@@ -156,18 +307,25 @@ ON CONFLICT(ip) DO UPDATE SET
   signals=excluded.signals,
   uri=excluded.uri,
   confidence=excluded.confidence,
-  rotation_hint=excluded.rotation_hint
+  rotation_hint=excluded.rotation_hint,
+  first_tier=CASE WHEN iocs.first_tier='' THEN excluded.first_tier ELSE iocs.first_tier END,
+  tier_since=CASE WHEN excluded.tier_since > 0 THEN excluded.tier_since ELSE iocs.tier_since END,
+  signal_counts=CASE WHEN excluded.signal_counts != '{}' THEN excluded.signal_counts ELSE iocs.signal_counts END,
+  last_escalation=CASE WHEN excluded.last_escalation != '' THEN excluded.last_escalation ELSE iocs.last_escalation END
 `, i.IP, i.ActorKey, i.Tier, i.PreviousTier, i.FirstSeen.Unix(), i.LastSeen.Unix(),
-		boolToInt(i.Active), i.Seed, i.SessionID, i.Signals, i.URI, i.Confidence, boolToInt(i.RotationHint))
+		boolToInt(i.Active), i.Seed, i.SessionID, i.Signals, i.URI, i.Confidence, boolToInt(i.RotationHint),
+		i.FirstTier, tierSince, signalCounts, lastEscalation)
 	return err
 }
 
 func scanIOC(scan func(dest ...any) error) (IOC, error) {
 	var i IOC
-	var first, last int64
+	var first, last, tierSince int64
 	var active, rotation int
+	var signalCounts, lastEscalation string
 	err := scan(&i.IP, &i.ActorKey, &i.Tier, &i.PreviousTier, &first, &last,
-		&active, &i.Seed, &i.SessionID, &i.Signals, &i.URI, &i.Confidence, &rotation)
+		&active, &i.Seed, &i.SessionID, &i.Signals, &i.URI, &i.Confidence, &rotation,
+		&i.FirstTier, &tierSince, &signalCounts, &lastEscalation)
 	if err != nil {
 		return i, err
 	}
@@ -175,10 +333,26 @@ func scanIOC(scan func(dest ...any) error) (IOC, error) {
 	i.LastSeen = time.Unix(last, 0).UTC()
 	i.Active = active == 1
 	i.RotationHint = rotation == 1
+	if tierSince > 0 {
+		t := time.Unix(tierSince, 0).UTC()
+		i.TierSince = &t
+	}
+	if signalCounts != "" {
+		if err := json.Unmarshal([]byte(signalCounts), &i.SignalCounts); err != nil {
+			return i, fmt.Errorf("decode signal counts: %w", err)
+		}
+	}
+	if lastEscalation != "" {
+		var escalation Escalation
+		if err := json.Unmarshal([]byte(lastEscalation), &escalation); err != nil {
+			return i, fmt.Errorf("decode escalation: %w", err)
+		}
+		i.LastEscalation = &escalation
+	}
 	return i, nil
 }
 
-const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint"
+const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation"
 
 func (s *Store) GetIOC(ctx context.Context, ip string) (IOC, bool, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT "+iocColumns+" FROM iocs WHERE ip=?", ip)
@@ -190,6 +364,75 @@ func (s *Store) GetIOC(ctx context.Context, ip string) (IOC, bool, error) {
 		return IOC{}, false, err
 	}
 	return i, true, nil
+}
+
+// EventRetention bounds the append-only evidence table.
+const EventRetention = 30 * 24 * time.Hour
+
+func (s *Store) AppendEvent(ctx context.Context, ev IOCEvent) (int64, error) {
+	if ev.Time.IsZero() {
+		ev.Time = time.Now().UTC()
+	}
+	if ev.Signals == nil {
+		ev.Signals = []string{}
+	}
+	signals, err := json.Marshal(ev.Signals)
+	if err != nil {
+		return 0, fmt.Errorf("encode event signals: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `
+INSERT INTO ioc_events(ip,request_id,ts,tier,previous_tier,score,independent,turns,signals,uri,method,ua,actor_key,session_id,seed,status)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+`, ev.IP, ev.RequestID, ev.Time.Unix(), ev.Tier, ev.PreviousTier, ev.Score, ev.Independent,
+		ev.Turns, string(signals), ev.URI, ev.Method, ev.UA, ev.ActorKey, ev.SessionID, ev.Seed, ev.Status)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) IOCEvents(ctx context.Context, ip string, limit int) ([]IOCEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id,ip,request_id,ts,tier,previous_tier,score,independent,turns,signals,uri,method,ua,actor_key,session_id,seed,status
+FROM ioc_events WHERE ip=? ORDER BY ts DESC, id DESC LIMIT ?
+`, ip, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]IOCEvent, 0)
+	for rows.Next() {
+		var ev IOCEvent
+		var ts int64
+		var signals string
+		if err := rows.Scan(&ev.ID, &ev.IP, &ev.RequestID, &ts, &ev.Tier, &ev.PreviousTier,
+			&ev.Score, &ev.Independent, &ev.Turns, &signals, &ev.URI, &ev.Method, &ev.UA,
+			&ev.ActorKey, &ev.SessionID, &ev.Seed, &ev.Status); err != nil {
+			return nil, err
+		}
+		ev.Time = time.Unix(ts, 0).UTC()
+		if signals != "" {
+			if err := json.Unmarshal([]byte(signals), &ev.Signals); err != nil {
+				return nil, fmt.Errorf("decode event signals: %w", err)
+			}
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountIOCEvents(ctx context.Context, ip string) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ioc_events WHERE ip=?", ip).Scan(&count)
+	return count, err
+}
+
+func (s *Store) PruneEvents(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM ioc_events WHERE ts < ?", before.Unix())
+	return err
 }
 
 func (s *Store) ListIOCs(ctx context.Context, minTier string, since time.Time, activeOnly bool, limit int) ([]IOC, error) {
@@ -267,6 +510,9 @@ func (s *Store) Expire(ctx context.Context, ttl time.Duration) error {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM ocsf_dedup WHERE emitted_at < ?", time.Now().Add(-48*time.Hour).Unix()); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM ioc_events WHERE ts < ?", time.Now().Add(-EventRetention).Unix()); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM webhook_queue WHERE status='dead' AND updated_at < ?", time.Now().Add(-7*24*time.Hour).Unix()); err != nil {

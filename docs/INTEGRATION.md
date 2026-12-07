@@ -130,8 +130,10 @@ Path routing decides where traffic goes. Blocking is separate:
 - Or receive the T3/T4 HMAC webhook and call the WAF API.
 - The starter Sigma rules and correlation queries are in [siem-rules/](../siem-rules/).
 
-MirageGate drops at its own edge on T4; it does not modify the production WAF
-by itself.
+Under the default `t4_policy: exploit_only`, scans and consistency probes stay
+in T1–T3; MirageGate drops at its own edge on T4 only for active exploitation,
+credential attempts or configured pivot paths. It does not modify the
+production WAF by itself.
 
 ---
 

@@ -163,7 +163,7 @@ docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # 邊緣內
 make e2e
 ```
 
-這會重設資料卷、啟動非試跑模式的 E2E 堆疊，執行 20 項行為檢查與 25 項隔離檢查，並讓堆疊繼續運行。結束後可用 `make setup` 回到安全的試跑預設。
+這會重設資料卷、啟動非試跑模式的 E2E 堆疊，執行 22 項行為檢查與 25 項隔離檢查，並讓堆疊繼續運行。結束後可用 `make setup` 回到安全的試跑預設。
 
 ---
 
@@ -202,8 +202,10 @@ make e2e
 | **T0** | 單一弱誘餌 | 正常誘捕頁面、可存取退出連結 | 僅串流事件；不延遲、不送 Webhook |
 | **T1** | ≥ 2 個獨立訊號 + 強訊號 | 鎖定一個預烘焙世界；200–800 ms 抖動 | OCSF Informational |
 | **T2** | T1+ 的一致性探測／陷阱感知 | 鎖定帳本；確定性死路（403、過期 JWT、維護訊息） | OCSF Low；SQLite IoC；輪替提示 |
-| **T3** | 回合預算（≥ 10）＋分數／訊號 | 重度泥沼延遲 + 串接假 staging API | OCSF Medium；HMAC Webhook；EDL 啟用 |
-| **T4** | 超過 T3 後仍持續（≥ 16 回合） | 透過 `ngx.exit(444)` 無聲中斷 TCP | OCSF High；升級 Webhook；IoC 啟用 |
+| **T3** | 回合預算（≥ 10）＋分數／訊號 | 重度泥沼延遲 + 串接假 staging API；掃描停留於此 | OCSF Medium；HMAC Webhook；EDL 啟用 |
+| **T4** | **主動利用、憑證嘗試或設定的樞轉路徑** | 透過 `ngx.exit(444)` 無聲中斷 TCP | OCSF High；升級 Webhook；IoC 啟用 |
+
+預設 `t4_policy: exploit_only` 會把列舉留在 T1–T3；單純 200 路徑掃描不會單獨觸發 T4。只有舊版 `t4_policy: volume` 才使用 `turns >= t4_min_turns`。
 
 ### 訊號
 
@@ -215,8 +217,10 @@ make e2e
 | 工具特徵 | 1 | python/curl/wget/go-http/headless/掃描器 UA |
 | 方法異常 | 1 | 對靜態誘餌使用寫入方法 |
 | 陷阱探測 | 3 | `validate`／一致性路徑、cachebuster 參數、T1+ 的 HEAD/OPTIONS |
+| 主動利用 | 4 | 誘餌上的寫入／憑證 POST、路徑穿越、注入標記、空位元組 |
+| 樞轉嘗試 | 4 | 設定的真實生產前綴 |
 
-**強訊號**（誘餌、節奏、陷阱探測）可避免只憑工具特徵與路徑深度就升級。
+**強訊號**（誘餌、節奏、陷阱探測、主動利用、樞轉）可避免只憑工具特徵與路徑深度就升級。主動利用與樞轉是預設原則下唯一可直接跳到 T4 的訊號。
 
 ### 影子世界
 
@@ -305,6 +309,8 @@ docs/                     整合、設計決策、驗證報告
 | 區段 | 內容 |
 | :--- | :--- |
 | `thresholds` | T1/T2/T3/T4 分數、獨立訊號下限、回合預算、工作階段 TTL、節奏窗、T1/T3 延遲、Webhook 冷卻 |
+| `t4_policy` | `exploit_only`（預設）或舊版 `volume` |
+| `pivot_prefixes` | 應觸發 T4 的真實生產路徑前綴 |
 | `allowlist_cidrs` | 繞過評分與遙測的用戶端 |
 | `crawler_allowlist` | 非探測路徑可豁免的 UA token（可被偽造，見限制） |
 | `trust_proxy_cidrs` | 可提供 `X-Forwarded-For` 的對端 |
@@ -325,6 +331,8 @@ docs/                     整合、設計決策、驗證報告
 | `GET /healthz` | 管理 API 存活檢查（回環） |
 | `GET /api/v1/iocs` | JSON IoC，可篩選 |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
+| `GET /api/v1/iocs/{ip}` | 單一 IoC 與累積證據 |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | 唯讀請求證據，最新在前 |
 | `GET /api/v1/feeds/edl.txt` | 啟用中的 IP，每行一筆 |
 
 `/api/v1/iocs` 查詢參數：
@@ -363,6 +371,8 @@ JSON 範例：
    "rotation_hint": true}
 ]}
 ```
+
+`signals` 是最後一次請求的訊號；`signal_counts` 是累積次數；`last_escalation` 記錄升級觸發的請求；事件證據保留 30 天。
 
 ### Webhook
 
@@ -462,7 +472,7 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 | 指令 | 涵蓋範圍 |
 | :--- | :--- |
 | `make test` | Go `-race` + vet、9 項 baker schema／一致性／權限測試、Lua 語法、Vector 驗證、OpenResty `-t` |
-| `make e2e` | 20 項容器檢查：允許清單、T0、T1/T2 一致性、T3 串接／泥沼、T4 444、EDL/STIX、HMAC Webhook、Vector OCSF、Valkey fail-open |
+| `make e2e` | 22 項容器檢查：允許清單、T0、T1/T2 一致性、T3 串接／泥沼、T4 主動憑證嘗試、EDL/STIX、HMAC Webhook、Vector OCSF、Valkey fail-open |
 | `make verify-isolation` | 25 項檢查：唯讀根檔案系統、能力丟棄、網路分段、API 不可達、唯讀掛載、ACL 拒絕、API 僅 loopback |
 | `make benchmark` | 總記憶體、各容器 CPU、邊緣／API p50/p95、模擬代理回合 |
 
@@ -481,8 +491,8 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 | 邊緣 `/` | p50 0.28 ms / p95 0.44 ms |
 | API `/healthz` | p50 0.33 ms / p95 0.47 ms |
 | T1 延遲 | 200–800 ms |
-| T3 延遲 | 約 2.4 秒 |
-| T4 | 無聲 TCP 中斷 |
+| T3 延遲 | 約 4.0 秒 |
+| T4 | 主動利用／樞轉時無聲 TCP 中斷 |
 
 在你的主機執行 `make benchmark`；總記憶體超過 300 MiB 或健康檢查 p95 超過 100 ms 會失敗。Vector 是主要記憶體使用者；高流量 SIEM sink 請調整其上限。
 
@@ -493,7 +503,7 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 | 症狀 | 可能原因 | 處理 |
 | :--- | :--- | :--- |
 | `{"error":"blocked","reason":"policy"}` | 用戶端 IP 已到 T4，且試跑模式開啟 | 等待 1 小時 TTL、改用新來源 IP，或 `make setup` 重設 |
-| 空回應／`444` | T4 且 `MIRAGE_DRY_RUN=false` | 這是預期的 圍堵；換 IP 或重設狀態 |
+| 空回應／`444` | T4 主動利用／樞轉且 `MIRAGE_DRY_RUN=false` | 這是預期的 圍堵；換 IP 或重設狀態 |
 | `403 not_available` | T1 死路 | 繼續升級或重設；這不是伺服器錯誤 |
 | 瀏覽器憑證警告 | 自簽誘捕憑證 | 換憑證，驗證期間可用 `-k` |
 | 用戶端 IP 顯示代理／`172.30.10.1` | XFF 未覆寫或代理未受信任 | 設定 `proxy_set_header X-Forwarded-For $remote_addr` 與 `trust_proxy_cidrs` |

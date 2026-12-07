@@ -13,7 +13,8 @@ thresholds:
   t3_score: 6
   t3_min_signals: 3
   t3_min_turns: 10
-  # T4: continue past T3 for t4_min_turns requests.
+  # Legacy volume mode fields. The default exploit-only T4 policy ignores
+  # them; they remain for operators who explicitly set t4_policy: volume.
   t4_score: 9
   t4_min_turns: 16
   # Session / actor TTL and cadence window.
@@ -23,10 +24,21 @@ thresholds:
   # Non-blocking slow-drip. T1 jitter is per request; T3 is chunked.
   tarpit_t1_min_ms: 200
   tarpit_t1_max_ms: 800
-  tarpit_t3_chunks: 3
-  tarpit_t3_chunk_ms: 800
+  tarpit_t3_chunks: 4
+  tarpit_t3_chunk_ms: 1000
   # Per-IP webhook cooldown.
   ip_cooldown_minutes: 30
+
+# T4 policy:
+#   exploit_only (default) = scans stay in T1-T3; only active exploitation,
+#                            credential attempts or pivot paths reach T4.
+#   volume        = legacy behavior; sustained turns can reach T4.
+t4_policy: exploit_only
+
+# Optional real production prefixes. Requests beginning with one of these are
+# treated as pivot attempts and may reach T4. Keep empty unless the decoy sits
+# beside a known production application.
+pivot_prefixes: []
 
 # Always receive normal service. Add authorized scanner ranges here.
 allowlist_cidrs:

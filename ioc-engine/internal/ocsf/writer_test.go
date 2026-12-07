@@ -34,7 +34,12 @@ func TestEmitOCSFFieldsAndDedupe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err := wr.Emit(Finding{IP: "1.2.3.4", Tier: "T3", URI: "/api/v2/debug/config", Score: 7, Signals: "canary,trap_probe"})
+	ok, err := wr.Emit(Finding{
+		IP: "1.2.3.4", Tier: "T3", PreviousTier: "T1",
+		URI: "/api/v2/debug/config", Score: 7, Independent: 2,
+		Turns: 12, RequestID: "req-1", Signals: "canary,trap_probe",
+		SignalCounts: map[string]int{"canary": 3, "tooling": 5},
+	})
 	if err != nil || !ok {
 		t.Fatalf("emit: %v %v", ok, err)
 	}
@@ -69,6 +74,20 @@ func TestEmitOCSFFieldsAndDedupe(t *testing.T) {
 	src := rec["src_endpoint"].(map[string]any)
 	if src["ip"] != "1.2.3.4" {
 		t.Fatalf("src_endpoint.ip: %v", src["ip"])
+	}
+	unmapped := rec["unmapped"].(map[string]any)
+	if unmapped["previous_tier"] != "T1" || unmapped["request_id"] != "req-1" {
+		t.Fatalf("unmapped evidence: %#v", unmapped)
+	}
+	if unmapped["turns"].(float64) != 12 || unmapped["independent"].(float64) != 2 {
+		t.Fatalf("unmapped counters: %#v", unmapped)
+	}
+	if unmapped["signals"] != "canary,trap_probe" {
+		t.Fatalf("unmapped signals: %#v", unmapped["signals"])
+	}
+	counts := unmapped["signal_counts"].(map[string]any)
+	if counts["tooling"].(float64) != 5 || counts["canary"].(float64) != 3 {
+		t.Fatalf("unmapped signal counts: %#v", counts)
 	}
 	if rec["time"].(float64) <= 0 {
 		t.Fatalf("time missing")

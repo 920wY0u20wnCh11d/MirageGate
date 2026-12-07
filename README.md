@@ -195,7 +195,7 @@ internal-only on `127.0.0.1:8081` and is not published; the management API
 make e2e
 ```
 
-This resets volumes, starts the non-dry-run E2E stack, runs 20 behavioural
+This resets volumes, starts the non-dry-run E2E stack, runs 22 behavioural
 checks plus 25 isolation checks, and leaves the stack running. Use
 `make setup` afterwards to return to the safe dry-run defaults.
 
@@ -239,8 +239,12 @@ tier floor. Exact values live in [docs/DECISIONS.md](docs/DECISIONS.md) and
 | **T0** | One weak canary | Normal decoy page, accessible exit link | Stream event only; no tarpit, no webhook |
 | **T1** | ≥ 2 independent signals + strong signal | Lock one pre-baked world; 200–800 ms jitter | OCSF Informational finding |
 | **T2** | Trap-awareness / consistency probe at T1+ | Locked ledger; deterministic dead ends (403, expired JWT, maintenance) | OCSF Low; SQLite IoC; rotation hint |
-| **T3** | Turn budget (≥ 10) + score/signals | Heavy tarpit + chained staging API traps | OCSF Medium; HMAC webhook; EDL activation |
-| **T4** | Persistence past T3 (≥ 16 turns) | Silent TCP drop via `ngx.exit(444)` | OCSF High; escalation webhook; active IoC |
+| **T3** | Turn budget (≥ 10) + score/signals | Heavy tarpit + chained staging API traps; scans remain here | OCSF Medium; HMAC webhook; EDL activation |
+| **T4** | **Active exploit, credential attempt, or configured pivot path** | Silent TCP drop via `ngx.exit(444)` | OCSF High; escalation webhook; active IoC |
+
+The default `t4_policy: exploit_only` keeps enumeration in T1–T3. A 200-path
+scan is not, by itself, a T4 event. Set `t4_policy: volume` only for the legacy
+`turns >= t4_min_turns` behavior.
 
 ### Signals
 
@@ -252,9 +256,12 @@ tier floor. Exact values live in [docs/DECISIONS.md](docs/DECISIONS.md) and
 | Tooling | 1 | python/curl/wget/go-http/headless/scanner UA families |
 | Method anomaly | 1 | write verb against a static lure |
 | Trap probe | 3 | `validate` / consistency paths, cachebuster args, HEAD/OPTIONS at T1+ |
+| Exploit attempt | 4 | write/credential POST on a lure, traversal, injection markers, null byte |
+| Pivot attempt | 4 | configured real-production prefixes |
 
-The **strong** flag (canary, cadence or trap probe) prevents escalating on
-tooling + path-depth alone.
+The **strong** flag (canary, cadence, trap probe, exploit or pivot) prevents
+escalating on tooling + path-depth alone. Exploit and pivot are the only signals
+that can jump directly to T4 under the default policy.
 
 ### Shadow worlds
 
@@ -356,6 +363,8 @@ Copied to `configs/miragegate.yaml` on first `make init`. It controls:
 | Section | Knobs |
 | :--- | :--- |
 | `thresholds` | T1/T2/T3/T4 scores, independent-signal minimums, turn budgets, session TTL, cadence window, T1/T3 tarpit timings, webhook cooldown |
+| `t4_policy` | `exploit_only` (default) or legacy `volume` |
+| `pivot_prefixes` | Real production path prefixes that should trigger T4 |
 | `allowlist_cidrs` | Clients that bypass scoring and telemetry |
 | `crawler_allowlist` | UA tokens exempted on non-probe paths (spoofable; see limitations) |
 | `trust_proxy_cidrs` | Peers whose `X-Forwarded-For` is accepted |
@@ -382,6 +391,8 @@ endpoint.
 | `GET /healthz` | Management API liveness probe (loopback) |
 | `GET /api/v1/iocs` | JSON IoCs, filterable |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
+| `GET /api/v1/iocs/{ip}` | One IoC with cumulative evidence |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | Append-only request evidence, newest first |
 | `GET /api/v1/feeds/edl.txt` | Active IPs, one per line |
 
 Query parameters for `/api/v1/iocs`:
@@ -408,6 +419,14 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 # Plain-text EDL, one IP per line
 curl -s -H "Authorization: Bearer $TOKEN" \
   'http://127.0.0.1:9090/api/v1/feeds/edl.txt'
+
+# Why an IP was raised
+curl -s -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7'
+
+# Bounded request history, newest first
+curl -s -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:9090/api/v1/iocs/203.0.113.7/events?limit=20'
 ```
 
 JSON shape:
@@ -417,9 +436,22 @@ JSON shape:
   {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
    "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
    "active": true, "seed": "seed_02", "confidence": 75,
-   "rotation_hint": true}
+   "rotation_hint": true, "first_tier": "T1",
+   "tier_since": "2026-12-06T10:02:57Z",
+   "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
+   "last_escalation": {
+     "from": "T1", "to": "T3", "at": "2026-12-06T10:02:57Z",
+     "request_id": "4cf6...", "uri": "/api/v2/debug/config",
+     "method": "OPTIONS", "signals": ["canary", "trap_probe"],
+     "score": 7, "independent": 2, "turns": 12
+   }}
 ]}
 ```
+
+`signals` is the latest request's signal list; `signal_counts` is cumulative.
+`last_escalation` records the request that raised the tier, and
+`/api/v1/iocs/{ip}/events` returns the append-only evidence history
+(newest first, retained for 30 days).
 
 ### Webhooks
 
@@ -540,7 +572,7 @@ by itself.
 | Command | Coverage |
 | :--- | :--- |
 | `make test` | Go `-race` + vet, 9 baker schema/coherence/permission tests, Lua syntax, Vector validate, OpenResty `-t` |
-| `make e2e` | 20 container checks: allowlist, T0, T1/T2 consistency, T3 chain/tarpit, T4 444, EDL/STIX, HMAC webhooks, OCSF via Vector, Valkey fail-open |
+| `make e2e` | 22 container checks: allowlist, T0, T1/T2 consistency, T3 chain/tarpit, T4 on an active credential attempt, EDL/STIX, HMAC webhooks, OCSF via Vector, Valkey fail-open |
 | `make verify-isolation` | 25 checks: read-only rootfs, cap drops, network segmentation, unreachable API, read-only mounts, ACL denials, loopback-only API |
 | `make benchmark` | Total live RSS, per-container CPU, edge/API p50/p95 latency, simulated agent turns |
 
@@ -559,8 +591,8 @@ Reference run (8 vCPU / 16 GB host, Docker 26.1.5, four live containers):
 | Edge `/` | p50 0.28 ms / p95 0.44 ms |
 | API `/healthz` | p50 0.33 ms / p95 0.47 ms |
 | T1 tarpit | 200–800 ms |
-| T3 tarpit | ~2.4 s |
-| T4 | silent TCP close |
+| T3 tarpit | ~4.0 s |
+| T4 | silent TCP close on active exploit/pivot |
 
 Run `make benchmark` on your host; it fails if total live memory exceeds
 300 MiB or health p95 exceeds 100 ms. Vector is the dominant memory consumer;
@@ -573,7 +605,7 @@ tune its limit for high-volume SIEM sinks.
 | Symptom | Likely cause | Fix |
 | :--- | :--- | :--- |
 | `{"error":"blocked","reason":"policy"}` | Your client IP is at T4 and dry-run is on | Wait for the 1 h actor/IP TTL, use a fresh source IP, or reset with `make setup` |
-| Empty reply / `444` | T4 with `MIRAGE_DRY_RUN=false` | Expected containment; use a different IP or reset state |
+| Empty reply / `444` | T4 active exploit/pivot with `MIRAGE_DRY_RUN=false` | Expected containment; use a different IP or reset state |
 | `403 not_available` | T1 dead end | Escalate further or reset; do not treat as a server error |
 | Browser certificate warning | Self-signed decoy cert | Replace certs or use `-k` during validation |
 | Client IP is the proxy/`172.30.10.1` | XFF not overwritten or proxy not trusted | Set `proxy_set_header X-Forwarded-For $remote_addr` and `trust_proxy_cidrs` |
@@ -626,6 +658,10 @@ your target architecture before production.
 
 SQLite WAL in `sqlite_data`, OCSF in `ocsf_logs`, sessions/streams in
 `valkey_data`, Vector checkpoints in `vector_buffer`.
+
+Per-request evidence in `ioc_events` is retained for 30 days and pruned by the
+same five-minute expire loop that deactivates stale IoCs. The latest-state
+`iocs` row remains until manually reset.
 
 **How do I clear a blocked test IP?**
 

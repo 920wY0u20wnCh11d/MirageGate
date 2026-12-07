@@ -27,6 +27,8 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.healthz)
 	mux.HandleFunc("/api/v1/iocs", s.iocs)
+	mux.HandleFunc("GET /api/v1/iocs/{ip}", s.ioc)
+	mux.HandleFunc("GET /api/v1/iocs/{ip}/events", s.iocEvents)
 	mux.HandleFunc("/api/v1/feeds/edl.txt", s.edl)
 	return mux
 }
@@ -119,6 +121,60 @@ func (s *Server) iocs(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"count": len(iocs), "iocs": iocs})
+}
+
+func (s *Server) ioc(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	ip, ok := sanitize.CleanIP(r.PathValue("ip"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid ip")
+		return
+	}
+	ioc, found, err := s.Store.GetIOC(r.Context(), ip)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "ioc not found")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"ioc": ioc})
+}
+
+func (s *Server) iocEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	ip, ok := sanitize.CleanIP(r.PathValue("ip"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid ip")
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 500 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 500")
+			return
+		}
+		limit = value
+	}
+	events, err := s.Store.IOCEvents(r.Context(), ip, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	count, err := s.Store.CountIOCEvents(r.Context(), ip)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"ip": ip, "count": count, "events": events})
 }
 
 func (s *Server) edl(w http.ResponseWriter, r *http.Request) {

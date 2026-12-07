@@ -24,17 +24,21 @@ const maxPayloadBytes = 64 << 10
 
 // Payload is the state-transition event sent to configured webhook targets.
 type Payload struct {
-	Event        string `json:"event"`
-	IP           string `json:"ip"`
-	Tier         string `json:"tier"`
-	PreviousTier string `json:"previous_tier"`
-	SessionID    string `json:"session_id,omitempty"`
-	Seed         string `json:"seed,omitempty"`
-	URI          string `json:"uri,omitempty"`
-	Signals      string `json:"signals,omitempty"`
-	Score        int    `json:"score"`
-	RotationHint bool   `json:"rotation_hint"`
-	Timestamp    int64  `json:"timestamp"`
+	Event        string         `json:"event"`
+	IP           string         `json:"ip"`
+	Tier         string         `json:"tier"`
+	PreviousTier string         `json:"previous_tier"`
+	SessionID    string         `json:"session_id,omitempty"`
+	Seed         string         `json:"seed,omitempty"`
+	URI          string         `json:"uri,omitempty"`
+	Signals      string         `json:"signals,omitempty"`
+	SignalCounts map[string]int `json:"signal_counts,omitempty"`
+	Score        int            `json:"score"`
+	Independent  int            `json:"independent,omitempty"`
+	Turns        int            `json:"turns,omitempty"`
+	RequestID    string         `json:"request_id,omitempty"`
+	RotationHint bool           `json:"rotation_hint"`
+	Timestamp    int64          `json:"timestamp"`
 }
 
 type Options struct {

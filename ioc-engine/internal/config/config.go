@@ -53,6 +53,8 @@ type Config struct {
 	AllowlistCIDRs []string   `yaml:"allowlist_cidrs"`
 	CrawlerAllow   []string   `yaml:"crawler_allowlist"`
 	TrustProxy     []string   `yaml:"trust_proxy_cidrs"`
+	T4Policy       string     `yaml:"t4_policy"`
+	PivotPrefixes  []string   `yaml:"pivot_prefixes"`
 	Webhooks       Webhooks   `yaml:"webhooks"`
 	Feeds          Feeds      `yaml:"feeds"`
 	API            API        `yaml:"api"`
@@ -116,11 +118,15 @@ func applyDefaults(c *Config) {
 		t.TarpitT1MaxMS = 800
 	}
 	if t.TarpitT3Chunks == 0 {
-		t.TarpitT3Chunks = 3
+		t.TarpitT3Chunks = 4
 	}
 	if t.TarpitT3ChunkMS == 0 {
-		t.TarpitT3ChunkMS = 800
+		t.TarpitT3ChunkMS = 1000
 	}
+	if c.T4Policy == "" {
+		c.T4Policy = "exploit_only"
+	}
+
 	// ip_cooldown_minutes is intentionally not defaulted: 0 is a valid
 	// test-only value. Shipped production config sets 30 explicitly.
 
@@ -172,6 +178,11 @@ func (c Config) Validate() error {
 	}
 	if c.Webhooks.MaxRetries < 0 || c.Webhooks.MaxRetries > 20 {
 		return fmt.Errorf("webhook max_retries must be between 0 and 20")
+	}
+	switch c.T4Policy {
+	case "exploit_only", "volume":
+	default:
+		return fmt.Errorf("t4_policy must be exploit_only or volume")
 	}
 	if c.Feeds.IOCTTLHours < 1 || c.Feeds.IOCTTLHours > 8760 {
 		return fmt.Errorf("ioc_ttl_hours must be between 1 and 8760")

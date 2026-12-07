@@ -125,14 +125,19 @@ Signal classes are independent; the score is fixed per class:
 | `tooling` | 1 | python/curl/wget/go-http/headless/scanner UA families |
 | `method_anomaly` | 1 | write verb against a static lure |
 | `trap_probe` | 3 | validate/consistency/manifest/ledger paths, verify/cachebuster args, HEAD/OPTIONS on lures after T1 |
+| `exploit_attempt` | 4 | write/credential POST on a lure, traversal, injection markers, null byte |
+| `pivot_attempt` | 4 | configured real-production prefixes |
 
 Transitions (monotonic; exact values in `configs/miragegate.example.yaml`):
 
 - **T1**: `independent >= 2 AND score >= 2 AND strong`; `strong` means at
-  least one of canary/cadence/trap_probe (prevents UA + path-depth false positives).
+  least one of canary/cadence/trap_probe/exploit/pivot (prevents UA +
+  path-depth false positives).
 - **T2**: already T1+ `AND trap_probe AND independent >= 2 AND score >= 3`.
 - **T3**: already T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`.
-- **T4**: already T3 `AND turns >= 16`.
+- **T4**: with the default `t4_policy: exploit_only`, `exploit_attempt OR
+  pivot_attempt` jumps directly to T4; volume alone stays in T3. The legacy
+  `t4_policy: volume` path uses `already T3 AND turns >= 16`.
 
 `turns` is the actor request count. The tier and locked seed never
 de-escalate inside the TTL (3600 s). An IP-level tier floor, persisted as
@@ -159,7 +164,7 @@ repeated probes are byte-identical (verified by E2E).
 
 - T1: `ngx.sleep(200..800 ms)` once before the response.
 - T3: three `ngx.flush(true)` chunks with 800 ms sleeps for HTML, or a
-  2.4 s sleep before valid JSON (so the API chain remains parseable).
+  4.0 s sleep before valid JSON (so the API chain remains parseable).
 - Both use yielding OpenResty APIs; no blocking I/O in request handlers.
 
 ---
@@ -201,6 +206,7 @@ uses a built-in human-safe fallback world so the edge still starts.
 
 ```json
 {"tier":"T3","tier_num":3,"score":7,"independent":5,
+ "turns":12,"probe_count":1,
  "signals":"canary,path_depth,cadence,tooling,trap_probe",
  "session_id":"...","actor_key":"...","seed":"seed_02",
  "ip":"203.0.113.7","uri":"/api/v2/debug/tokens/validate",
@@ -216,7 +222,11 @@ webhooks or OCSF.
 ### SQLite tables
 
 - `iocs`: IP-keyed actor record, tier, previous tier, first/last seen,
-  active, seed, session, signals, URI, confidence, rotation hint.
+  active, seed, session, signals, URI, confidence, rotation hint, first tier,
+  tier-since, cumulative signal counts, and the last escalation trigger.
+- `ioc_events`: append-only per-request evidence (IP, request ID, timestamp,
+  tier transition, score, independent signals, turns, URI, method, UA, actor,
+  session and seed), retained for 30 days.
 - `webhook_events`: per-IP/per-tier cooldown timestamps.
 - `webhook_queue`: target, payload, attempts, next attempt, status
   (`pending`/`sending`/`sent`/`dead`), last error.
@@ -234,7 +244,9 @@ Each T1–T4 finding is an OCSF v1.10.0 `Detection Finding`:
 `class_uid 2004`, `category_uid 2`, `type_uid 200401`,
 `activity_id 1`, severity Informational/Low/Medium/High, `metadata.version
 "1.10.0"`, `finding_info.uid/title/created_time`, `src_endpoint.ip`,
-observables, and an `unmapped` block with tier/score/signals/seed/session.
+observables, and an `unmapped` block with tier, previous tier, score,
+independent-signal count, turns, signals, cumulative signal counts, seed,
+session, actor, request ID and rotation hint.
 Vector validates `class_uid == 2004`, parses JSON, adds `ingested_at`, and
 writes to the console sink plus any enabled disk-buffered sink.
 
@@ -276,6 +288,6 @@ The full suite is described in [docs/VERIFICATION.md](docs/VERIFICATION.md):
   HMAC/SSRF dialer, retry/dead-letter, OCSF fields and rotation.
 - Baker schema, determinism, manifest hashes, permissions and human-safety tests.
 - Lua syntax and OpenResty config validation.
-- Container E2E: allowlist, T0, T1/T2 consistency, T3 chain/tarpit, T4 drop,
+- Container E2E: allowlist, T0, T1/T2 consistency, T3 chain/tarpit, T4 on an active credential attempt,
   EDL/STIX, HMAC webhooks, OCSF via Vector, Valkey fail-open.
 - Runtime isolation checks and a live memory/latency benchmark.

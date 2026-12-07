@@ -47,6 +47,65 @@ local function has_arg(args, names)
   return false
 end
 
+local EXPLOIT_PATTERNS = {
+  "..",
+  "etc/passwd",
+  "proc/self",
+  "cmd=",
+  "exec=",
+  "union select",
+  "or 1=1",
+  "<script",
+  "${jndi",
+  "%00",
+  "bash -c",
+  "powershell",
+}
+
+local function is_pivot(uri, cfg)
+  for _, prefix in ipairs(cfg.pivot_prefixes or {}) do
+    if prefix ~= "" and starts_with(uri, prefix) then
+      return true
+    end
+  end
+  return false
+end
+
+local function flatten_args(args)
+  if type(args) == "string" then
+    return args
+  end
+  if type(args) ~= "table" then
+    return ""
+  end
+  local parts = {}
+  for key, value in pairs(args) do
+    if type(value) == "table" then
+      value = value[1]
+    end
+    parts[#parts + 1] = tostring(key) .. "=" .. tostring(value or "")
+    if #parts >= 16 then
+      break
+    end
+  end
+  table.sort(parts)
+  return table.concat(parts, "&")
+end
+
+local function is_exploit(uri, args, method)
+  local haystack = uri:lower() .. "?" .. flatten_args(args):lower()
+  local write = method == "POST" or method == "PUT" or method == "PATCH" or method == "DELETE"
+  if write and (is_decoy(uri) or uri == "/login") then
+    return true
+  end
+  for _, pattern in ipairs(EXPLOIT_PATTERNS) do
+    if haystack:find(pattern, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
 function _M.is_probe(uri, args)
   uri = tostring(uri or "")
   if uri:find("validate", 1, true)
@@ -111,7 +170,16 @@ function _M.detect(opts)
     end
   end
 
-  -- 6. Trap-awareness / consistency probe.
+  -- 6. Active exploitation / credential attempt / pivot. These are the only
+  -- signals that may jump directly to T4 under the exploit-only policy.
+  if is_exploit(uri, opts.args, method) then
+    mark("exploit_attempt", 4)
+  end
+  if is_pivot(uri, cfg) then
+    mark("pivot_attempt", 4)
+  end
+
+  -- 7. Trap-awareness / consistency probe.
   local probe = false
   if uri:find("validate", 1, true)
       or uri:find("consistency", 1, true)
@@ -133,9 +201,13 @@ function _M.detect(opts)
   signals.independent = #list
   signals.list = table.concat(list, ",")
   signals.trap_probe = signals.trap_probe == true
+  signals.exploit_attempt = signals.exploit_attempt == true
+  signals.pivot_attempt = signals.pivot_attempt == true
   signals.strong = (signals.canary == true)
       or (signals.cadence == true)
       or (signals.trap_probe == true)
+      or (signals.exploit_attempt == true)
+      or (signals.pivot_attempt == true)
   return signals
 end
 

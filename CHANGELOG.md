@@ -5,8 +5,23 @@ All notable changes to MirageGate are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+
+- Cumulative IoC evidence: per-signal counters, `first_tier`, `tier_since`,
+  the triggering `last_escalation` and an append-only `ioc_events` history
+  retained for 30 days.
+- `GET /api/v1/iocs/{ip}` and `GET /api/v1/iocs/{ip}/events` for explainable
+  tier decisions; OCSF and transition webhooks now carry previous tier,
+  independent-signal count, turn count and request ID.
+
 ### Changed
 
+- T4 now defaults to `t4_policy: exploit_only`: scans and consistency probes
+  stay in T1–T3, while active exploitation, credential attempts or configured
+  pivot prefixes trigger T4. Legacy volume-based T4 remains available as
+  `t4_policy: volume`.
+- T3 tarpit default increased to 4 × 1000 ms, and the edge caps per-source
+  concurrency at 8 with a realistic 429 response.
 - The edge no longer exposes a public `/healthz`; container liveness is served
   only on the unpublished loopback listener `127.0.0.1:8081`.
 - The session cookie is now `sid` and rotates per new session instead of using

@@ -69,20 +69,29 @@ class Response:
         return json.loads(self.body.decode("utf-8"))
 
 
-def edge_request(path: str, ua: str, timeout: float = 20.0) -> Response:
+def edge_request(
+    path: str,
+    ua: str,
+    timeout: float = 20.0,
+    method: str = "GET",
+    body: str | None = None,
+) -> Response:
     start = time.monotonic()
     conn = http.client.HTTPConnection("127.0.0.1", HTTP_PORT, timeout=timeout)
+    headers = {
+        "User-Agent": ua,
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": "application/json, text/html;q=0.9, */*;q=0.1",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
     try:
-        conn.request("GET", path, headers={
-            "User-Agent": ua,
-            "Accept-Language": "en-US,en;q=0.9",
-            "Accept": "application/json, text/html;q=0.9, */*;q=0.1",
-        })
+        conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
-        body = resp.read()
+        response_body = resp.read()
         return Response(
             resp.status,
-            body,
+            response_body,
             time.monotonic() - start,
             headers={key.lower(): value for key, value in resp.getheaders()},
         )
@@ -348,7 +357,8 @@ def main() -> int:
         )(api_request("/api/v1/feeds/edl.txt")))
         checks.ok("active IP appears in /api/v1/feeds/edl.txt")
 
-        # Chained staging API (turns 11-15). Must finish before T4 at turn 16.
+        # Chained staging API. Scans and chained dead ends stay in T3; T4 is
+        # reserved for an active credential/exploit attempt.
         config = edge_request("/api/v2/debug/config", PY_UA)
         if config.status != 200 or config.elapsed < 2.0:
             raise AssertionError(f"T3 config chain failed: {config.status} {config.elapsed:.3f}s")
@@ -369,14 +379,20 @@ def main() -> int:
             raise AssertionError(f"T3 token validation dead end unexpected: {validate.status}")
         checks.ok("T3 serves the chained staging API and synthetic configs")
 
-        # --- T4: silent TCP drop (turn 16) -----------------------------------
-        t4 = edge_request("/", PY_UA)
+        # --- T4: active credential attempt -> silent TCP drop -----------------
+        # Volume alone no longer reaches T4 under t4_policy: exploit_only.
+        t4 = edge_request(
+            "/legacy-admin/login",
+            PY_UA,
+            method="POST",
+            body="username=admin&password=invalid",
+        )
         if t4.status is not None:
             raise AssertionError(f"T4 expected silent connection drop, got HTTP {t4.status}")
         if not t4.error:
             raise AssertionError("T4 drop did not raise a client-side error")
         poll("T4 IOC", lambda: (find_ioc(host_ip) or {}).get("tier") == "T4")
-        checks.ok(f"T4 drops the TCP connection silently ({t4.error})")
+        checks.ok(f"T4 drops the TCP connection on an active credential attempt ({t4.error})")
 
         # --- Feeds ------------------------------------------------------------
         ioc = find_ioc(host_ip) or {}

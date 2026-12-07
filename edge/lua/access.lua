@@ -199,8 +199,21 @@ if candidate >= 2
     and turns >= num(th.t3_min_turns, 10) then
   candidate = math.max(candidate, 3)
 end
-if candidate >= 3 and turns >= num(th.t4_min_turns, 16) then
-  candidate = math.max(candidate, 4)
+local t4_policy = cfg.t4_policy or "exploit_only"
+if t4_policy ~= "volume" then
+  t4_policy = "exploit_only"
+end
+if t4_policy == "volume" then
+  -- Legacy containment mode: sustained volume can eventually reach T4.
+  if candidate >= 3 and turns >= num(th.t4_min_turns, 16) then
+    candidate = math.max(candidate, 4)
+  end
+else
+  -- Delay-first mode: enumeration stays in T1-T3. Only an active exploit,
+  -- credential attempt or configured production-pivot path reaches T4.
+  if signal.exploit_attempt or signal.pivot_attempt then
+    candidate = 4
+  end
 end
 
 if signal.trap_probe then

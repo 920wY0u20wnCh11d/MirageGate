@@ -18,9 +18,11 @@ overview is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | `tooling` | 1 | UA contains python/curl/wget/go-http-client/aiohttp/httpx/headless/scanner tokens |
 | `method_anomaly` | 1 | non-GET/HEAD/OPTIONS on a lure path |
 | `trap_probe` | 3 | `validate`, `consistency`, `manifest.json`, `ledger.json`, `verify`/`consistency`/`check`/`cachebuster`/`*` args, or HEAD/OPTIONS on lures at T1+ |
+| `exploit_attempt` | 4 | write/credential POST on a lure, traversal, injection markers, null byte |
+| `pivot_attempt` | 4 | URI starts with a configured `pivot_prefixes` entry |
 
-`strong = canary OR cadence OR trap_probe`. This prevents escalating on
-tooling + path-depth alone.
+`strong = canary OR cadence OR trap_probe OR exploit_attempt OR pivot_attempt`.
+This prevents escalating on tooling + path-depth alone.
 
 ### Transition table
 
@@ -34,11 +36,15 @@ persisted tier and the IP floor. It never decreases within the session TTL.
 | **T1** | `independent ≥ 2 AND score ≥ 2 AND strong` |
 | **T2** | already T1+ `AND trap_probe AND independent ≥ 2 AND score ≥ 3` |
 | **T3** | already T2+ `AND independent ≥ 3 AND score ≥ 6 AND turns ≥ 10` |
-| **T4** | already T3 `AND turns ≥ 16` |
+| **T4** | `exploit_attempt OR pivot_attempt` under `t4_policy: exploit_only`; legacy `t4_policy: volume` uses already T3 `AND turns ≥ 16` |
 
 Defaults: session TTL 3600 s, cadence 8/10 s, T1 jitter 200–800 ms, T3
-3 × 800 ms, webhook cooldown 30 min (production), IOC TTL 24 h. All are in
+4 × 1000 ms, webhook cooldown 30 min (production), IOC TTL 24 h. All are in
 `configs/miragegate.example.yaml` and rendered to the edge JSON.
+
+The default `t4_policy: exploit_only` keeps enumeration and consistency
+probing in T1–T3. Volume alone never reaches T4; this is intentional for
+delay/confusion. `volume` is retained for legacy containment deployments.
 
 T0 emits telemetry only; T0 never tarpits and never fires a webhook. This is
 asserted by E2E.
@@ -215,3 +221,20 @@ Tests assert these fields and that Vector ingests all T1–T4 findings.
 - Go module requires Go 1.26; the image and CI use Go 1.27 as specified.
 - E2E uses a test-only config with private webhook targets; production ships
   empty targets and `allow_private_targets: false`.
+
+---
+
+## 14. Evidence accumulation
+
+- The edge still scores each request independently; the score is not summed
+  across requests. Escalation requires the per-request independent-signal rule,
+  while `turns` and the IP floor remain the only cumulative tier inputs.
+- The Go engine accumulates signal counts, first tier, tier-since and the
+  triggering escalation, and writes every request to the append-only
+  `ioc_events` table.
+- The IOC row remains a latest-state view; `signals`/URI describe the last
+  request, while `signal_counts` and `last_escalation` answer why the tier rose.
+- Evidence is bounded to 30 days by the existing five-minute expire loop.
+- OCSF and transition webhooks include the triggering request ID, previous tier,
+  independent-signal count, turn count and cumulative signal counts; the Pull API
+  exposes `/api/v1/iocs/{ip}` and `/api/v1/iocs/{ip}/events`.

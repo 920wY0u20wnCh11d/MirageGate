@@ -85,6 +85,8 @@ def main() -> int:
         "allowlist_cidrs": cfg.get("allowlist_cidrs") or [],
         "crawler_allowlist": cfg.get("crawler_allowlist") or [],
         "trust_proxy_cidrs": cfg.get("trust_proxy_cidrs") or [],
+        "pivot_prefixes": cfg.get("pivot_prefixes") or [],
+        "t4_policy": cfg.get("t4_policy") or "exploit_only",
         "webhook_configured": bool((cfg.get("webhooks") or {}).get("targets")),
         "dry_run_default": True,
     }

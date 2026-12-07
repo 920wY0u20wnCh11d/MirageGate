@@ -27,6 +27,8 @@ type Event struct {
 	TierNum      int    `json:"tier_num"`
 	Score        int    `json:"score"`
 	Independent  int    `json:"independent"`
+	Turns        int    `json:"turns"`
+	ProbeCount   int    `json:"probe_count"`
 	Signals      string `json:"signals"`
 	SessionID    string `json:"session_id"`
 	ActorKey     string `json:"actor_key"`
@@ -39,6 +41,7 @@ type Event struct {
 	RotationHint bool   `json:"rotation_hint"`
 	Status       int    `json:"status"`
 	TS           int64  `json:"ts"`
+	RequestID    string `json:"request_id"`
 }
 
 type Service struct {
@@ -175,24 +178,95 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		effective = prevTier
 	}
 	rank := store.TierRank(effective)
+	prevRank := store.TierRank(prevTier)
+	eventTime := now
+	if ev.TS > 0 {
+		eventTime = time.Unix(ev.TS, 0).UTC()
+	}
+	signalList := splitSignals(ev.Signals)
+	signalCounts := map[string]int{}
+	if found {
+		for name, count := range prev.SignalCounts {
+			signalCounts[name] = count
+		}
+	}
+	for _, name := range signalList {
+		signalCounts[name]++
+	}
+
+	firstTier := effective
+	var tierSince *time.Time
+	var lastEscalation *store.Escalation
+	if found {
+		firstTier = prev.FirstTier
+		if firstTier == "" {
+			firstTier = prev.Tier
+		}
+		tierSince = prev.TierSince
+		lastEscalation = prev.LastEscalation
+	}
+	if rank > prevRank && rank >= 1 {
+		at := eventTime
+		tierSince = &at
+		lastEscalation = &store.Escalation{
+			From:        prevTier,
+			To:          effective,
+			At:          eventTime,
+			RequestID:   sanitize.CleanText(ev.RequestID, 64),
+			URI:         sanitize.CleanText(ev.URI, 256),
+			Method:      sanitize.CleanText(ev.Method, 16),
+			UA:          sanitize.CleanText(ev.UA, 256),
+			Signals:     signalList,
+			Score:       ev.Score,
+			Independent: ev.Independent,
+			Turns:       ev.Turns,
+		}
+	} else if tierSince == nil {
+		at := eventTime
+		tierSince = &at
+	}
 
 	ioc := store.IOC{
-		IP:           ip,
-		ActorKey:     sanitize.CleanSessionID(ev.ActorKey),
-		Tier:         effective,
-		PreviousTier: prevTier,
-		FirstSeen:    firstSeen,
-		LastSeen:     now,
-		Active:       rank >= 3,
-		Seed:         sanitize.CleanText(ev.Seed, 32),
-		SessionID:    sanitize.CleanSessionID(ev.SessionID),
-		Signals:      sanitize.CleanText(ev.Signals, 128),
-		URI:          sanitize.CleanText(ev.URI, 256),
-		Confidence:   confidence(effective),
-		RotationHint: ev.RotationHint || rank >= 2,
+		IP:             ip,
+		ActorKey:       sanitize.CleanSessionID(ev.ActorKey),
+		Tier:           effective,
+		PreviousTier:   prevTier,
+		FirstSeen:      firstSeen,
+		LastSeen:       now,
+		Active:         rank >= 3,
+		Seed:           sanitize.CleanText(ev.Seed, 32),
+		SessionID:      sanitize.CleanSessionID(ev.SessionID),
+		Signals:        sanitize.CleanText(ev.Signals, 128),
+		URI:            sanitize.CleanText(ev.URI, 256),
+		Confidence:     confidence(effective),
+		RotationHint:   ev.RotationHint || rank >= 2,
+		FirstTier:      firstTier,
+		TierSince:      tierSince,
+		SignalCounts:   signalCounts,
+		LastEscalation: lastEscalation,
 	}
 	if err := s.Store.UpsertIOC(ctx, ioc); err != nil {
 		return fmt.Errorf("upsert ioc: %w", err)
+	}
+	if _, err := s.Store.AppendEvent(ctx, store.IOCEvent{
+		IP:           ip,
+		RequestID:    sanitize.CleanText(ev.RequestID, 64),
+		Time:         eventTime,
+		Tier:         effective,
+		PreviousTier: prevTier,
+		Score:        ev.Score,
+		Independent:  ev.Independent,
+		Turns:        ev.Turns,
+		Signals:      signalList,
+		URI:          sanitize.CleanText(ev.URI, 256),
+		Method:       sanitize.CleanText(ev.Method, 16),
+		UA:           sanitize.CleanText(ev.UA, 256),
+		ActorKey:     sanitize.CleanSessionID(ev.ActorKey),
+		SessionID:    sanitize.CleanSessionID(ev.SessionID),
+		Seed:         sanitize.CleanText(ev.Seed, 32),
+		Status:       ev.Status,
+	}); err != nil {
+		s.logf("append ioc event failed: %v", err)
 	}
 
 	if rank >= 1 && s.Writer != nil {
@@ -208,12 +282,17 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			if _, err := s.Writer.Emit(ocsf.Finding{
 				IP:           ip,
 				Tier:         effective,
+				PreviousTier: prevTier,
 				URI:          ioc.URI,
 				ActorKey:     ioc.ActorKey,
 				SessionID:    ioc.SessionID,
 				Seed:         ioc.Seed,
 				Signals:      ioc.Signals,
+				SignalCounts: ioc.SignalCounts,
 				Score:        ev.Score,
+				Independent:  ev.Independent,
+				Turns:        ev.Turns,
+				RequestID:    ev.RequestID,
 				RotationHint: ioc.RotationHint,
 			}); err != nil {
 				s.logf("ocsf emit failed: %v", err)
@@ -241,7 +320,11 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			Seed:         ioc.Seed,
 			URI:          ioc.URI,
 			Signals:      ioc.Signals,
+			SignalCounts: ioc.SignalCounts,
 			Score:        ev.Score,
+			Independent:  ev.Independent,
+			Turns:        ev.Turns,
+			RequestID:    ev.RequestID,
 			RotationHint: ioc.RotationHint,
 			Timestamp:    now.Unix(),
 		}
@@ -287,6 +370,20 @@ func planWebhooks(prevTier, newTier string) []string {
 		return []string{"T3"}
 	}
 	return nil
+}
+
+func splitSignals(raw string) []string {
+	out := make([]string, 0, 4)
+	seen := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		name := sanitize.CleanText(strings.TrimSpace(part), 32)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
 }
 
 func confidence(tier string) int {

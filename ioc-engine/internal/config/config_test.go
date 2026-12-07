@@ -24,11 +24,21 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Thresholds.T1Score != 2 || cfg.Thresholds.T3MinTurns != 10 || cfg.Thresholds.T4MinTurns != 16 {
 		t.Fatalf("unexpected defaults: %#v", cfg.Thresholds)
 	}
+	if cfg.T4Policy != "exploit_only" {
+		t.Fatalf("unexpected T4 policy: %q", cfg.T4Policy)
+	}
 	if cfg.Cooldown() != 30*time.Minute {
 		t.Fatalf("unexpected cooldown: %v", cfg.Cooldown())
 	}
 	if cfg.API.Listen != ":9090" || cfg.Feeds.EDLMaxEntries != 10000 {
 		t.Fatalf("unexpected api/feed defaults: %#v %#v", cfg.API, cfg.Feeds)
+	}
+}
+
+func TestRejectsInvalidT4Policy(t *testing.T) {
+	_, err := Load(writeConfig(t, "t4_policy: persistence\n"))
+	if err == nil {
+		t.Fatal("expected invalid t4_policy to be rejected")
 	}
 }
 

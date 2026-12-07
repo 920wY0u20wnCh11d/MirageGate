@@ -33,30 +33,32 @@ The run starts from empty named volumes.
 
 ```text
 PASS  edge and ioc-engine health endpoints are up
-PASS  8443 serves TLS (self-signed decoy certificate)
+PASS  443 serves TLS (self-signed decoy certificate)
 PASS  allowlisted 172.30.10.200 receives the normal site
 PASS  allowlisted client produces no telemetry or escalation
+PASS  session cookie uses a neutral name
 PASS  single canary stays T0 for 172.30.10.1 with no tarpit
 PASS  T0 emits no webhook
 PASS  T0 decoy page has a normal-DOM human exit link
+PASS  session cookie rotates across new sessions
 PASS  sitemap.xml contains zero decoy routes
-PASS  multi-signal request escalates to T1 with slow-drip (0.287s)
+PASS  multi-signal request escalates to T1 with slow-drip (0.278s)
 PASS  UA/cookie reset remains at T1 (IP tier floor)
 PASS  T2 consistency probes return identical, non-synthetic dead end
-PASS  reasoning-turn budget escalates to T3 with heavy tarpit (2.402s)
+PASS  reasoning-turn budget escalates to T3 with heavy tarpit (4.001s)
 PASS  active IP appears in /api/v1/feeds/edl.txt
 PASS  T3 serves the chained staging API and synthetic configs
-PASS  T4 drops the TCP connection silently (RemoteDisconnected)
+PASS  T4 drops the TCP connection on an active credential attempt (RemoteDisconnected)
 PASS  STIX 2.1 bundle contains the T4 indicator
 PASS  HMAC-signed state-transition webhooks delivered (['T3', 'T4'])
 PASS  OCSF v1.10.0 T1-T4 findings flow through Vector
-PASS  edge fails open during a Valkey outage (0.24s)
+PASS  edge fails open during a Valkey outage (0.37s)
 PASS  Valkey recovers after the outage test
-E2E PASS: 20 checks
+E2E PASS: 22 checks
 ```
 
 This proves the two-signal invariant (T1), byte-identical T2 dead ends, the T3
-tarpit and chained API, the T4 444 drop, EDL/STIX/OCSF export, HMAC webhook
+tarpit and chained API, the T4 drop on an active credential attempt, EDL/STIX/OCSF export, HMAC webhook
 delivery, allowlist bypass, session-reset resistance and fail-open behavior.
 
 ## 3. Runtime isolation (`make verify-isolation`)

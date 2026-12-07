@@ -52,8 +52,8 @@ local THRESHOLD_DEFAULTS = {
   cadence_threshold = 8,
   tarpit_t1_min_ms = 200,
   tarpit_t1_max_ms = 800,
-  tarpit_t3_chunks = 3,
-  tarpit_t3_chunk_ms = 800,
+  tarpit_t3_chunks = 4,
+  tarpit_t3_chunk_ms = 1000,
 }
 
 local cfg = read_json(CONFIG_PATH) or {}
