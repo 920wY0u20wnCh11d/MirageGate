@@ -23,6 +23,9 @@ An optional JSON config (default /etc/miragegate/world.json) can set:
                     are then a plausible leak of YOUR company's staging setup.
     staging_host  - optional host prefix override.
     service       - optional service name override.
+    route_randomization - optional boolean. When true, each seed gets a
+                    route map with deterministic leaf-name variation for the
+                    debug/deploy/config routes; scoring prefixes stay stable.
 
 The zone and brand can also come from the environment (easiest via `.env`):
 `WORLD_DOMAIN` and `WORLD_ORGANIZATION`. Environment values are defaults;
@@ -87,6 +90,60 @@ CHAIN = [
     "/api/v2/debug/tokens",
     "/internal-staging/deploy-status",
 ]
+
+# Logical -> legacy route map. Used to rewrite rendered templates when route
+# randomization is enabled, and by the edge when a ledger has no route map.
+LEGACY_ROUTES = {
+    "debug_config": "/api/v2/debug/config",
+    "debug_tokens": "/api/v2/debug/tokens",
+    "debug_validate": "/api/v2/debug/tokens/validate",
+    "deploy_status": "/internal-staging/deploy-status",
+    "appsettings": "/config/appsettings.json",
+}
+
+# Route pools keep their stable scoring prefixes (/api/v2/debug/,
+# /internal-staging/, /config/) so access.lua can classify a canary before the
+# per-actor seed is selected. Only the leaf names vary.
+ROUTE_POOLS = {
+    "debug_config": [
+        "/api/v2/debug/config",
+        "/api/v2/debug/deployment",
+        "/api/v2/debug/settings",
+        "/api/v2/debug/environment",
+    ],
+    "debug_tokens": [
+        "/api/v2/debug/tokens",
+        "/api/v2/debug/token",
+        "/api/v2/debug/credentials",
+        "/api/v2/debug/session-token",
+    ],
+    "debug_validate": [
+        "/api/v2/debug/tokens/validate",
+        "/api/v2/debug/tokens/verify",
+        "/api/v2/debug/tokens/consistency",
+        "/api/v2/debug/token/check",
+    ],
+    "deploy_status": [
+        "/internal-staging/deploy-status",
+        "/internal-staging/release-status",
+        "/internal-staging/rollout-status",
+        "/internal-staging/deployment-state",
+    ],
+    "appsettings": [
+        "/config/appsettings.json",
+        "/config/settings.json",
+        "/config/application.json",
+        "/config/staging.json",
+    ],
+}
+
+ROUTE_FILE_KEYS = {
+    "api/v2/debug/config.json": "debug_config",
+    "api/v2/debug/tokens.json": "debug_tokens",
+    "api/v2/debug/tokens/validate.json": "debug_validate",
+    "internal-staging/deploy-status.json": "deploy_status",
+    "config/appsettings.json": "appsettings",
+}
 
 ADJECTIVES = [
     "Orchid", "Harbor", "Summit", "Cobalt", "Juniper", "Meridian", "Northwind",
@@ -189,6 +246,11 @@ def load_world_config(path: str | Path | None) -> dict:
         cfg["service"] = str(raw["service"])
     if "service" in cfg and cfg["service"] not in SERVICES:
         raise ValueError(f"world service must be one of {', '.join(SERVICES)}")
+    if raw.get("route_randomization") is not None:
+        value = raw["route_randomization"]
+        if not isinstance(value, bool):
+            raise ValueError("world route_randomization must be a boolean")
+        cfg["route_randomization"] = value
     return cfg
 
 
@@ -196,6 +258,7 @@ def load_world_config(path: str | Path | None) -> dict:
 WORLD_ENV_KEYS = {
     "WORLD_DOMAIN": "domain",
     "WORLD_ORGANIZATION": "organization",
+    "WORLD_ROUTE_RANDOMIZATION": "route_randomization",
 }
 
 
@@ -209,6 +272,11 @@ def env_world_config(environ=None) -> dict:
     organization = str(env.get("WORLD_ORGANIZATION") or "").strip()
     if organization:
         cfg["organization"] = validate_organization(organization)
+    raw_route = str(env.get("WORLD_ROUTE_RANDOMIZATION") or "").strip().lower()
+    if raw_route:
+        if raw_route not in ("true", "false", "1", "0"):
+            raise ValueError("WORLD_ROUTE_RANDOMIZATION must be true or false")
+        cfg["route_randomization"] = raw_route in ("true", "1")
     return cfg
 
 
@@ -244,6 +312,36 @@ def synthetic_jwt(seed: int, host: str, kid: str, expires: datetime) -> str:
     return signing_input + "." + signature
 
 
+def make_routes(rng: random.Random) -> tuple[dict[str, str], dict[str, str]]:
+    routes = {name: rng.choice(pool) for name, pool in ROUTE_POOLS.items()}
+    if len(set(routes.values())) != len(routes):
+        raise ValueError("route randomization produced duplicate paths")
+    route_files = {
+        "debug_config": routes["debug_config"].lstrip("/") + ".json",
+        "debug_tokens": routes["debug_tokens"].lstrip("/") + ".json",
+        "debug_validate": routes["debug_validate"].lstrip("/") + ".json",
+        "deploy_status": routes["deploy_status"].lstrip("/") + ".json",
+        "appsettings": routes["appsettings"].lstrip("/"),
+    }
+    return routes, route_files
+
+
+def apply_routes(text: str, routes: dict[str, str]) -> str:
+    mapping = {
+        LEGACY_ROUTES[name]: actual
+        for name, actual in routes.items()
+        if name in LEGACY_ROUTES and LEGACY_ROUTES[name] != actual
+    }
+    if not mapping:
+        return text
+    # Single-pass alternation avoids cascading replacements such as
+    # /tokens -> /credentials rewriting a previously rewritten validate route.
+    pattern = re.compile("|".join(
+        re.escape(path) for path in sorted(mapping, key=len, reverse=True)
+    ))
+    return pattern.sub(lambda match: mapping[match.group(0)], text)
+
+
 def build_world(seed: int, slot_override: dict | None = None,
                 world_config: dict | None = None) -> dict:
     rng = random.Random(seed * 7919 + 17)
@@ -272,7 +370,17 @@ def build_world(seed: int, slot_override: dict | None = None,
     window = f"{window_start.strftime('%Y-%m-%dT%H:%MZ')}/03:00Z"
     token = "mgt_staging_" + b64url(hashlib.sha256(f"token-{seed}".encode()).digest()).rstrip("=")
 
-    return {
+    routes = route_files = None
+    chain = list(CHAIN)
+    if cfg.get("route_randomization"):
+        routes, route_files = make_routes(rng)
+        chain = [
+            routes["debug_config"],
+            routes["debug_tokens"],
+            routes["deploy_status"],
+        ]
+
+    world = {
         "schema_version": "1.0",
         "generated_by": "miragegate-baker",
         "synthetic": True,
@@ -296,9 +404,13 @@ def build_world(seed: int, slot_override: dict | None = None,
         # Generic ticket prefixes only: "MG" would spell the product name in
         # every decoy and is an avoidable fingerprint.
         "fake_issue_id": f"{rng.choice(['OPS', 'REL', 'ENG', 'PLAT', 'CORE'])}-{1000 + seed:04d}",
-        "chain": list(CHAIN),
+        "chain": chain,
         "maintenance_window": window,
     }
+    if routes:
+        world["routes"] = routes
+        world["route_files"] = route_files
+    return world
 
 
 def load_schema() -> dict:
@@ -314,8 +426,38 @@ def validate_world(world: dict, schema: dict | None = None,
         details = "; ".join(f"{'/'.join(map(str, e.path))}: {e.message}" for e in errors)
         raise ValueError(f"ledger schema validation failed: {details}")
 
-    if world["chain"] != CHAIN:
-        raise ValueError("ledger chain must exactly match the staging API sequence")
+    routes = world.get("routes")
+    route_files = world.get("route_files")
+    if routes is not None:
+        expected = set(ROUTE_POOLS)
+        if set(routes) != expected:
+            raise ValueError("ledger routes must cover exactly the logical route map")
+        if not isinstance(route_files, dict) or set(route_files) != expected:
+            raise ValueError("ledger route_files must cover exactly the logical route map")
+        paths = list(routes.values())
+        if len(set(paths)) != len(paths):
+            raise ValueError("ledger routes must be unique")
+        allowed_prefixes = ("/api/v2/debug/", "/internal-staging/", "/config/")
+        for name, path in routes.items():
+            if not any(path.startswith(prefix) for prefix in allowed_prefixes):
+                raise ValueError(f"route {name} leaves its scoring prefix: {path}")
+            if ".." in path or "//" in path or "?" in path or "#" in path:
+                raise ValueError(f"route {name} is not a safe path: {path}")
+        for name, rel in route_files.items():
+            if rel.startswith("/") or ".." in rel or "//" in rel:
+                raise ValueError(f"route file {name} is not a safe relative path: {rel}")
+        expected_chain = [
+            routes["debug_config"],
+            routes["debug_tokens"],
+            routes["deploy_status"],
+        ]
+        if world["chain"] != expected_chain:
+            raise ValueError("ledger chain must match the randomized debug/deploy routes")
+    else:
+        if world["chain"] != CHAIN:
+            raise ValueError("ledger chain must exactly match the staging API sequence")
+        if route_files is not None:
+            raise ValueError("route_files requires a routes map")
 
     zone = world.get("world_zone") or DEFAULT_ZONE
     if base_zone is not None and zone != base_zone:
@@ -406,6 +548,19 @@ def world_files(world: dict) -> dict[str, str]:
             CREATED=created, VERSION=version,
         ),
     }
+    routes = world.get("routes")
+    if routes:
+        route_files = world.get("route_files") or {}
+        remapped = {}
+        for rel, content in files.items():
+            if rel == "ledger.json":
+                remapped[rel] = content
+                continue
+            logical = ROUTE_FILE_KEYS.get(rel)
+            if logical:
+                rel = route_files[logical]
+            remapped[rel] = apply_routes(content, routes)
+        files = remapped
     return files
 
 

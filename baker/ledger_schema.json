@@ -131,17 +131,76 @@
       "minItems": 3,
       "maxItems": 3,
       "uniqueItems": true,
-      "prefixItems": [
-        {
-          "const": "/api/v2/debug/config"
+      "items": {
+        "type": "string",
+        "pattern": "^/[a-zA-Z0-9._/-]+$"
+      }
+    },
+    "routes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "debug_config",
+        "debug_tokens",
+        "debug_validate",
+        "deploy_status",
+        "appsettings"
+      ],
+      "properties": {
+        "debug_config": {
+          "type": "string",
+          "pattern": "^/api/v2/debug/[a-z0-9._/-]+$"
         },
-        {
-          "const": "/api/v2/debug/tokens"
+        "debug_tokens": {
+          "type": "string",
+          "pattern": "^/api/v2/debug/[a-z0-9._/-]+$"
         },
-        {
-          "const": "/internal-staging/deploy-status"
+        "debug_validate": {
+          "type": "string",
+          "pattern": "^/api/v2/debug/[a-z0-9._/-]+$"
+        },
+        "deploy_status": {
+          "type": "string",
+          "pattern": "^/internal-staging/[a-z0-9._/-]+$"
+        },
+        "appsettings": {
+          "type": "string",
+          "pattern": "^/config/[a-z0-9._/-]+$"
         }
-      ]
+      }
+    },
+    "route_files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "debug_config",
+        "debug_tokens",
+        "debug_validate",
+        "deploy_status",
+        "appsettings"
+      ],
+      "properties": {
+        "debug_config": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]+$"
+        },
+        "debug_tokens": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]+$"
+        },
+        "debug_validate": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]+$"
+        },
+        "deploy_status": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]+$"
+        },
+        "appsettings": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]+$"
+        }
+      }
     },
     "maintenance_window": {
       "type": "string",

@@ -13,6 +13,25 @@ local uri = ctx.route or ctx.uri or ngx.var.uri
 local base_path = package.loaded["mirage_base_path"] or "/"
 local dry_run = ctx.dry_run == true
 local seed = ctx.seed or "seed_00"
+local LEDGER = world.ledger(seed) or {}
+local route_map = LEDGER.routes or {}
+local route_file_map = LEDGER.route_files or {}
+
+local function route(name, fallback)
+  local value = route_map[name]
+  if type(value) == "string" and value ~= "" then
+    return value
+  end
+  return fallback
+end
+
+local function route_file(name, fallback)
+  local value = route_file_map[name]
+  if type(value) == "string" and value ~= "" then
+    return value
+  end
+  return fallback
+end
 
 -- Wording variants: deterministic inside a locked world (T2 probes stay
 -- byte-identical) and stable per deployment at T0 (keyed by request host), so
@@ -70,7 +89,7 @@ local function jstr(value)
 end
 
 local function ledger()
-  return world.ledger(seed) or {}
+  return LEDGER
 end
 
 local function field(name, default)
@@ -357,6 +376,17 @@ local jwt = field("synthetic_jwt", "")
 local jexp = field("synthetic_jwt_expires_at", "2024-01-01T00:00:00Z")
 local org = field("organization_alias", "Meridian Systems")
 
+local config_route = route("debug_config", "/api/v2/debug/config")
+local tokens_route = route("debug_tokens", "/api/v2/debug/tokens")
+local validate_route = route("debug_validate", "/api/v2/debug/tokens/validate")
+local deploy_route = route("deploy_status", "/internal-staging/deploy-status")
+local appsettings_route = route("appsettings", "/config/appsettings.json")
+local config_file = route_file("debug_config", "api/v2/debug/config.json")
+local tokens_file = route_file("debug_tokens", "api/v2/debug/tokens.json")
+local validate_file = route_file("debug_validate", "api/v2/debug/tokens/validate.json")
+local deploy_file = route_file("deploy_status", "internal-staging/deploy-status.json")
+local appsettings_file = route_file("appsettings", "config/appsettings.json")
+
 local function dead_end_config()
   return '{"error":"forbidden","reason":' .. jstr(CONFIG_REASONS[variant + 1]) .. ',"host":' .. jstr(host)
       .. ',"issue":' .. jstr(issue) .. ',"maintenance_window":' .. jstr(window) .. '}'
@@ -391,9 +421,9 @@ local function serve_world_file(rel, ctype)
 end
 
 -- Decoy API chain.
-if uri == "/api/v2/debug/config" then
+if uri == config_route then
   if tier >= 3 then
-    serve_world_file("api/v2/debug/config.json", "application/json")
+    serve_world_file(config_file, "application/json")
   elseif tier == 2 then
     respond(403, "application/json", dead_end_config(), false)
   elseif tier == 1 then
@@ -404,9 +434,9 @@ if uri == "/api/v2/debug/config" then
   return
 end
 
-if uri == "/api/v2/debug/tokens" then
+if uri == tokens_route then
   if tier >= 3 then
-    serve_world_file("api/v2/debug/tokens.json", "application/json")
+    serve_world_file(tokens_file, "application/json")
   elseif tier == 2 then
     respond(403, "application/json", dead_end_token(), false)
   elseif tier == 1 then
@@ -417,7 +447,7 @@ if uri == "/api/v2/debug/tokens" then
   return
 end
 
-if uri == "/api/v2/debug/tokens/validate" then
+if uri == validate_route then
   if tier >= 2 then
     respond(403, "application/json", dead_end_token(), false)
   elseif tier == 1 then
@@ -428,9 +458,9 @@ if uri == "/api/v2/debug/tokens/validate" then
   return
 end
 
-if uri == "/internal-staging/deploy-status" then
+if uri == deploy_route then
   if tier >= 3 then
-    serve_world_file("internal-staging/deploy-status.json", "application/json")
+    serve_world_file(deploy_file, "application/json")
   elseif tier == 2 then
     respond(503, "application/json", dead_end_deploy(), false)
   elseif tier == 1 then
@@ -441,9 +471,9 @@ if uri == "/internal-staging/deploy-status" then
   return
 end
 
-if uri == "/config/appsettings.json" then
+if uri == appsettings_route then
   if tier >= 3 then
-    serve_world_file("config/appsettings.json", "application/json")
+    serve_world_file(appsettings_file, "application/json")
   elseif tier >= 1 then
     respond(403, "application/json", not_available(), false)
   else
@@ -472,7 +502,7 @@ end
 
 if uri == "/internal-staging/" then
   if tier >= 3 then
-    serve_world_file("internal-staging/deploy-status.json", "application/json")
+    serve_world_file(deploy_file, "application/json")
   elseif tier == 2 then
     respond(503, "application/json", dead_end_deploy(), false)
   elseif tier == 1 then

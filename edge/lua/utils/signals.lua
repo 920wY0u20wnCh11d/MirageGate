@@ -118,7 +118,9 @@ end
 
 local function probe_path(uri)
   return uri:find("validate", 1, true)
+      or uri:find("verify", 1, true)
       or uri:find("consistency", 1, true)
+      or (is_decoy(uri) and uri:find("check", 1, true))
       or uri:find("manifest.json", 1, true)
       or uri:find("ledger.json", 1, true)
 end

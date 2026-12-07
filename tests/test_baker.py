@@ -235,6 +235,92 @@ class WorldRealismTests(unittest.TestCase):
                 bake.load_world_config(path)
 
 
+class RouteRandomizationTests(unittest.TestCase):
+    """Optional per-seed route leaf randomization and edge route maps."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.out = Path(cls.tmp.name) / "worlds"
+        cls.config = {
+            "domain": "example.com",
+            "organization": "Acme Corp",
+            "route_randomization": True,
+        }
+        cls.worlds = bake.generate(
+            cls.out, 3, "deterministic", Path("/nonexistent"), None, True, cls.config
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def test_route_maps_are_complete_unique_and_valid(self) -> None:
+        schema = bake.load_schema()
+        for world in self.worlds:
+            bake.validate_world(world, schema, base_zone="example.com")
+            routes = world["routes"]
+            files = world["route_files"]
+            self.assertEqual(set(routes), set(bake.ROUTE_POOLS))
+            self.assertEqual(set(files), set(bake.ROUTE_POOLS))
+            self.assertEqual(len(set(routes.values())), len(routes))
+            self.assertEqual(world["chain"], [
+                routes["debug_config"],
+                routes["debug_tokens"],
+                routes["deploy_status"],
+            ])
+            disk = json.loads((self.out / world["world_id"] / "ledger.json").read_text())
+            self.assertEqual(disk["routes"], routes)
+
+    def test_artifacts_and_links_follow_the_route_map(self) -> None:
+        for world in self.worlds:
+            seed_dir = self.out / world["world_id"]
+            routes = world["routes"]
+            files = world["route_files"]
+            for logical, rel in files.items():
+                self.assertTrue((seed_dir / rel).is_file(), f"{logical}: {rel}")
+            portal = (seed_dir / "index.html").read_text(encoding="utf-8")
+            for logical in ("debug_config", "debug_tokens", "deploy_status"):
+                self.assertIn(routes[logical], portal)
+            config = json.loads((seed_dir / files["debug_config"]).read_text(encoding="utf-8"))
+            self.assertEqual(config["debug"]["tokens_endpoint"], routes["debug_tokens"])
+            self.assertEqual(config["debug"]["deploy_status_endpoint"], routes["deploy_status"])
+            deploy = json.loads((seed_dir / files["deploy_status"]).read_text(encoding="utf-8"))
+            self.assertIn(routes["deploy_status"], deploy["next_action"])
+            # The issue filename is not a route map entry.
+            self.assertTrue((seed_dir / "api" / "v2" / "debug").is_dir())
+
+    def test_route_randomization_is_deterministic(self) -> None:
+        with tempfile.TemporaryDirectory() as other:
+            again = bake.generate(
+                Path(other), 3, "deterministic", Path("/nonexistent"), None, True, self.config
+            )
+        self.assertEqual(
+            [json.dumps(w, sort_keys=True) for w in self.worlds],
+            [json.dumps(w, sort_keys=True) for w in again],
+        )
+
+    def test_default_is_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as other:
+            worlds = bake.generate(
+                Path(other), 1, "deterministic", Path("/nonexistent"), None, True
+            )
+        self.assertNotIn("routes", worlds[0])
+        self.assertEqual(worlds[0]["chain"], bake.CHAIN)
+
+    def test_env_route_flag_is_parsed(self) -> None:
+        self.assertEqual(
+            bake.env_world_config({"WORLD_ROUTE_RANDOMIZATION": "true"}),
+            {"route_randomization": True},
+        )
+        self.assertEqual(
+            bake.env_world_config({"WORLD_ROUTE_RANDOMIZATION": "false"}),
+            {"route_randomization": False},
+        )
+        with self.assertRaises(ValueError):
+            bake.env_world_config({"WORLD_ROUTE_RANDOMIZATION": "sometimes"})
+
+
 class EnvWorldConfigTests(unittest.TestCase):
     """WORLD_DOMAIN / WORLD_ORGANIZATION (.env) defaults and precedence."""
 
