@@ -277,8 +277,12 @@ IP 黑洞掉。烘焙的、各世界專屬的頁面會在 T1+ 取代它們。設
  "session_id":"...","actor_key":"...","seed":"seed_02",
  "ip":"203.0.113.7","uri":"/api/v2/debug/tokens/validate",
  "method":"GET","ua":"python-requests/2.31","args":"","rotation_hint":true,
+ "own_tier":3,"ip_floor_used":false,
  "status":403,"ts":1796552891,"request_id":"..."}
 ```
+
+`own_tier` 是行為者憑自身訊號取得的層級（不含共享 IP 下限）；當有效層級超出
+它時 `ip_floor_used` 為 true（信賴度模型會對此類行為者扣分）。
 
 所有欄位在 XADD 之前會先於 Lua 中清洗（ANSI/OSC、控制字元、零寬/雙向字元、
 HTML 中繼字元、UTF-8 安全截斷），並在寫入 SQLite、webhook 或 OCSF 之前再次於
@@ -288,8 +292,9 @@ Go 中清洗（`netip.ParseAddr`、rune 邊界截斷、HTML 轉義）。
 
 - `iocs`：以 IP 為鍵的行為者紀錄，含層級、先前層級、首次/最近出現、是否活躍、
   種子、工作階段、訊號、URI、信賴度、輪替提示、首個層級、層級起始時間、累計
-  訊號計數與最近一次升級觸發。資料列會在最後一次出現後滿一個 IOC TTL（24 小時）
-  時被**刪除**。
+  訊號計數、最近一次升級觸發，以及證據計數器（`event_count`、`max_score`、
+  `max_independent`、`own_tier`、最近請求的分數與獨立訊號數）。資料列會在最後
+  一次出現後滿一個 IOC TTL（24 小時）時被**刪除**。
 - `ioc_events`：僅追加的逐請求證據（IP、請求 ID、時間戳、層級轉移、分數、
   獨立訊號、回合、URI、方法、UA、行為者、工作階段與種子），保留 30 天，
   **且上限為 100 萬列**，使掃描洪泛無法讓資料庫無限成長。
@@ -312,12 +317,32 @@ Webhook worker 會在 10 分鐘後回收停滯的 `sending` 資料列，以指�
 `class_uid 2004`、`category_uid 2`、`type_uid 200401`、
 `activity_id 1`、嚴重度 Informational/Low/Medium/High、`metadata.version
 "1.10.0"`、**穩定的** `finding_info.uid`（IP+層級的 UUIDv5，使重複發出可關聯
-到同一筆發現）、與層級相符的 `confidence_id`（T1 Low、T2 Medium、T3/T4 High）、
+到同一筆發現）、由證據信賴度帶衍生的 `confidence_id`（Low/Medium/High，而非
+按層級固定）、
 毫秒時間戳、`src_endpoint.ip`、帶 `type_id` 的可觀測項（2 IP Address、
 6 URL String），以及含層級、先前層級、分數、獨立訊號計數、回合、訊號、累計
-訊號計數、種子、工作階段、行為者、請求 ID 與輪替提示的 `unmapped` 區塊。
-Vector 會驗證 `class_uid == 2004`、解析 JSON、加入 `ingested_at`，並寫入
-console sink 及任何已啟用的磁碟緩衝 sink。
+訊號計數、種子、工作階段、行為者、請求 ID、輪替提示與信賴度欄位
+（`confidence`、`confidence_band`、`request_confidence`、
+`confidence_factors`、`confidence_method`）的 `unmapped` 區塊。Vector 會
+驗證 `class_uid == 2004`、解析 JSON、加入 `ingested_at`，並寫入 console
+sink 及任何已啟用的磁碟緩衝 sink。
+
+### 信賴度模型
+
+從已存證據推導兩個可解釋的數值（`internal/confidence`，方法
+`heuristic_v1`）：
+
+- **請求信賴度**（0–99）：僅評估單一請求，來自其獨立訊號數、超出該廣度的
+  權重和，以及決定性訊號（`exploit_attempt` +30、`pivot_attempt` +35、
+  `trap_probe` +15）。
+- **行為者信賴度**（0–99）：累加層級基數、證據廣度（不同訊號類別數）、單一
+  請求最高分數、持續性（事件數的 `log2`）、任一時刻出現過的決定性訊號、
+  canary 重複，再減去 **IP 下限懲罰**（層級超出行為者自身訊號時 −25）與
+  **陳舊衰減**（閒置每小時 −1，最多 −20）。
+
+各因子之和等於最終值（飽和時帶有明確的 `clamp` 因子），因此每個數字都可
+解釋、可測試。信賴度在 Pull API/STIX 讀取時重算（閒置行為者會衰減），在
+OCSF/webhook 時依事件計算。分段：`< 35` low、`< 70` medium，其餘 high。
 
 ---
 

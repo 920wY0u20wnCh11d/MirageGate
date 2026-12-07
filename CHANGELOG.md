@@ -7,6 +7,22 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Evidence-based confidence (`heuristic_v1`)**: `confidence` is no longer a
+  fixed tier relabelling. The Pull API/STIX/OCSF/webhook surface now carries
+  an explainable 0–99 score computed from evidence: evidence breadth (distinct
+  signal classes), best single-request score, persistence (`log2` of event
+  count), decisive signals (exploit/pivot saw anywhere), canary repetition,
+  minus an IP-floor penalty (tier inherited from a shared address, not earned
+  by the actor) and staleness decay (idle hours). `confidence_factors` sums
+  to `confidence`; `confidence_band` (`low`/`medium`/`high`) drives OCSF
+  `confidence_id`; `request_confidence` scores the latest request only; a
+  normalized `evidence` block exposes `event_count`, `max_score`,
+  `max_independent`, `distinct_signal_classes`, `ip_floor_only` and
+  `last_event_age_s`. The edge now sends `own_tier`/`ip_floor_used` (own tier
+  tracked separately from the shared IP floor), the store gains evidence
+  columns, and the API recomputes confidence at read time so idle actors
+  decay. New `internal/confidence` package with unit tests; E2E asserts the
+  bands; docs (EN/zh-CN/zh-TW) and the OCSF confidence_id mapping updated.
 - **Simplified and Traditional Chinese editions of the documentation**:
   `SECURITY.zh-CN.md`/`.zh-TW.md`, `docs/{OPERATIONS,ARCHITECTURE,DECISIONS,TESTING,HISTORY}.zh-CN.md`/`.zh-TW.md`
   and `siem-rules/README.zh-CN.md`/`.zh-TW.md`, mirroring the English documents

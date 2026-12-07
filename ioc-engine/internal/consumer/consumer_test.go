@@ -29,9 +29,3 @@ func TestPlanWebhooks(t *testing.T) {
 		}
 	}
 }
-
-func TestConfidence(t *testing.T) {
-	if confidence("T0") != 10 || confidence("T2") != 50 || confidence("T4") != 95 {
-		t.Fatal("unexpected confidence mapping")
-	}
-}

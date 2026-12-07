@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"miragegate/ioc-engine/internal/confidence"
 	"miragegate/ioc-engine/internal/ocsf"
 	"miragegate/ioc-engine/internal/sanitize"
 	"miragegate/ioc-engine/internal/store"
@@ -39,9 +41,12 @@ type Event struct {
 	UA           string `json:"ua"`
 	Args         string `json:"args"`
 	RotationHint bool   `json:"rotation_hint"`
-	Status       int    `json:"status"`
-	TS           int64  `json:"ts"`
-	RequestID    string `json:"request_id"`
+	// OwnTier is the tier this actor would hold without the shared IP floor.
+	OwnTier     int    `json:"own_tier"`
+	IPFloorUsed bool   `json:"ip_floor_used"`
+	Status      int    `json:"status"`
+	TS          int64  `json:"ts"`
+	RequestID   string `json:"request_id"`
 }
 
 type Service struct {
@@ -261,6 +266,36 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		signalCounts[name]++
 	}
 
+	// Evidence accumulation: counters only ever grow (with the IOC row's
+	// lifetime), so confidence reflects the actor's whole observed history.
+	eventCount := 1
+	maxScore := ev.Score
+	maxIndependent := ev.Independent
+	ownTier := ev.OwnTier
+	if found {
+		eventCount = prev.EventCount + 1
+		if prev.MaxScore > maxScore {
+			maxScore = prev.MaxScore
+		}
+		if prev.MaxIndependent > maxIndependent {
+			maxIndependent = prev.MaxIndependent
+		}
+		if prev.OwnTier > ownTier {
+			ownTier = prev.OwnTier
+		}
+	}
+	actorConfidence := confidence.Actor(confidence.Input{
+		Tier:           effective,
+		SignalCounts:   signalCounts,
+		MaxScore:       maxScore,
+		MaxIndependent: maxIndependent,
+		EventCount:     eventCount,
+		OwnTier:        ownTier,
+		LastSeen:       now,
+		Now:            now,
+	})
+	requestConfidence := confidence.Request(ev.Score, ev.Independent, ev.Signals)
+
 	firstTier := effective
 	var tierSince *time.Time
 	var lastEscalation *store.Escalation
@@ -294,23 +329,29 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 	}
 
 	ioc := store.IOC{
-		IP:             ip,
-		ActorKey:       sanitize.CleanSessionID(ev.ActorKey),
-		Tier:           effective,
-		PreviousTier:   prevTier,
-		FirstSeen:      firstSeen,
-		LastSeen:       now,
-		Active:         rank >= 3,
-		Seed:           sanitize.CleanText(ev.Seed, 32),
-		SessionID:      sanitize.CleanSessionID(ev.SessionID),
-		Signals:        sanitize.CleanText(ev.Signals, 128),
-		URI:            sanitize.CleanText(ev.URI, 256),
-		Confidence:     confidence(effective),
-		RotationHint:   ev.RotationHint || rank >= 2,
-		FirstTier:      firstTier,
-		TierSince:      tierSince,
-		SignalCounts:   signalCounts,
-		LastEscalation: lastEscalation,
+		IP:              ip,
+		ActorKey:        sanitize.CleanSessionID(ev.ActorKey),
+		Tier:            effective,
+		PreviousTier:    prevTier,
+		FirstSeen:       firstSeen,
+		LastSeen:        now,
+		Active:          rank >= 3,
+		Seed:            sanitize.CleanText(ev.Seed, 32),
+		SessionID:       sanitize.CleanSessionID(ev.SessionID),
+		Signals:         sanitize.CleanText(ev.Signals, 128),
+		URI:             sanitize.CleanText(ev.URI, 256),
+		Confidence:      actorConfidence.Value,
+		EventCount:      eventCount,
+		MaxScore:        maxScore,
+		MaxIndependent:  maxIndependent,
+		OwnTier:         ownTier,
+		LastScore:       ev.Score,
+		LastIndependent: ev.Independent,
+		RotationHint:    ev.RotationHint || rank >= 2,
+		FirstTier:       firstTier,
+		TierSince:       tierSince,
+		SignalCounts:    signalCounts,
+		LastEscalation:  lastEscalation,
 	}
 	if err := s.Store.UpsertIOC(ctx, ioc); err != nil {
 		return fmt.Errorf("upsert ioc: %w", err)
@@ -350,20 +391,23 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			s.logf("finding dedupe failed: %v", err)
 		} else if first {
 			if _, err := s.Writer.Emit(ocsf.Finding{
-				IP:           ip,
-				Tier:         effective,
-				PreviousTier: prevTier,
-				URI:          ioc.URI,
-				ActorKey:     ioc.ActorKey,
-				SessionID:    ioc.SessionID,
-				Seed:         ioc.Seed,
-				Signals:      ioc.Signals,
-				SignalCounts: ioc.SignalCounts,
-				Score:        ev.Score,
-				Independent:  ev.Independent,
-				Turns:        ev.Turns,
-				RequestID:    ev.RequestID,
-				RotationHint: ioc.RotationHint,
+				IP:                ip,
+				Tier:              effective,
+				PreviousTier:      prevTier,
+				URI:               ioc.URI,
+				ActorKey:          ioc.ActorKey,
+				SessionID:         ioc.SessionID,
+				Seed:              ioc.Seed,
+				Signals:           ioc.Signals,
+				SignalCounts:      ioc.SignalCounts,
+				Score:             ev.Score,
+				Independent:       ev.Independent,
+				Turns:             ev.Turns,
+				RequestID:         ev.RequestID,
+				RotationHint:      ioc.RotationHint,
+				Confidence:        actorConfidence.Value,
+				ConfidenceBand:    actorConfidence.Band,
+				RequestConfidence: requestConfidence,
 			}); err != nil {
 				s.logf("ocsf emit failed: %v", err)
 			}
@@ -382,21 +426,24 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			}
 		}
 		payload := webhook.Payload{
-			Event:        "miragegate.state_transition",
-			IP:           ip,
-			Tier:         effective,
-			PreviousTier: prevTier,
-			SessionID:    ioc.SessionID,
-			Seed:         ioc.Seed,
-			URI:          ioc.URI,
-			Signals:      ioc.Signals,
-			SignalCounts: ioc.SignalCounts,
-			Score:        ev.Score,
-			Independent:  ev.Independent,
-			Turns:        ev.Turns,
-			RequestID:    ev.RequestID,
-			RotationHint: ioc.RotationHint,
-			Timestamp:    now.Unix(),
+			Event:             "miragegate.state_transition",
+			IP:                ip,
+			Tier:              effective,
+			PreviousTier:      prevTier,
+			SessionID:         ioc.SessionID,
+			Seed:              ioc.Seed,
+			URI:               ioc.URI,
+			Signals:           ioc.Signals,
+			SignalCounts:      ioc.SignalCounts,
+			Score:             ev.Score,
+			Independent:       ev.Independent,
+			Turns:             ev.Turns,
+			RequestID:         ev.RequestID,
+			RotationHint:      ioc.RotationHint,
+			Confidence:        actorConfidence.Value,
+			ConfidenceBand:    actorConfidence.Band,
+			RequestConfidence: requestConfidence,
+			Timestamp:         now.Unix(),
 		}
 		body, err := json.Marshal(payload)
 		if err != nil {
@@ -454,19 +501,4 @@ func splitSignals(raw string) []string {
 		out = append(out, name)
 	}
 	return out
-}
-
-func confidence(tier string) int {
-	switch tier {
-	case "T4":
-		return 95
-	case "T3":
-		return 75
-	case "T2":
-		return 50
-	case "T1":
-		return 30
-	default:
-		return 10
-	}
 }

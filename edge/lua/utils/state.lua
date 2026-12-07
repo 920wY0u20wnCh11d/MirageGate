@@ -76,11 +76,13 @@ function _M.hydrate(actor_key, ttl)
     seed = decoded.seed,
     turns = tonumber(decoded.turns) or 0,
     probes = tonumber(decoded.probes) or 0,
+    own_tier = tonumber(decoded.own_tier) or 0,
     first_seen = tonumber(decoded.first_seen) or ngx.time(),
   }
   raise(cache, "tier:" .. actor_key, state.tier, ttl)
   raise(cache, "turns:" .. actor_key, state.turns, ttl)
   raise(cache, "probes:" .. actor_key, state.probes, ttl)
+  raise(cache, "owntier:" .. actor_key, state.own_tier, ttl)
   keep(cache, "first_seen:" .. actor_key, state.first_seen, ttl)
   if type(state.seed) == "string" and state.seed ~= "" then
     keep(cache, "seed:" .. actor_key, state.seed, ttl)

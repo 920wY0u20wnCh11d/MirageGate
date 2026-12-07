@@ -201,3 +201,85 @@ func TestMethodNotAllowed(t *testing.T) {
 		t.Fatalf("expected 405, got %d", rr.Code)
 	}
 }
+
+func TestIOCConfidenceFields(t *testing.T) {
+	s, st := newTestServer(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := st.UpsertIOC(context.Background(), store.IOC{
+		IP: "198.51.100.9", Tier: "T4", FirstSeen: now.Add(-time.Hour), LastSeen: now,
+		Active: true, Signals: "canary,exploit_attempt",
+		SignalCounts: map[string]int{"canary": 12, "tooling": 40, "exploit_attempt": 1},
+		EventCount:   50, MaxScore: 8, MaxIndependent: 3, OwnTier: 3,
+		LastScore: 8, LastIndependent: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rr := do(s.Routes(), http.MethodGet, "/api/v1/iocs?min_tier=T3", "token")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status: %d %s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		Count int `json:"count"`
+		IOCs  []struct {
+			IP                string         `json:"ip"`
+			Confidence        int            `json:"confidence"`
+			ConfidenceBand    string         `json:"confidence_band"`
+			ConfidenceMethod  string         `json:"confidence_method"`
+			ConfidenceFactors map[string]int `json:"confidence_factors"`
+			RequestConfidence int            `json:"request_confidence"`
+			Evidence          *struct {
+				EventCount            int  `json:"event_count"`
+				MaxScore              int  `json:"max_score"`
+				DistinctSignalClasses int  `json:"distinct_signal_classes"`
+				IPFloorOnly           bool `json:"ip_floor_only"`
+			} `json:"evidence"`
+		} `json:"iocs"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Count < 1 {
+		t.Fatalf("count: %d", body.Count)
+	}
+	var ioc *struct {
+		IP                string         `json:"ip"`
+		Confidence        int            `json:"confidence"`
+		ConfidenceBand    string         `json:"confidence_band"`
+		ConfidenceMethod  string         `json:"confidence_method"`
+		ConfidenceFactors map[string]int `json:"confidence_factors"`
+		RequestConfidence int            `json:"request_confidence"`
+		Evidence          *struct {
+			EventCount            int  `json:"event_count"`
+			MaxScore              int  `json:"max_score"`
+			DistinctSignalClasses int  `json:"distinct_signal_classes"`
+			IPFloorOnly           bool `json:"ip_floor_only"`
+		} `json:"evidence"`
+	}
+	for idx := range body.IOCs {
+		if body.IOCs[idx].IP == "198.51.100.9" {
+			ioc = &body.IOCs[idx]
+		}
+	}
+	if ioc == nil {
+		t.Fatalf("seed IP missing from response: %s", rr.Body.String())
+	}
+	if ioc.ConfidenceBand != "high" || ioc.ConfidenceMethod != "heuristic_v1" {
+		t.Fatalf("confidence metadata: %#v", ioc)
+	}
+	if ioc.RequestConfidence <= 0 {
+		t.Fatalf("request_confidence: %d", ioc.RequestConfidence)
+	}
+	if ioc.Evidence == nil || ioc.Evidence.EventCount != 50 || ioc.Evidence.MaxScore != 8 {
+		t.Fatalf("evidence: %#v", ioc.Evidence)
+	}
+	if ioc.Evidence.DistinctSignalClasses != 3 {
+		t.Fatalf("distinct classes: %#v", ioc.Evidence)
+	}
+	total := 0
+	for _, v := range ioc.ConfidenceFactors {
+		total += v
+	}
+	if total != ioc.Confidence {
+		t.Fatalf("factors %v sum %d != confidence %d", ioc.ConfidenceFactors, total, ioc.Confidence)
+	}
+}

@@ -18,7 +18,7 @@
 | `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 语法；信号、IP/CIDR/XFF、清洗、措辞变体 |
 | `make test-vector` | Docker | `configs/vector.yaml` 可验证 |
 | `make test-edge` | Docker | 用真实配置与证书执行 OpenResty `-t` |
-| `make e2e` | Docker、堆栈 | 28 项容器检查（T0–T4、feeds、webhook、OCSF、fail-open、指纹） |
+| `make e2e` | Docker、堆栈 | 29 项容器检查（T0–T4、feeds、webhook、OCSF、fail-open、指纹） |
 | `make e2e-base-path` | Docker、堆栈 | 15 项完整能力 `base_path` 模式检查 |
 | `make verify-isolation` | 运行中的堆栈 | 25 项运行时边界/ACL 检查 |
 | `make benchmark` | 运行中的堆栈 | 内存上限、edge/API 延迟、代理回合成本 |
@@ -41,6 +41,8 @@
 - Webhook：HMAC 签名/验证、拒绝重定向、拨号期 SSRF 检查（含 DNS 解析到
   loopback）、重试/退避/死信、`max_retries: 0`。
 - 配置：默认值、校验、重试/`base_path` 边界情况。
+- 置信度：分段阈值、证据广度/深度/持续性、IP 下限惩罚、陈旧衰减、请求评分、
+  饱和裁剪，以及“各因子之和等于最终值”的不变量。
 
 ### Python
 
@@ -64,7 +66,9 @@
 死路；重启 + 并发探测保持层级/世界；T3 链 + 泥沼；凭据尝试时 T4 静默丢弃；
 EDL/STIX 激活；HMAC webhook；经 Vector 的 OCSF；Valkey fail-open；以及指纹
 不变量（无 `Server` 头、无 nginx/产品标记、无 cookie 的绝对可缓存
-robots/sitemap、无合成泥沼注释）。
+robots/sitemap、无合成泥沼注释）；以及基于证据的置信度带（T0 low、T1 非
+high、T3 medium/high 且证据已累计、T4 high 且层级为自身获得、webhook 载荷
+携带置信度）。
 
 ### 基础路径 E2E（`make e2e-base-path`，`base_path: /staging`）
 
@@ -94,7 +98,7 @@ Valkey ACL 最小权限拒绝、未认证访问被拒、API 仅 loopback、Valke
 | Python unittest | PASS — 44 项测试 |
 | Lua 语法 + 单元 | PASS — 78 条断言 |
 | `make test-edge`、Vector validate、compose config | PASS |
-| `make e2e` | PASS — **28/28** |
+| `make e2e` | PASS — **29/29** |
 | `make verify-isolation` | PASS — **25/25** |
 | `make e2e-base-path` | PASS — **15/15** |
 | `make benchmark` | PASS — 总 **135.9 MiB**；edge `/` p50 1.6 ms / p95 3.4 ms；API p95 1.7 ms |

@@ -12,6 +12,11 @@ MirageGate 行为者层级来富化生产 WAF/认证事件。
 Elastic/OpenSearch、Azure Sentinel、Chronicle 或 OTLP）。Vector 校验
 `class_uid == 2004` 并添加 `ingested_at` / `event_source`。
 
+`finding_info.confidence_id` 由基于证据的置信度带（Low/Medium/High）派生，
+而非仅按层级；数值 `confidence`、`confidence_band`、`request_confidence`
+与 `confidence_factors` 位于 `unmapped`，因此关联规则可按证据强度分级
+（例如自动封锁高置信度 T3/T4，低/中置信度进入人工复核）。
+
 ## 2. 向 SIEM 发布 EDL
 
 用 bearer 令牌轮询 Pull API：
@@ -64,8 +69,9 @@ CommonSecurityLog
 
 ## 4. 响应剧本
 
-1. 确认行为者 IP 不是授权扫描器或 NAT 对端。
-2. 检查 EDL/STIX 记录中的层级、种子与会话信号。
+1. 确认行为者 IP 不是授权扫描器或 NAT 对端（`ip_floor_only` 证据标志表示
+   层级继承自共享地址）。
+2. 检查 EDL/STIX 记录中的层级、置信度带、种子与会话信号。
 3. 把该 IP 保留在 EDL 中并在 WAF/edge 封锁。
 4. 若行为者表现出 T2 感知（轮换提示），轮换影子世界池。
 5. 为事件记录保留 OCSF 发现与 webhook 载荷；不要存储未经已应用清洗的原始

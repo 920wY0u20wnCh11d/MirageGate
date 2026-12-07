@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"miragegate/ioc-engine/internal/confidence"
 	"miragegate/ioc-engine/internal/store"
 )
 
@@ -20,7 +21,7 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	svc := &Service{Store: st, Now: func() time.Time { return now }}
 
 	if err := svc.Handle(context.Background(), Event{
-		IP: "203.0.113.7", Tier: "T1", Score: 2, Independent: 2,
+		IP: "203.0.113.7", Tier: "T1", Score: 2, Independent: 2, OwnTier: 1,
 		Signals: "tooling,canary", Turns: 1, URI: "/robots.txt",
 		Method: "GET", UA: "curl/7.88.1", RequestID: "req-1", TS: now.Unix(),
 	}); err != nil {
@@ -28,7 +29,7 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	if err := svc.Handle(context.Background(), Event{
-		IP: "203.0.113.7", Tier: "T3", Score: 7, Independent: 3,
+		IP: "203.0.113.7", Tier: "T3", Score: 7, Independent: 3, OwnTier: 3,
 		Signals: "tooling,cadence,trap_probe", Turns: 12, URI: "/api/v2/debug/config",
 		Method: "OPTIONS", UA: "curl/7.88.1", RequestID: "req-2", TS: now.Unix(),
 	}); err != nil {
@@ -50,6 +51,18 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	}
 	if got.LastEscalation.RequestID != "req-2" || got.LastEscalation.Turns != 12 {
 		t.Fatalf("escalation evidence: %#v", got.LastEscalation)
+	}
+	if got.EventCount != 2 || got.MaxScore != 7 || got.MaxIndependent != 3 {
+		t.Fatalf("accumulated evidence: %#v", got)
+	}
+	if got.LastScore != 7 || got.LastIndependent != 3 {
+		t.Fatalf("latest request evidence: %#v", got)
+	}
+	if got.Confidence <= 0 || got.Confidence > 99 {
+		t.Fatalf("confidence out of range: %d", got.Confidence)
+	}
+	if confidence.TierRank(got.Tier) > got.OwnTier {
+		t.Fatalf("own_tier %d should cover earned tier %q", got.OwnTier, got.Tier)
 	}
 	events, err := st.IOCEvents(context.Background(), "203.0.113.7", 10)
 	if err != nil || len(events) != 2 {

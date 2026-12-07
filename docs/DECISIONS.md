@@ -117,9 +117,11 @@ Persistence example: `deploy/miragegate-firewall.service`.
 ## 9. OCSF, STIX and EDL
 
 - OCSF v1.10.0 Detection Finding, `class_uid 2004`, `type_uid 200401`,
-  severity T1 Informational → T4 High, `confidence_id` per tier, stable
-  `finding_info.uid` (UUIDv5 of IP+tier), ms timestamps, observables with
-  `type_id`, and an `unmapped` evidence block.
+  severity T1 Informational → T4 High, `confidence_id` derived from the
+  evidence-based confidence band (§15), stable `finding_info.uid` (UUIDv5 of
+  IP+tier), ms timestamps, observables with `type_id`, and an `unmapped`
+  evidence block including `confidence`, `confidence_band`,
+  `request_confidence`, `confidence_factors` and `confidence_method`.
 - Dedup is a persisted **sliding** per-(IP,tier) window (no clock-hour
   buckets, which double-emitted across boundaries) plus a bounded in-process
   10-min window.
@@ -189,3 +191,38 @@ match the decoy hostname.
   receiver); production ships empty targets.
 - `base_path`, world zone/branding and the fingerprint hardening were added
   after the initial implementation (see [HISTORY.md](HISTORY.md)).
+
+## 15. Evidence-based confidence (heuristic_v1)
+
+The original numeric `confidence` was a fixed relabelling of the tier
+(T1 30, T2 50, T3 75, T4 95): it never incorporated `score`, independent
+signals or history, so a T4 reached by a single exploit probe and a T4 reached
+by hundreds of canary probes looked identical. Confidence now measures
+evidence:
+
+- **Request confidence** (0–99, latest request only): 5 × independent
+  signals (max 25) + 2 × (score − independent) (max 22) + 30 for
+  `exploit_attempt` + 35 for `pivot_attempt` + 15 for `trap_probe`.
+- **Actor confidence** (0–99, recomputed at read time): tier base
+  (T1 15 / T2 25 / T3 40 / T4 50) + 4 × (distinct signal classes − 1)
+  (max 20) + 2 × best single-request score (max 24) + 3 × log2(1 + event
+  count) (max 18) + 15/20 for exploit/pivot ever seen (max 20) + 5 for
+  repeated canaries − 25 when the tier was inherited from the IP floor rather
+  than earned by this actor − 1 per idle hour (max 20). Factors sum to the
+  value (with an explicit `clamp` factor at saturation), and
+  `internal/confidence` owns the formula with unit tests.
+- **Bands**: `< 35` low, `< 70` medium, else high. OCSF `confidence_id` uses
+  the band; the API exposes the numeric value, band, method, factors and a
+  normalized `evidence` block; webhooks carry `confidence`/`confidence_band`/
+  `request_confidence`. E2E asserts the bands (T0 low, T3 medium/high, T4
+  high, IP-floor-only ≤ 60).
+- The model is explicitly heuristic, not a calibrated probability; `method:
+  heuristic_v1` makes that machine-readable so weights can evolve without
+  silently changing consumer semantics. The edge sends `own_tier` (tier
+  earned without the shared IP floor) so the floor penalty is real, not
+  inferred.
+- Rows written before the evidence columns existed (`event_count == 0`) have
+  **unknown provenance**: they are not floor-penalized on a guess, but they
+  also miss persistence/decisive bonuses until new events refresh them, so
+  migrated T4 rows land in the medium/high band rather than the top of the
+  scale.

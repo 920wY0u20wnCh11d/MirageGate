@@ -12,6 +12,11 @@ MirageGate 行為者層級來富化生產 WAF/驗證事件。
 Elastic/OpenSearch、Azure Sentinel、Chronicle 或 OTLP）。Vector 驗證
 `class_uid == 2004` 並加入 `ingested_at` / `event_source`。
 
+`finding_info.confidence_id` 由基於證據的信賴度帶（Low/Medium/High）衍生，
+而非僅按層級；數值 `confidence`、`confidence_band`、`request_confidence`
+與 `confidence_factors` 位於 `unmapped`，因此關聯規則可按證據強度分級
+（例如自動封鎖高信賴度 T3/T4，低/中信賴度進入人工複核）。
+
 ## 2. 向 SIEM 發布 EDL
 
 用 bearer 權杖輪詢 Pull API：
@@ -64,8 +69,9 @@ principal 於 5 分鐘內出現 `miragegate.tier` 為 T2+ 時告警。
 
 ## 4. 回應劇本
 
-1. 確認行為者 IP 不是授權掃描器或 NAT 對端。
-2. 檢查 EDL/STIX 記錄中的層級、種子與工作階段訊號。
+1. 確認行為者 IP 不是授權掃描器或 NAT 對端（`ip_floor_only` 證據旗標表示
+   層級繼承自共享位址）。
+2. 檢查 EDL/STIX 記錄中的層級、信賴度帶、種子與工作階段訊號。
 3. 將該 IP 保留在 EDL 中並在 WAF/edge 封鎖。
 4. 若行為者表現出 T2 感知（輪換提示），輪換影子世界池。
 5. 為事件記錄保留 OCSF 發現與 webhook 載荷；不要儲存未經已套用清洗的原始

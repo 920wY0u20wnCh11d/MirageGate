@@ -38,7 +38,11 @@ type Payload struct {
 	Turns        int            `json:"turns,omitempty"`
 	RequestID    string         `json:"request_id,omitempty"`
 	RotationHint bool           `json:"rotation_hint"`
-	Timestamp    int64          `json:"timestamp"`
+	// Evidence-based confidence (0-99); Band is low/medium/high.
+	Confidence        int    `json:"confidence"`
+	ConfidenceBand    string `json:"confidence_band,omitempty"`
+	RequestConfidence int    `json:"request_confidence,omitempty"`
+	Timestamp         int64  `json:"timestamp"`
 }
 
 type Options struct {

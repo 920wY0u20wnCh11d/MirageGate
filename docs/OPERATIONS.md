@@ -350,7 +350,15 @@ JSON shape:
 {"count": 1, "iocs": [
   {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
    "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
-   "active": true, "seed": "seed_02", "confidence": 75, "rotation_hint": true,
+   "active": true, "seed": "seed_02", "confidence": 75,
+   "confidence_band": "high", "confidence_method": "heuristic_v1",
+   "request_confidence": 61,
+   "confidence_factors": {"tier_base": 40, "breadth": 16, "max_score": 14,
+     "persistence": 11, "decisive": 0, "repetition": 0, "penalty": -6},
+   "evidence": {"event_count": 12, "max_score": 7, "max_independent": 3,
+     "distinct_signal_classes": 5, "ip_floor_only": false,
+     "last_event_age_s": 180},
+   "rotation_hint": true,
    "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
    "last_escalation": {
@@ -366,6 +374,17 @@ JSON shape:
 `last_escalation` records the triggering request. `/events` returns the
 append-only evidence history, newest first.
 
+`confidence` (0–99) is now **evidence-derived**, not a fixed per-tier value:
+it combines tier base, evidence breadth (distinct signal classes), best
+single-request score, persistence, decisive signals and canary repetition,
+minus an IP-floor penalty and staleness decay. `confidence_factors` are the
+exact contributions and sum to `confidence`, so every score is explainable;
+`confidence_band` is `low`/`medium`/`high` (`< 35`, `< 70`, else high) and is
+what OCSF `confidence_id` uses. `request_confidence` scores only the latest
+request, and `evidence` summarizes the counters behind the actor score.
+Confidence is recomputed at read time, so idle actors decay; the tier never
+decreases. See ARCHITECTURE §Confidence model.
+
 ### Webhooks
 
 POSTed only on state transitions (first T3, T4 escalation) with per-IP/per-tier
@@ -377,6 +396,7 @@ persistence and dead-letter status.
  "tier": "T3", "previous_tier": "T2", "session_id": "...",
  "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
  "signals": "canary,cadence,tooling,trap_probe", "score": 7,
+ "confidence": 75, "confidence_band": "high", "request_confidence": 61,
  "rotation_hint": true, "timestamp": 1796552891}
 ```
 

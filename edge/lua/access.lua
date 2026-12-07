@@ -170,6 +170,10 @@ end
 local tier_local = num(cache:get("tier:" .. actor_key), 0)
 local ip_tier = num(cache:get("iptier:" .. ip), 0)
 local tier_prev = math.max(tier_local, ip_tier)
+-- Tier earned by this actor's own evidence, excluding the shared IP floor.
+-- It drives the confidence model's floor penalty (a NAT peer or a recycled
+-- address must not inherit another actor's certainty).
+local own_tier_prev = num(cache:get("owntier:" .. actor_key), 0)
 local turns = cache:incr("turns:" .. actor_key, 1, 0, TTL) or 1
 local probe_count = num(cache:get("probes:" .. actor_key), 0)
 
@@ -222,22 +226,23 @@ local signal = signals.detect({
 
 local score = signal.score or 0
 local independent = signal.independent or 0
-local candidate = tier_prev
+-- This request's own escalation, before the shared IP floor is considered.
+local signal_candidate = 0
 
 if independent >= num(th.t1_min_signals, 2) and score >= num(th.t1_score, 2) and signal.strong then
-  candidate = math.max(candidate, 1)
+  signal_candidate = math.max(signal_candidate, 1)
 end
 -- T2/T3 require the PRIOR persisted tier ("already T1+/T2+"), not the
 -- candidate computed in this same request: the ladder advances at most one
 -- step per request, except for the documented exploit/pivot jump to T4.
 if tier_prev >= 1 and signal.trap_probe and independent >= 2 and score >= num(th.t2_score, 3) then
-  candidate = math.max(candidate, 2)
+  signal_candidate = math.max(signal_candidate, 2)
 end
 if tier_prev >= 2
     and independent >= num(th.t3_min_signals, 3)
     and score >= num(th.t3_score, 6)
     and turns >= num(th.t3_min_turns, 10) then
-  candidate = math.max(candidate, 3)
+  signal_candidate = math.max(signal_candidate, 3)
 end
 local t4_policy = cfg.t4_policy or "exploit_only"
 if t4_policy ~= "volume" then
@@ -246,15 +251,20 @@ end
 if t4_policy == "volume" then
   -- Legacy containment mode: sustained volume can eventually reach T4.
   if tier_prev >= 3 and turns >= num(th.t4_min_turns, 16) then
-    candidate = math.max(candidate, 4)
+    signal_candidate = math.max(signal_candidate, 4)
   end
 else
   -- Delay-first mode: enumeration stays in T1-T3. Only an active exploit,
   -- credential attempt or configured production-pivot path reaches T4.
   if signal.exploit_attempt or signal.pivot_attempt then
-    candidate = 4
+    signal_candidate = 4
   end
 end
+
+local candidate = math.max(tier_prev, signal_candidate)
+local own_tier = math.max(own_tier_prev, signal_candidate)
+-- True when the effective tier outruns anything this actor earned itself.
+local ip_floor_used = candidate > own_tier
 
 if signal.trap_probe then
   probe_count = cache:incr("probes:" .. actor_key, 1, 0, TTL) or (probe_count + 1)
@@ -268,6 +278,9 @@ end
 
 if candidate > tier_local then
   cache:set("tier:" .. actor_key, candidate, TTL)
+end
+if own_tier > own_tier_prev then
+  cache:set("owntier:" .. actor_key, own_tier, TTL)
 end
 if candidate > ip_tier then
   cache:set("iptier:" .. ip, candidate, TTL)
@@ -283,6 +296,7 @@ end
 for _, key in ipairs({
   "turns:" .. actor_key, "tier:" .. actor_key, "seed:" .. actor_key,
   "probes:" .. actor_key, "first_seen:" .. actor_key, "hydrated:" .. actor_key,
+  "owntier:" .. actor_key,
   "iptier:" .. ip, "iphydrated:" .. ip,
 }) do
   cache:expire(key, TTL)
@@ -310,6 +324,8 @@ ngx.ctx.mirage = {
   ua = ua,
   args_clean = args_clean,
   rotation_hint = candidate >= 2,
+  own_tier = own_tier,
+  ip_floor_used = ip_floor_used,
   first_seen = first_seen,
   ttl = TTL,
   family = family,

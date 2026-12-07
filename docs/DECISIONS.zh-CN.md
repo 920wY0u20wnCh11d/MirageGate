@@ -98,9 +98,11 @@ SIEM 提供显式 `MIRAGE_SIEM_ALLOW_CIDRS` 例外列表；IPv6 规则仅限 Mir
 ## 9. OCSF、STIX 与 EDL
 
 - OCSF v1.10.0 Detection Finding，`class_uid 2004`、`type_uid 200401`、
-  严重度 T1 Informational → T4 High、按层级 `confidence_id`、稳定
-  `finding_info.uid`（IP+层级的 UUIDv5）、毫秒时间戳、带 `type_id` 的可观测
-  项，以及 `unmapped` 证据块。
+  严重度 T1 Informational → T4 High、由证据置信度带派生的 `confidence_id`
+  （§15）、稳定 `finding_info.uid`（IP+层级的 UUIDv5）、毫秒时间戳、带
+  `type_id` 的可观测项，以及含 `confidence`、`confidence_band`、
+  `request_confidence`、`confidence_factors` 与 `confidence_method` 的
+  `unmapped` 证据块。
 - 去重是持久化的按 (IP,层级) **滑动**窗口（不用时钟小时桶，那会在边界处
   重复发射），外加有界的进程内 10 分钟窗口。
 - STIX 2.1 bundle，含稳定的按 IP indicator ID、族正确的
@@ -159,3 +161,29 @@ HTTP/2。
   出厂为空目标。
 - `base_path`、世界区域/品牌与指纹加固在初始实现之后添加（见
   [HISTORY.md](HISTORY.md)）。
+
+## 15. 基于证据的置信度（heuristic_v1）
+
+最初的数值 `confidence` 只是层级的固定换算（T1 30、T2 50、T3 75、T4 95）：
+从不纳入 `score`、独立信号或历史，因此由单次利用探测达到的 T4 与由数百次
+canary 探测达到的 T4 看起来完全相同。置信度现在衡量证据：
+
+- **请求置信度**（0–99，仅最近一次请求）：5 × 独立信号数（上限 25）+
+  2 ×（分值 − 独立信号数）（上限 22）+ `exploit_attempt` 30 +
+  `pivot_attempt` 35 + `trap_probe` 15。
+- **行为者置信度**（0–99，读取时重算）：层级基数（T1 15 / T2 25 / T3 40 /
+  T4 50）+ 4 ×（不同信号类别数 − 1）（上限 20）+ 2 × 单请求最高分值
+  （上限 24）+ 3 × log2(1 + 事件数)（上限 18）+ 曾出现 exploit/pivot 的
+  15/20（上限 20）+ canary 重复 5 − 当层级继承自 IP 下限而非本行为者自身
+  证据时 25 − 空闲每小时 1（上限 20）。各因子之和等于数值（饱和时带显式
+  `clamp` 因子），公式由 `internal/confidence` 统一实现并有单元测试。
+- **分段**：`< 35` low、`< 70` medium，其余 high。OCSF `confidence_id`
+  使用该带；API 暴露数值、带、方法、因子与规范化 `evidence` 块；webhook
+  携带 `confidence`/`confidence_band`/`request_confidence`。E2E 断言这些带
+  （T0 low、T3 medium/high、T4 high、仅 IP 下限 ≤ 60）。
+- 该模型明确是启发式的，不是校准概率；`method: heuristic_v1` 使其机器可读，
+  权重演进时不会静默改变消费方语义。edge 发送 `own_tier`（不含共享 IP 下限
+  的层级），使下限惩罚是真实数据而非推断。
+- 证据列出现之前写入的行（`event_count == 0`）**来源未知**：不会凭猜测施加
+  IP 下限惩罚，但在新事件刷新之前也拿不到持续性与决定性加分，因此迁移后的
+  T4 行落在 medium/high 带，而非量表顶端。

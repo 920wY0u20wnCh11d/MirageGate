@@ -294,8 +294,13 @@ T1+. Both surfaces must be updated together when the design changes.
  "session_id":"...","actor_key":"...","seed":"seed_02",
  "ip":"203.0.113.7","uri":"/api/v2/debug/tokens/validate",
  "method":"GET","ua":"python-requests/2.31","args":"","rotation_hint":true,
+ "own_tier":3,"ip_floor_used":false,
  "status":403,"ts":1796552891,"request_id":"..."}
 ```
+
+`own_tier` is the tier the actor earned from its own signals, excluding the
+shared IP floor; `ip_floor_used` is true when the effective tier outran that
+(the confidence model penalizes such actors).
 
 All fields are sanitized in Lua (ANSI/OSC, controls, zero-width/bidi, HTML
 metacharacters, UTF-8-safe truncation) before XADD, and again in Go
@@ -306,8 +311,10 @@ webhooks or OCSF.
 
 - `iocs`: IP-keyed actor record, tier, previous tier, first/last seen,
   active, seed, session, signals, URI, confidence, rotation hint, first tier,
-  tier-since, cumulative signal counts, and the last escalation trigger.
-  Rows are **deleted** one IOC TTL (24 h) after last seen.
+  tier-since, cumulative signal counts, the last escalation trigger, and the
+  evidence counters (`event_count`, `max_score`, `max_independent`,
+  `own_tier`, latest request score/independence). Rows are **deleted** one
+  IOC TTL (24 h) after last seen.
 - `ioc_events`: append-only per-request evidence (IP, request ID, timestamp,
   tier transition, score, independent signals, turns, URI, method, UA, actor,
   session and seed), retained for 30 days **and capped at 1 M rows** so scan
@@ -332,14 +339,35 @@ Each T1–T4 finding is an OCSF v1.10.0 `Detection Finding`:
 `class_uid 2004`, `category_uid 2`, `type_uid 200401`,
 `activity_id 1`, severity Informational/Low/Medium/High, `metadata.version
 "1.10.0"`, a **stable** `finding_info.uid` (UUIDv5 of IP+tier, so repeated
-emissions correlate to one finding), `confidence_id` matching the tier
-(T1 Low, T2 Medium, T3/T4 High), ms timestamps, `src_endpoint.ip`,
-observables with `type_id` (2 IP Address, 6 URL String), and an `unmapped`
-block with tier, previous tier, score, independent-signal count, turns,
-signals, cumulative signal counts, seed, session, actor, request ID and
-rotation hint. Vector validates `class_uid == 2004`, parses JSON, adds
-`ingested_at`, and writes to the console sink plus any enabled disk-buffered
-sink.
+emissions correlate to one finding), `confidence_id` derived from the
+evidence-based confidence band (Low/Medium/High, not a fixed per-tier value),
+ms timestamps, `src_endpoint.ip`, observables with `type_id` (2 IP Address,
+6 URL String), and an `unmapped` block with tier, previous tier, score,
+independent-signal count, turns, signals, cumulative signal counts, seed,
+session, actor, request ID, rotation hint, and the confidence fields
+(`confidence`, `confidence_band`, `request_confidence`,
+`confidence_factors`, `confidence_method`). Vector validates
+`class_uid == 2004`, parses JSON, adds `ingested_at`, and writes to the
+console sink plus any enabled disk-buffered sink.
+
+### Confidence model
+
+Two explainable numbers are derived from stored evidence
+(`internal/confidence`, method `heuristic_v1`):
+
+- **Request confidence** (0–99) scores one request from its own independent
+  signal count, weight sum above that breadth, and decisive signals
+  (`exploit_attempt` +30, `pivot_attempt` +35, `trap_probe` +15).
+- **Actor confidence** (0–99) accumulates tier base, evidence breadth
+  (distinct signal classes), best single-request score, persistence
+  (`log2` of event count), decisive signals seen at any point, canary
+  repetition, an **IP-floor penalty** (−25 when the tier outruns the actor's
+  own signals) and **staleness decay** (−1 per hour idle, max −20).
+
+Factors sum to the final value (with an explicit `clamp` factor when the
+score saturates), so every number is explainable and testable. Confidence is
+recomputed at read time for the Pull API/STIX (so idle actors decay) and at
+event time for OCSF/webhooks. Bands: `< 35` low, `< 70` medium, else high.
 
 ---
 

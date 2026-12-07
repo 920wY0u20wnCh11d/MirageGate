@@ -18,7 +18,7 @@ the suites CI runs; evidence from the reference host is at the bottom.
 | `make test-lua` / `make test-lua-unit` | Docker or `luacheck`/`resty` | Lua syntax; signals, IP/CIDR/XFF, sanitize, wording variants |
 | `make test-vector` | Docker | `configs/vector.yaml` validates |
 | `make test-edge` | Docker | OpenResty `-t` with the real config and certs |
-| `make e2e` | Docker, stack | 28 container checks (T0–T4, feeds, webhooks, OCSF, fail-open, fingerprints) |
+| `make e2e` | Docker, stack | 29 container checks (T0–T4, feeds, webhooks, OCSF, fail-open, fingerprints) |
 | `make e2e-base-path` | Docker, stack | 15 checks for full-capability `base_path` mode |
 | `make verify-isolation` | Running stack | 25 runtime boundary/ACL checks |
 | `make benchmark` | Running stack | memory ceiling, edge/API latency, agent turn cost |
@@ -44,6 +44,9 @@ the suites CI runs; evidence from the reference host is at the bottom.
   checks (incl. DNS resolving to loopback), retries/backoff/dead-letter,
   `max_retries: 0`.
 - Config: defaults, validation, retry/`base_path` edge cases.
+- Confidence: band thresholds, evidence breadth/depth/persistence, IP-floor
+  penalty, staleness decay, request scoring, saturation clamping, and the
+  invariant that factors sum to the final value.
 
 ### Python
 
@@ -71,9 +74,11 @@ cookie issuance/reuse; display-only T0 login; cachebuster false-positive
 regression; T1 escalation and IP-floor reset resistance; T2 byte-identical
 dead ends; restart + concurrent probes keep tier/world; T3 chain + tarpit;
 T4 silent drop on credential attempt; EDL/STIX activation; HMAC webhooks;
-OCSF through Vector; Valkey fail-open; and fingerprint invariants (no
+OCSF through Vector; Valkey fail-open; fingerprint invariants (no
 `Server` header, no nginx/product markers, cookie-free absolute cacheable
-robots/sitemap, no synthetic tarpit comments).
+robots/sitemap, no synthetic tarpit comments); and evidence-based confidence
+bands (T0 low, T1 not high, T3 medium/high with accumulated evidence, T4 high
+with a self-earned tier, webhook payloads carrying confidence).
 
 ### Base-path E2E (`make e2e-base-path`, `base_path: /staging`)
 
@@ -105,7 +110,7 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | Python unittest | PASS — 44 tests |
 | Lua syntax + unit | PASS — 78 assertions |
 | `make test-edge`, Vector validate, compose config | PASS |
-| `make e2e` | PASS — **28/28** |
+| `make e2e` | PASS — **29/29** |
 | `make verify-isolation` | PASS — **25/25** |
 | `make e2e-base-path` | PASS — **15/15** |
 | `make benchmark` | PASS — **135.9 MiB** total; edge `/` p50 1.6 ms / p95 3.4 ms; API p95 1.7 ms |

@@ -13,6 +13,12 @@ Enable one disk-buffered sink in `configs/vector.yaml` (Splunk HEC,
 Elastic/OpenSearch, Azure Sentinel, Chronicle or OTLP). Vector validates
 `class_uid == 2004` and adds `ingested_at` / `event_source`.
 
+`finding_info.confidence_id` is derived from the evidence-based confidence
+band (Low/Medium/High), not from the tier alone; the numeric `confidence`,
+`confidence_band`, `request_confidence` and `confidence_factors` are in
+`unmapped`, so correlation rules can triage by evidence strength (e.g.
+auto-block high-confidence T3/T4, queue low/medium for review).
+
 ## 2. Publish the EDL to the SIEM
 
 Poll the Pull API with the bearer token:
@@ -66,8 +72,10 @@ within 5 minutes.
 
 ## 4. Response playbook
 
-1. Confirm the actor IP is not an authorized scanner or NAT peer.
-2. Check the EDL/STIX record for tier, seed and session signals.
+1. Confirm the actor IP is not an authorized scanner or NAT peer (the
+   `ip_floor_only` evidence flag marks tiers inherited from a shared address).
+2. Check the EDL/STIX record for tier, confidence band, seed and session
+   signals.
 3. Keep the IP in the EDL and block at the WAF/edge.
 4. Rotate the shadow-world pool if the actor demonstrated T2 awareness
    (rotation hint).

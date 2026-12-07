@@ -187,3 +187,57 @@ func TestRotation(t *testing.T) {
 		t.Fatalf("expected rotated file: %v", err)
 	}
 }
+
+func TestConfidenceBandDrivesOCSFConfidenceID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ocsf.ndjson")
+	wr, err := NewWithOptions(path, Options{Now: func() time.Time { return time.Unix(1700000000, 0) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		ip    string
+		tier  string
+		band  string
+		want  float64
+		value int
+	}{
+		{"10.0.0.1", "T4", "low", 1, 20},
+		{"10.0.0.2", "T2", "high", 3, 90},
+		{"10.0.0.3", "T1", "medium", 2, 55},
+	}
+	for _, tc := range cases {
+		if _, err := wr.Emit(Finding{
+			IP: tc.ip, Tier: tc.tier, ConfidenceBand: tc.band,
+			Confidence: tc.value, ConfidenceMethod: "heuristic_v1",
+			RequestConfidence: 61,
+			ConfidenceFactors: map[string]int{"tier_base": 50},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wr.Close()
+	records := readFindings(t, path)
+	if len(records) != 3 {
+		t.Fatalf("expected 3 records, got %d", len(records))
+	}
+	for idx, rec := range records {
+		info := rec["finding_info"].(map[string]any)
+		if got := info["confidence_id"].(float64); got != cases[idx].want {
+			t.Fatalf("%s band %q: confidence_id=%v want %v",
+				cases[idx].tier, cases[idx].band, got, cases[idx].want)
+		}
+		unmapped := rec["unmapped"].(map[string]any)
+		if unmapped["confidence"].(float64) != float64(cases[idx].value) {
+			t.Fatalf("unmapped.confidence missing: %#v", unmapped)
+		}
+		if unmapped["confidence_band"] != cases[idx].band {
+			t.Fatalf("unmapped.confidence_band: %#v", unmapped)
+		}
+		if unmapped["request_confidence"].(float64) != 61 {
+			t.Fatalf("unmapped.request_confidence: %#v", unmapped)
+		}
+		if unmapped["confidence_method"] != "heuristic_v1" {
+			t.Fatalf("unmapped.confidence_method: %#v", unmapped)
+		}
+	}
+}

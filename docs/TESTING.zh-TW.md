@@ -20,7 +20,7 @@
 | `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 語法；訊號、IP/CIDR/XFF、清理、措辭變體 |
 | `make test-vector` | Docker | `configs/vector.yaml` 驗證通過 |
 | `make test-edge` | Docker | 以真實設定與憑證執行 OpenResty `-t` |
-| `make e2e` | Docker、堆疊 | 28 項容器檢查（T0–T4、feed、Webhook、OCSF、fail-open、指紋） |
+| `make e2e` | Docker、堆疊 | 29 項容器檢查（T0–T4、feed、Webhook、OCSF、fail-open、指紋） |
 | `make e2e-base-path` | Docker、堆疊 | 15 項完整能力 `base_path` 模式檢查 |
 | `make verify-isolation` | 執行中的堆疊 | 25 項執行期邊界/ACL 檢查 |
 | `make benchmark` | 執行中的堆疊 | 記憶體上限、edge/API 延遲、代理回合成本 |
@@ -43,6 +43,8 @@
 - Webhook：HMAC 簽章/驗證、拒絕重新導向、撥號期 SSRF 檢查（含 DNS 解析到
   loopback）、重試/退避/死信、`max_retries: 0`。
 - 設定：預設值、驗證、重試/`base_path` 邊界情況。
+- 信賴度：分段閾值、證據廣度/深度/持續性、IP 下限懲罰、陳舊衰減、請求評分、
+  飽和裁剪，以及「各因子之和等於最終值」的不變量。
 
 ### Python
 
@@ -67,7 +69,9 @@ T0 僅顯示的登入；cachebuster 誤報回歸；T1 升級與 IP 下限重置�
 一致的死路；重新啟動 + 並行探測保持層級/世界；T3 鏈 + 泥沼；憑證嘗試時 T4 靜默
 丟棄；EDL/STIX 啟用；HMAC Webhook；經 Vector 的 OCSF；Valkey fail-open；以及
 指紋不變量（無 `Server` 標頭、無 nginx/產品標記、無 Cookie 的絕對可快取
-robots/sitemap、無合成泥沼註解）。
+robots/sitemap、無合成泥沼註解）；以及基於證據的信賴度帶（T0 low、T1
+非 high、T3 medium/high 且證據已累計、T4 high 且層級為自身取得、webhook
+載荷攜帶信賴度）。
 
 ### 基礎路徑 E2E（`make e2e-base-path`，`base_path: /staging`）
 
@@ -98,7 +102,7 @@ Valkey ACL 最小權限拒絕、未經驗證的存取遭拒、API 僅 loopback�
 | Python unittest | PASS — 44 項測試 |
 | Lua 語法 + 單元 | PASS — 78 項斷言 |
 | `make test-edge`、Vector validate、compose config | PASS |
-| `make e2e` | PASS — **28/28** |
+| `make e2e` | PASS — **29/29** |
 | `make verify-isolation` | PASS — **25/25** |
 | `make e2e-base-path` | PASS — **15/15** |
 | `make benchmark` | PASS — 總計 **135.9 MiB**；edge `/` p50 1.6 ms / p95 3.4 ms；API p95 1.7 ms |

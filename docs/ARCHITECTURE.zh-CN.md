@@ -271,8 +271,12 @@ IP。烘焙的、世界专属的页面在 T1+ 替换它们。设计变更时两�
  "session_id":"...","actor_key":"...","seed":"seed_02",
  "ip":"203.0.113.7","uri":"/api/v2/debug/tokens/validate",
  "method":"GET","ua":"python-requests/2.31","args":"","rotation_hint":true,
+ "own_tier":3,"ip_floor_used":false,
  "status":403,"ts":1796552891,"request_id":"..."}
 ```
+
+`own_tier` 是行为者凭自身信号获得的层级（不含共享 IP 下限）；当有效层级超出
+它时 `ip_floor_used` 为 true（置信度模型会对此类行为者扣分）。
 
 所有字段在 XADD 之前先于 Lua 中清洗（ANSI/OSC、控制字符、零宽/双向字符、
 HTML 元字符、UTF-8 安全截断），并在写入 SQLite、webhook 或 OCSF 之前再于
@@ -282,8 +286,9 @@ Go 中清洗（`netip.ParseAddr`、rune 边界截断、HTML 转义）。
 
 - `iocs`：以 IP 为键的行为者记录，含层级、先前层级、首次/最近出现、活跃、
   种子、会话、信号、URI、置信度、轮换提示、首层级、层级起始时间、累计信号
-  计数与最近一次升级触发。行在最后一次出现后一个 IOC TTL（24 小时）被
-  **删除**。
+  计数、最近一次升级触发，以及证据计数器（`event_count`、`max_score`、
+  `max_independent`、`own_tier`、最近请求的分值与独立信号数）。行在最后一次
+  出现后一个 IOC TTL（24 小时）被**删除**。
 - `ioc_events`：仅追加的逐请求证据（IP、请求 ID、时间戳、层级转移、分值、
   独立信号、回合、URI、方法、UA、行为者、会话与种子），保留 30 天**且上限
   100 万行**，使扫描洪泛无法无限增长数据库。
@@ -305,12 +310,32 @@ Webhook worker 在 10 分钟后回收滞留的 `sending` 行，以指数退避�
 `class_uid 2004`、`category_uid 2`、`type_uid 200401`、
 `activity_id 1`、严重度 Informational/Low/Medium/High、`metadata.version
 "1.10.0"`、**稳定的** `finding_info.uid`（IP+层级的 UUIDv5，使重复发射关联
-到同一发现）、与层级匹配的 `confidence_id`（T1 Low、T2 Medium、T3/T4 High）、
+到同一发现）、由证据置信度带派生的 `confidence_id`（Low/Medium/High，而非
+按层级固定）、
 毫秒时间戳、`src_endpoint.ip`、带 `type_id` 的可观测项（2 IP Address、
 6 URL String），以及含层级、先前层级、分值、独立信号计数、回合、信号、累计
-信号计数、种子、会话、行为者、请求 ID 与轮换提示的 `unmapped` 块。Vector
-校验 `class_uid == 2004`、解析 JSON、添加 `ingested_at`，并写入 console sink
-及任何启用的磁盘缓冲 sink。
+信号计数、种子、会话、行为者、请求 ID、轮换提示与置信度字段（`confidence`、
+`confidence_band`、`request_confidence`、`confidence_factors`、
+`confidence_method`）的 `unmapped` 块。Vector 校验 `class_uid == 2004`、
+解析 JSON、添加 `ingested_at`，并写入 console sink 及任何启用的磁盘缓冲
+sink。
+
+### 置信度模型
+
+从已存证据推导两个可解释的数值（`internal/confidence`，方法
+`heuristic_v1`）：
+
+- **请求置信度**（0–99）：仅评估单个请求，来自其独立信号数、超出该广度的
+  权重和，以及决定性信号（`exploit_attempt` +30、`pivot_attempt` +35、
+  `trap_probe` +15）。
+- **行为者置信度**（0–99）：累加层级基数、证据广度（不同信号类别数）、单请求
+  最高分值、持续性（事件数的 `log2`）、任意时刻出现过的决定性信号、canary
+  重复，再减去 **IP 下限惩罚**（层级超出行为者自身信号时 −25）与**陈旧衰减**
+  （空闲每小时 −1，最多 −20）。
+
+各因子之和等于最终值（饱和时带有显式 `clamp` 因子），因此每个数字都可解释、
+可测试。置信度在 Pull API/STIX 读取时重算（空闲行为者会衰减），在
+OCSF/webhook 时按事件计算。分段：`< 35` low、`< 70` medium，其余 high。
 
 ---
 

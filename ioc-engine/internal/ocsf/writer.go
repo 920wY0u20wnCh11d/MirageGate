@@ -33,6 +33,15 @@ type Finding struct {
 	Turns        int
 	RequestID    string
 	RotationHint bool
+
+	// Evidence-based confidence (see internal/confidence). ConfidenceBand is
+	// "low"/"medium"/"high" and drives the OCSF confidence_id; the numeric
+	// values are kept in unmapped for SIEM correlation.
+	Confidence        int
+	ConfidenceBand    string
+	RequestConfidence int
+	ConfidenceFactors map[string]int
+	ConfidenceMethod  string
 }
 
 type Options struct {
@@ -115,16 +124,25 @@ func severity(tier string) (int, string) {
 	}
 }
 
-// confidenceID mirrors the engine's numeric confidence (T1 30, T2 50,
-// T3 75, T4 95) onto the OCSF Low/Medium/High enum.
-func confidenceID(tier string) int {
-	switch tier {
-	case "T1":
+// confidenceID maps the evidence-derived confidence band onto the OCSF
+// Low/Medium/High enum. Findings produced by older callers without a band fall
+// back to the conservative per-tier mapping.
+func confidenceID(f Finding) int {
+	switch f.ConfidenceBand {
+	case "low":
 		return 1 // Low
-	case "T2":
+	case "medium":
 		return 2 // Medium
+	case "high":
+		return 3 // High
+	}
+	switch f.Tier {
+	case "T1":
+		return 1
+	case "T2":
+		return 2
 	default:
-		return 3 // High (T3/T4)
+		return 3
 	}
 }
 
@@ -180,7 +198,7 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 			"first_seen_time": now.UnixMilli(),
 			"last_seen_time":  now.UnixMilli(),
 			"types":           []string{"Deception Activity"},
-			"confidence_id":   confidenceID(f.Tier),
+			"confidence_id":   confidenceID(f),
 		},
 		"src_endpoint": map[string]any{
 			"ip": f.IP,
@@ -190,18 +208,23 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 			{"name": "http_request.url", "type_id": 6, "type": "URL String", "value": f.URI},
 		},
 		"unmapped": map[string]any{
-			"tier":          f.Tier,
-			"previous_tier": f.PreviousTier,
-			"score":         f.Score,
-			"independent":   f.Independent,
-			"turns":         f.Turns,
-			"signals":       f.Signals,
-			"signal_counts": signalCounts,
-			"seed":          f.Seed,
-			"session_id":    f.SessionID,
-			"actor_key":     f.ActorKey,
-			"request_id":    f.RequestID,
-			"rotation_hint": f.RotationHint,
+			"tier":               f.Tier,
+			"previous_tier":      f.PreviousTier,
+			"score":              f.Score,
+			"independent":        f.Independent,
+			"turns":              f.Turns,
+			"signals":            f.Signals,
+			"signal_counts":      signalCounts,
+			"seed":               f.Seed,
+			"session_id":         f.SessionID,
+			"actor_key":          f.ActorKey,
+			"request_id":         f.RequestID,
+			"rotation_hint":      f.RotationHint,
+			"confidence":         f.Confidence,
+			"confidence_band":    f.ConfidenceBand,
+			"request_confidence": f.RequestConfidence,
+			"confidence_factors": f.ConfidenceFactors,
+			"confidence_method":  f.ConfidenceMethod,
 		},
 	}
 	line, err := json.Marshal(record)

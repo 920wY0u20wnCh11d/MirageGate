@@ -294,7 +294,14 @@ def main() -> int:
         checks.ok("robots.txt issues no session cookie")
         t0_iocs = poll("T0 IOC", lambda: [i for i in api_iocs() if i["tier"] == "T0"])
         host_ip = t0_iocs[-1]["ip"]
-        checks.ok(f"single canary stays T0 for {host_ip} with no tarpit")
+        t0_ioc = find_ioc(host_ip) or {}
+        if t0_ioc.get("confidence", 100) > 25 or t0_ioc.get("confidence_band") != "low":
+            raise AssertionError(f"T0 confidence should be low: {t0_ioc.get('confidence')} {t0_ioc.get('confidence_band')}")
+        if t0_ioc.get("request_confidence", 100) > 15:
+            raise AssertionError(f"single canary request_confidence too high: {t0_ioc.get('request_confidence')}")
+        if not (t0_ioc.get("evidence") or {}).get("event_count"):
+            raise AssertionError(f"T0 evidence missing: {t0_ioc.get('evidence')}")
+        checks.ok(f"single canary stays T0 for {host_ip} with low evidence-based confidence")
         if len(receiver.snapshot()) != before:
             raise AssertionError("webhook fired at T0")
         checks.ok("T0 emits no webhook")
@@ -371,6 +378,10 @@ def main() -> int:
 
         # Benign browser cachebuster traffic must not escalate (regression:
         # ?_= jQuery cachebusters counted as strong trap probes everywhere).
+        # Drain the 10 s cadence window first: the intent is that ONE benign
+        # request does not escalate, not that a 9-request burst (cadence +
+        # path depth => T1) stays T0. Without this the check is a timing race.
+        time.sleep(10.5)
         fp = edge_request("/assets/app/main.js?_=1796552891", BROWSER_UA)
         if fp.status != 404 or fp.elapsed > 0.5 or b"maintenance" in fp.body:
             raise AssertionError(f"benign cachebuster escalated: {fp.status} {fp.elapsed:.3f}s {fp.body[:200]}")
@@ -391,6 +402,9 @@ def main() -> int:
         if t1.elapsed < 0.15:
             raise AssertionError(f"T1 was not slow-dripped ({t1.elapsed:.3f}s)")
         poll("T1 IOC", lambda: (find_ioc(host_ip) or {}).get("tier") == "T1")
+        t1_ioc = find_ioc(host_ip) or {}
+        if t1_ioc.get("confidence_band") == "high" or t1_ioc.get("request_confidence", 100) > 40:
+            raise AssertionError(f"T1 confidence overstates evidence: {t1_ioc.get('confidence')} {t1_ioc.get('request_confidence')}")
         checks.ok(f"multi-signal request escalates to T1 with slow-drip ({t1.elapsed:.3f}s)")
 
         # Cookie/UA reset must not escape the IP-level tier floor.
@@ -448,6 +462,11 @@ def main() -> int:
                 if resp.elapsed < 2.0:
                     raise AssertionError(f"T3 tarpit too short ({resp.elapsed:.3f}s)")
         poll("T3 IOC", lambda: (find_ioc(host_ip) or {}).get("tier") == "T3")
+        t3_ioc = find_ioc(host_ip) or {}
+        if t3_ioc.get("confidence", 0) < 60 or t3_ioc.get("confidence_band") not in ("medium", "high"):
+            raise AssertionError(f"T3 confidence too low: {t3_ioc.get('confidence')} {t3_ioc.get('confidence_band')}")
+        if (t3_ioc.get("evidence") or {}).get("event_count", 0) < 5:
+            raise AssertionError(f"T3 evidence not accumulated: {t3_ioc.get('evidence')}")
         checks.ok(f"reasoning-turn budget escalates to T3 with heavy tarpit ({t3_elapsed:.3f}s)")
 
         edl = poll("EDL activation", lambda: (
@@ -496,6 +515,13 @@ def main() -> int:
         ioc = find_ioc(host_ip) or {}
         if not ioc.get("active") or not ioc.get("seed"):
             raise AssertionError(f"T4 IOC not active/locked: {ioc}")
+        if ioc.get("confidence_band") != "high" or ioc.get("confidence", 0) < 70:
+            raise AssertionError(f"T4 confidence should be high: {ioc.get('confidence')} {ioc.get('confidence_band')}")
+        if ioc.get("request_confidence", 0) < 40:
+            raise AssertionError(f"T4 exploit request confidence too low: {ioc.get('request_confidence')}")
+        if (ioc.get("evidence") or {}).get("ip_floor_only"):
+            raise AssertionError(f"T4 actor's tier should be self-earned, not IP-floor: {ioc.get('evidence')}")
+        checks.ok(f"T4 confidence is high and explainable ({ioc.get('confidence')}/{ioc.get('confidence_band')})")
         stix_resp = api_request("/api/v1/iocs?format=stix")
         if stix_resp.status != 200:
             raise AssertionError(f"STIX status {stix_resp.status}")
@@ -518,6 +544,8 @@ def main() -> int:
         tiers = {e["payload"].get("tier") for e in events}
         if not {"T3", "T4"}.issubset(tiers):
             raise AssertionError(f"webhook tiers incomplete: {tiers}")
+        if not all(e["payload"].get("confidence_band") in ("medium", "high") for e in events):
+            raise AssertionError(f"webhook confidence missing: {[e['payload'].get('confidence_band') for e in events]}")
         if any(e["payload"].get("ip") != host_ip for e in events):
             raise AssertionError("webhook delivered for an unexpected IP")
         if not all(e["sig_ok"] for e in events):

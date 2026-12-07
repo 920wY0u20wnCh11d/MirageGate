@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"miragegate/ioc-engine/internal/confidence"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -50,6 +52,21 @@ type IOC struct {
 	TierSince      *time.Time     `json:"tier_since,omitempty"`
 	SignalCounts   map[string]int `json:"signal_counts,omitempty"`
 	LastEscalation *Escalation    `json:"last_escalation,omitempty"`
+
+	// Stored evidence (summarized in Evidence rather than exposed raw).
+	EventCount      int `json:"-"`
+	MaxScore        int `json:"-"`
+	MaxIndependent  int `json:"-"`
+	OwnTier         int `json:"-"`
+	LastScore       int `json:"-"`
+	LastIndependent int `json:"-"`
+
+	// Derived at read time for API/STIX consumers.
+	ConfidenceFactors map[string]int       `json:"confidence_factors,omitempty"`
+	ConfidenceBand    string               `json:"confidence_band,omitempty"`
+	ConfidenceMethod  string               `json:"confidence_method,omitempty"`
+	RequestConfidence int                  `json:"request_confidence"`
+	Evidence          *confidence.Evidence `json:"evidence,omitempty"`
 }
 
 // IOCEvent is an append-only evidence record for one observed request.
@@ -132,7 +149,13 @@ func (s *Store) migrate() error {
   first_tier TEXT NOT NULL DEFAULT '',
   tier_since INTEGER NOT NULL DEFAULT 0,
   signal_counts TEXT NOT NULL DEFAULT '{}',
-  last_escalation TEXT NOT NULL DEFAULT ''
+  last_escalation TEXT NOT NULL DEFAULT '',
+  event_count INTEGER NOT NULL DEFAULT 0,
+  max_score INTEGER NOT NULL DEFAULT 0,
+  max_independent INTEGER NOT NULL DEFAULT 0,
+  own_tier INTEGER NOT NULL DEFAULT 0,
+  last_score INTEGER NOT NULL DEFAULT 0,
+  last_independent INTEGER NOT NULL DEFAULT 0
 )`,
 		"CREATE INDEX IF NOT EXISTS idx_iocs_last_seen ON iocs(last_seen)",
 		`CREATE TABLE IF NOT EXISTS webhook_events(
@@ -199,6 +222,12 @@ func (s *Store) migrate() error {
 		{"tier_since", "ALTER TABLE iocs ADD COLUMN tier_since INTEGER NOT NULL DEFAULT 0"},
 		{"signal_counts", "ALTER TABLE iocs ADD COLUMN signal_counts TEXT NOT NULL DEFAULT '{}'"},
 		{"last_escalation", "ALTER TABLE iocs ADD COLUMN last_escalation TEXT NOT NULL DEFAULT ''"},
+		{"event_count", "ALTER TABLE iocs ADD COLUMN event_count INTEGER NOT NULL DEFAULT 0"},
+		{"max_score", "ALTER TABLE iocs ADD COLUMN max_score INTEGER NOT NULL DEFAULT 0"},
+		{"max_independent", "ALTER TABLE iocs ADD COLUMN max_independent INTEGER NOT NULL DEFAULT 0"},
+		{"own_tier", "ALTER TABLE iocs ADD COLUMN own_tier INTEGER NOT NULL DEFAULT 0"},
+		{"last_score", "ALTER TABLE iocs ADD COLUMN last_score INTEGER NOT NULL DEFAULT 0"},
+		{"last_independent", "ALTER TABLE iocs ADD COLUMN last_independent INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, column := range columns {
 		if err := s.ensureColumn("iocs", column.name, column.ddl); err != nil {
@@ -294,8 +323,8 @@ func (s *Store) UpsertIOC(ctx context.Context, i IOC) error {
 		lastEscalation = string(encoded)
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(ip) DO UPDATE SET
   actor_key=excluded.actor_key,
   tier=excluded.tier,
@@ -311,10 +340,17 @@ ON CONFLICT(ip) DO UPDATE SET
   first_tier=CASE WHEN iocs.first_tier='' THEN excluded.first_tier ELSE iocs.first_tier END,
   tier_since=CASE WHEN excluded.tier_since > 0 THEN excluded.tier_since ELSE iocs.tier_since END,
   signal_counts=CASE WHEN excluded.signal_counts != '{}' THEN excluded.signal_counts ELSE iocs.signal_counts END,
-  last_escalation=CASE WHEN excluded.last_escalation != '' THEN excluded.last_escalation ELSE iocs.last_escalation END
+  last_escalation=CASE WHEN excluded.last_escalation != '' THEN excluded.last_escalation ELSE iocs.last_escalation END,
+  event_count=MAX(iocs.event_count, excluded.event_count),
+  max_score=MAX(iocs.max_score, excluded.max_score),
+  max_independent=MAX(iocs.max_independent, excluded.max_independent),
+  own_tier=MAX(iocs.own_tier, excluded.own_tier),
+  last_score=excluded.last_score,
+  last_independent=excluded.last_independent
 `, i.IP, i.ActorKey, i.Tier, i.PreviousTier, i.FirstSeen.Unix(), i.LastSeen.Unix(),
 		boolToInt(i.Active), i.Seed, i.SessionID, i.Signals, i.URI, i.Confidence, boolToInt(i.RotationHint),
-		i.FirstTier, tierSince, signalCounts, lastEscalation)
+		i.FirstTier, tierSince, signalCounts, lastEscalation,
+		i.EventCount, i.MaxScore, i.MaxIndependent, i.OwnTier, i.LastScore, i.LastIndependent)
 	return err
 }
 
@@ -325,7 +361,9 @@ func scanIOC(scan func(dest ...any) error) (IOC, error) {
 	var signalCounts, lastEscalation string
 	err := scan(&i.IP, &i.ActorKey, &i.Tier, &i.PreviousTier, &first, &last,
 		&active, &i.Seed, &i.SessionID, &i.Signals, &i.URI, &i.Confidence, &rotation,
-		&i.FirstTier, &tierSince, &signalCounts, &lastEscalation)
+		&i.FirstTier, &tierSince, &signalCounts, &lastEscalation,
+		&i.EventCount, &i.MaxScore, &i.MaxIndependent, &i.OwnTier,
+		&i.LastScore, &i.LastIndependent)
 	if err != nil {
 		return i, err
 	}
@@ -352,7 +390,7 @@ func scanIOC(scan func(dest ...any) error) (IOC, error) {
 	return i, nil
 }
 
-const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation"
+const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent"
 
 func (s *Store) GetIOC(ctx context.Context, ip string) (IOC, bool, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT "+iocColumns+" FROM iocs WHERE ip=?", ip)

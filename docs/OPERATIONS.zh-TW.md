@@ -340,7 +340,15 @@ JSON 結構：
 {"count": 1, "iocs": [
   {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
    "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
-   "active": true, "seed": "seed_02", "confidence": 75, "rotation_hint": true,
+   "active": true, "seed": "seed_02", "confidence": 75,
+   "confidence_band": "high", "confidence_method": "heuristic_v1",
+   "request_confidence": 61,
+   "confidence_factors": {"tier_base": 40, "breadth": 16, "max_score": 14,
+     "persistence": 11, "decisive": 0, "repetition": 0, "penalty": -6},
+   "evidence": {"event_count": 12, "max_score": 7, "max_independent": 3,
+     "distinct_signal_classes": 5, "ip_floor_only": false,
+     "last_event_age_s": 180},
+   "rotation_hint": true,
    "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
    "last_escalation": {
@@ -355,6 +363,15 @@ JSON 結構：
 `signals` 是最近一次請求的訊號清單；`signal_counts` 是累計值；`last_escalation`
 記錄觸發升級的請求。`/events` 傳回僅附加的證據歷史，最新優先。
 
+`confidence`（0–99）現在是**由證據推導**的，而非按層級固定：它綜合層級基數、
+證據廣度（不同訊號類別數）、單一請求最高分數、持續性、決定性訊號與 canary
+重複，再減去 IP 下限懲罰與陳舊衰減。`confidence_factors` 是各項精確貢獻，之和
+等於 `confidence`，因此每個分數都可解釋；`confidence_band` 為
+`low`/`medium`/`high`（`< 35`、`< 70`，其餘 high），OCSF 的 `confidence_id`
+即取自該帶。`request_confidence` 只評估最近一次請求，`evidence` 彙總行為者
+分數背後的計數器。信賴度在讀取時重算，因此閒置行為者會衰減；層級永不下降。
+見 ARCHITECTURE §信賴度模型。
+
 ### Webhook
 
 僅在狀態轉移時 POST（首次 T3、T4 升級），並具備依 IP/依層級的冷卻、有界指數
@@ -365,6 +382,7 @@ JSON 結構：
  "tier": "T3", "previous_tier": "T2", "session_id": "...",
  "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
  "signals": "canary,cadence,tooling,trap_probe", "score": 7,
+ "confidence": 75, "confidence_band": "high", "request_confidence": 61,
  "rotation_hint": true, "timestamp": 1796552891}
 ```
 

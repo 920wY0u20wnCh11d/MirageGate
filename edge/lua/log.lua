@@ -38,6 +38,7 @@ local function emit(premature, payload)
       seed = ctx.seed,
       turns = ctx.turns,
       probes = ctx.probe_count,
+      own_tier = ctx.own_tier,
       first_seen = ctx.first_seen,
       last_seen = ngx.time(),
     }, ctx.ttl or 3600)
@@ -62,6 +63,8 @@ local payload = {
   ua = ctx.ua,
   args = ctx.args_clean or "",
   rotation_hint = ctx.rotation_hint == true,
+  own_tier = ctx.own_tier or 0,
+  ip_floor_used = ctx.ip_floor_used == true,
   status = ngx.status,
   ts = ngx.time(),
   request_id = require("utils.sanitize").clean(ngx.var.request_id, 64),

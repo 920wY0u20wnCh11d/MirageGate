@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"miragegate/ioc-engine/internal/confidence"
 	"miragegate/ioc-engine/internal/sanitize"
 	"miragegate/ioc-engine/internal/store"
 )
@@ -115,6 +116,7 @@ func (s *Server) iocs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "query failed")
 		return
 	}
+	enrichConfidence(iocs)
 	if format == "stix" {
 		s.writeSTIX(w, iocs)
 		return
@@ -141,6 +143,9 @@ func (s *Server) ioc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "ioc not found")
 		return
 	}
+	single := []store.IOC{ioc}
+	enrichConfidence(single)
+	ioc = single[0]
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"ioc": ioc})
 }
@@ -204,6 +209,34 @@ func (s *Server) edl(w http.ResponseWriter, r *http.Request) {
 	}
 	body := strings.Join(ips, "\n") + "\n"
 	_, _ = w.Write([]byte(body))
+}
+
+// enrichConfidence recomputes the evidence-derived confidence at read time so
+// the API always reflects current evidence (including staleness decay) rather
+// than the snapshot stored on the last event.
+func enrichConfidence(iocs []store.IOC) {
+	now := time.Now().UTC()
+	for idx := range iocs {
+		i := &iocs[idx]
+		result := confidence.Actor(confidence.Input{
+			Tier:           i.Tier,
+			SignalCounts:   i.SignalCounts,
+			MaxScore:       i.MaxScore,
+			MaxIndependent: i.MaxIndependent,
+			EventCount:     i.EventCount,
+			OwnTier:        i.OwnTier,
+			LastSeen:       i.LastSeen,
+			Now:            now,
+		})
+		i.Confidence = result.Value
+		i.ConfidenceBand = result.Band
+		i.ConfidenceFactors = result.Factors
+		i.ConfidenceMethod = confidence.Method
+		i.RequestConfidence = confidence.Request(i.LastScore, i.LastIndependent, i.Signals)
+		evidence := confidence.BuildEvidence(i.Tier, i.SignalCounts, i.MaxScore,
+			i.MaxIndependent, i.EventCount, i.OwnTier, i.LastSeen, now)
+		i.Evidence = &evidence
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
