@@ -52,7 +52,7 @@ Resolution: `make init` generates a 2048-bit RSA self-signed certificate
 `miragegate.invalid`/`localhost`/`127.0.0.1`). `init-volumes` copies it into the
 `edge_tls` volume owned by UID 10001 (0400 key). Nginx listens on
 `8443 ssl` with TLS 1.2/1.3; the same Lua pipeline applies. Operators can
-replace the files and recreate the stack. E2E performs a TLS `/healthz` check.
+replace the files and recreate the stack. E2E performs a TLS root-page check.
 
 ---
 

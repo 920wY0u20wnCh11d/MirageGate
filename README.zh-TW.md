@@ -124,7 +124,7 @@ make recreate
 make setup
 ```
 
-`make setup` 會重設容器與資料卷、產生密鑰、烘焙四個影子世界、以試跑模式啟動堆疊、等待健康檢查，並印出誘捕網址與 DNS 步驟：
+`make setup` 會重設容器與資料卷、產生密鑰、烘焙四個影子世界、以試跑模式啟動堆疊、等待邊緣就緒，並印出誘捕網址與 DNS 步驟：
 
 ```text
 MirageGate setup complete.
@@ -318,11 +318,11 @@ docs/                     整合、設計決策、驗證報告
 
 ## Pull API
 
-所有 `/api/*` 都需要 `Authorization: Bearer <IOC_API_BEARER_TOKEN>`；比對採用 SHA-256 摘要的常數時間比較。`/healthz` 為公開端點。
+所有 `/api/*` 都需要 `Authorization: Bearer <IOC_API_BEARER_TOKEN>`；比對採用 SHA-256 摘要的常數時間比較。管理 API 的 `/healthz` 僅在回環綁定位址上公開；邊緣沒有公開的健康端點。
 
 | 端點 | 說明 |
 | :--- | :--- |
-| `GET /healthz` | 公開存活檢查 |
+| `GET /healthz` | 管理 API 存活檢查（回環） |
 | `GET /api/v1/iocs` | JSON IoC，可篩選 |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
 | `GET /api/v1/feeds/edl.txt` | 啟用中的 IP，每行一筆 |

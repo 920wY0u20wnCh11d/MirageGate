@@ -3,6 +3,19 @@
 All notable changes to MirageGate are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The edge no longer exposes a public `/healthz`; container liveness is served
+  only on the unpublished loopback listener `127.0.0.1:8081`.
+- The session cookie is now `sid` and rotates per new session instead of using
+  the deterministic `mirage_sid` value.
+- T2/T3 dead-end bodies no longer include `seed` or `rotation_hint`; rotation
+  hints remain telemetry-only.
+- E2E now honours `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT`, checks the neutral
+  rotating cookie and verifies the non-synthetic T2 body.
+
 ## [1.0.0] - 2026-12-06
 
 Initial implementation of the design described in [design.md](design.md).

@@ -152,7 +152,7 @@ make setup
 ```
 
 `make setup` resets containers/volumes, generates secrets, bakes four
-shadow worlds, starts the stack in dry-run mode, waits for health, and prints
+shadow worlds, starts the stack in dry-run mode, waits for the edge, and prints
 the decoy URL and DNS step:
 
 ```text
@@ -373,11 +373,13 @@ changed through the API.
 ## Pull API
 
 All `/api/*` routes require `Authorization: Bearer <IOC_API_BEARER_TOKEN>`;
-comparison is constant-time over SHA-256 digests. `/healthz` is public.
+comparison is constant-time over SHA-256 digests. The management API
+`/healthz` is public only on its loopback bind; the edge has no public health
+endpoint.
 
 | Endpoint | Description |
 | :--- | :--- |
-| `GET /healthz` | Public liveness probe |
+| `GET /healthz` | Management API liveness probe (loopback) |
 | `GET /api/v1/iocs` | JSON IoCs, filterable |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
 | `GET /api/v1/feeds/edl.txt` | Active IPs, one per line |

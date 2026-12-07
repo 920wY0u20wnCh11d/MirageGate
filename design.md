@@ -212,7 +212,7 @@ Create this exact layout:
 - **Tier Behavior (T0-T4):**
   - **T0 (1 weak signal):** Serve normal decoy page with accessible normal-DOM human exit link (`Return to Main Site`); emit `T0` telemetry only.
   - **T1 (>= 2 independent signals, e.g., canary + cadence or path-depth anomaly):** Bind session to deterministic `seed_XX`; serve locked shadow world with light non-blocking chunked slow-drip (200-800ms jitter).
-  - **T2 (trap-awareness / consistency probe):** Keep `seed_XX` locked (zero mid-session mutation); return consistent dead ends (`403`, expired synthetic JWT, maintenance JSON); set `rotation_hint: true` in telemetry.
+  - **T2 (trap-awareness / consistency probe):** Keep `seed_XX` locked (zero mid-session mutation); return consistent dead ends (`403`, expired synthetic JWT, maintenance JSON) without `seed` or `rotation_hint` fields; record `rotation_hint: true` in telemetry only.
   - **T3 (budget/turn threshold exceeded):** Heavy slow-drip tarpit + multi-step reasoning traps (chained fake staging APIs requiring multiple verification turns).
   - **T4 (persistence past T3):** Immediately execute `ngx.exit(444)` to drop the TCP connection silently.
 - **Telemetry:** `log_by_lua` uses `ngx.timer.at(0, ...)` to `XADD ioc:events MAXLEN ~ 50000 * payload <sanitized_json>` using `edge_user`.
