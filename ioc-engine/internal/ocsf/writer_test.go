@@ -3,6 +3,7 @@ package ocsf
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,6 +72,18 @@ func TestEmitOCSFFieldsAndDedupe(t *testing.T) {
 	if uid, _ := info["uid"].(string); len(uid) < 10 {
 		t.Fatalf("finding_info.uid missing: %v", info["uid"])
 	}
+	if info["confidence_id"].(float64) != 3 {
+		t.Fatalf("T3 confidence_id should be High(3): %v", info["confidence_id"])
+	}
+	observables := rec["observables"].([]any)
+	obs0 := observables[0].(map[string]any)
+	if obs0["type_id"].(float64) != 2 {
+		t.Fatalf("IP observable type_id must be 2: %v", obs0)
+	}
+	obs1 := observables[1].(map[string]any)
+	if obs1["type_id"].(float64) != 6 {
+		t.Fatalf("URL observable type_id must be 6: %v", obs1)
+	}
 	src := rec["src_endpoint"].(map[string]any)
 	if src["ip"] != "1.2.3.4" {
 		t.Fatalf("src_endpoint.ip: %v", src["ip"])
@@ -102,6 +115,58 @@ func TestSeverityMapping(t *testing.T) {
 			t.Fatalf("severity(%s) = %d want %d", tier, got, want)
 		}
 	}
+}
+
+func TestFindingUIDStableAndConfidencePerTier(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ocsf.ndjson")
+	now := time.Unix(1700000000, 0)
+	wr, err := NewWithOptions(path, Options{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wr.Emit(Finding{IP: "1.2.3.4", Tier: "T1"}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(11 * time.Minute) // past the 10-min in-process window
+	if _, err := wr.Emit(Finding{IP: "1.2.3.4", Tier: "T1"}); err != nil {
+		t.Fatal(err)
+	}
+	wr.Close()
+	records := readFindings(t, path)
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records, got %d", len(records))
+	}
+	uid0 := records[0]["finding_info"].(map[string]any)["uid"]
+	uid1 := records[1]["finding_info"].(map[string]any)["uid"]
+	if uid0 != uid1 {
+		t.Fatalf("finding UID must be stable for the same IP/tier: %v vs %v", uid0, uid1)
+	}
+	if records[0]["finding_info"].(map[string]any)["confidence_id"].(float64) != 1 {
+		t.Fatal("T1 confidence_id should be Low(1)")
+	}
+}
+
+func TestSeenMapIsPruned(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ocsf.ndjson")
+	now := time.Unix(1700000000, 0)
+	wr, err := NewWithOptions(path, Options{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5000; i++ {
+		ip := fmt.Sprintf("10.%d.%d.%d", (i/65536)%256, (i/256)%256, i%256)
+		if _, err := wr.Emit(Finding{IP: ip, Tier: "T2"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(11 * time.Minute)
+	if _, err := wr.Emit(Finding{IP: "203.0.113.1", Tier: "T2"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(wr.seen) > 4096 {
+		t.Fatalf("expired dedup entries must be pruned, still %d", len(wr.seen))
+	}
+	wr.Close()
 }
 
 func TestRotation(t *testing.T) {

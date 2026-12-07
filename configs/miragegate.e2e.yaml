@@ -6,7 +6,6 @@ thresholds:
   t3_score: 6
   t3_min_signals: 3
   t3_min_turns: 10
-  t4_score: 9
   t4_min_turns: 16
   session_ttl_seconds: 3600
   cadence_window_seconds: 10

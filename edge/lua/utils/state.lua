@@ -40,6 +40,22 @@ local function release(r)
   end
 end
 
+-- Hydration MERGES, never overwrites: concurrent requests may have escalated
+-- the actor while this cosocket round-trip was in flight, so a stale snapshot
+-- must not downgrade tier/turns/probes or switch a locked seed.
+local function raise(cache, key, value, ttl)
+  local cur = tonumber(cache:get(key))
+  if cur == nil or value > cur then
+    cache:set(key, value, ttl)
+  end
+end
+
+local function keep(cache, key, value, ttl)
+  if cache:get(key) == nil and value ~= nil then
+    cache:set(key, value, ttl)
+  end
+end
+
 function _M.hydrate(actor_key, ttl)
   local cache = ngx.shared.mirage_sessions
   local r = _M.connect(100)
@@ -62,12 +78,12 @@ function _M.hydrate(actor_key, ttl)
     probes = tonumber(decoded.probes) or 0,
     first_seen = tonumber(decoded.first_seen) or ngx.time(),
   }
-  cache:set("tier:" .. actor_key, state.tier, ttl)
-  cache:set("turns:" .. actor_key, state.turns, ttl)
-  cache:set("probes:" .. actor_key, state.probes, ttl)
-  cache:set("first_seen:" .. actor_key, state.first_seen, ttl)
-  if state.seed then
-    cache:set("seed:" .. actor_key, state.seed, ttl)
+  raise(cache, "tier:" .. actor_key, state.tier, ttl)
+  raise(cache, "turns:" .. actor_key, state.turns, ttl)
+  raise(cache, "probes:" .. actor_key, state.probes, ttl)
+  keep(cache, "first_seen:" .. actor_key, state.first_seen, ttl)
+  if type(state.seed) == "string" and state.seed ~= "" then
+    keep(cache, "seed:" .. actor_key, state.seed, ttl)
   end
   return state
 end
@@ -84,7 +100,7 @@ function _M.hydrate_ip(ip, ttl)
     return nil
   end
   local tier = tonumber(raw) or 0
-  cache:set("iptier:" .. ip, tier, ttl)
+  raise(cache, "iptier:" .. ip, tier, ttl)
   return tier
 end
 

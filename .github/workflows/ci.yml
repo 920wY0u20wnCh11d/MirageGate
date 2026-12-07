@@ -54,12 +54,14 @@ jobs:
           PY
 
   lua:
-    name: Lua syntax
+    name: Lua syntax and unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Compile every Lua module with the pinned OpenResty LuaJIT
         run: ./scripts/lint-lua.sh
+      - name: Edge Lua unit tests (signals, IP/XFF trust, sanitize)
+        run: ./scripts/test-lua.sh
 
   config:
     name: Vector, OpenResty and Compose validation
@@ -76,7 +78,7 @@ jobs:
       - name: Vector validate
         run: |
           docker run --rm -v "$PWD/configs/vector.yaml:/etc/vector/vector.yaml:ro" \
-            timberio/vector:0.63.0-distroless-libc validate /etc/vector/vector.yaml
+            timberio/vector:0.63.0-distroless-libc@sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904 validate /etc/vector/vector.yaml
       - name: OpenResty config test
         run: make test-edge
       - name: Shell syntax
@@ -113,7 +115,7 @@ jobs:
           scan-ref: .
           severity: HIGH,CRITICAL
           format: table
-          exit-code: "0"
+          exit-code: "1"
       - name: Trivy secret scan
         uses: aquasecurity/trivy-action@0.28.0
         with:

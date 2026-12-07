@@ -366,8 +366,13 @@ func (s *Store) GetIOC(ctx context.Context, ip string) (IOC, bool, error) {
 	return i, true, nil
 }
 
-// EventRetention bounds the append-only evidence table.
-const EventRetention = 30 * 24 * time.Hour
+// EventRetention bounds the append-only evidence table by age; MaxEventRows
+// bounds it by volume so sustained scan floods cannot grow SQLite without
+// limit inside the retention window.
+const (
+	EventRetention = 30 * 24 * time.Hour
+	MaxEventRows   = 1_000_000
+)
 
 func (s *Store) AppendEvent(ctx context.Context, ev IOCEvent) (int64, error) {
 	if ev.Time.IsZero() {
@@ -503,7 +508,10 @@ func (s *Store) ActiveIPs(ctx context.Context, limit int) ([]string, error) {
 
 func (s *Store) Expire(ctx context.Context, ttl time.Duration) error {
 	cutoff := time.Now().Add(-ttl).Unix()
-	if _, err := s.db.ExecContext(ctx, "UPDATE iocs SET active=0 WHERE active=1 AND last_seen < ?", cutoff); err != nil {
+	// Delete, not just deactivate: the documented IOC retention is "ttl after
+	// last seen", and one row per unique source IP must not accumulate forever
+	// on an internet-facing decoy.
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM iocs WHERE last_seen < ?", cutoff); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM webhook_events WHERE sent_at < ?", time.Now().Add(-7*24*time.Hour).Unix()); err != nil {
@@ -515,7 +523,21 @@ func (s *Store) Expire(ctx context.Context, ttl time.Duration) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM ioc_events WHERE ts < ?", time.Now().Add(-EventRetention).Unix()); err != nil {
 		return err
 	}
+	var rows int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ioc_events").Scan(&rows); err != nil {
+		return err
+	}
+	if rows > MaxEventRows {
+		if _, err := s.db.ExecContext(ctx,
+			"DELETE FROM ioc_events WHERE id IN (SELECT id FROM ioc_events ORDER BY id LIMIT ?)",
+			rows-MaxEventRows); err != nil {
+			return err
+		}
+	}
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM webhook_queue WHERE status='dead' AND updated_at < ?", time.Now().Add(-7*24*time.Hour).Unix()); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM webhook_queue WHERE status='sent' AND updated_at < ?", time.Now().Add(-7*24*time.Hour).Unix()); err != nil {
 		return err
 	}
 	return nil

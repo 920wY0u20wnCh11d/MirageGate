@@ -8,5 +8,5 @@ user edge_user on >{{EDGE_PASS}} ~sess:* ~ioc:events -@all +get +set +incr +expi
 # IoC engine: consumer group operations on the event stream only.
 user ioc_user on >{{IOC_PASS}} ~ioc:events -@all +xgroup +xreadgroup +xack +xinfo +xpending +xclaim +xautoclaim
 
-# Health probe: PING only.
-user health_user on >{{HEALTH_PASS}} -@all +ping
+# Health probe: PING plus read-only INFO for eviction/memory monitoring.
+user health_user on >{{HEALTH_PASS}} -@all +ping +info

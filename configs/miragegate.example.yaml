@@ -13,9 +13,8 @@ thresholds:
   t3_score: 6
   t3_min_signals: 3
   t3_min_turns: 10
-  # Legacy volume mode fields. The default exploit-only T4 policy ignores
-  # them; they remain for operators who explicitly set t4_policy: volume.
-  t4_score: 9
+  # Legacy volume mode field. The default exploit-only T4 policy ignores it;
+  # it remains for operators who explicitly set t4_policy: volume.
   t4_min_turns: 16
   # Session / actor TTL and cadence window.
   session_ttl_seconds: 3600
@@ -39,6 +38,12 @@ t4_policy: exploit_only
 # treated as pivot attempts and may reach T4. Keep empty unless the decoy sits
 # beside a known production application.
 pivot_prefixes: []
+
+# Where the human-safe "Return to Main Site" exit links point. "/" keeps them
+# on the decoy root; set your real public site (e.g. https://www.example.com/)
+# so lost humans can actually leave the deception. URL/path-safe characters
+# only; anything else is ignored by the edge.
+exit_url: /
 
 # Always receive normal service. Add authorized scanner ranges here.
 allowlist_cidrs:

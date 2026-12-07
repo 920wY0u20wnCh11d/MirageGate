@@ -1,1 +1,5 @@
 jsonschema>=4.22,<5
+# Used by scripts/render_edge_config.py for exact YAML parity with the Go
+# config loader (the dependency-free fallback rejects anything outside its
+# strict subset). Installed here so test/CI environments have it.
+PyYAML>=6.0,<7

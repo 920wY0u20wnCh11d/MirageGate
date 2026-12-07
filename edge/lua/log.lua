@@ -69,5 +69,6 @@ local payload = {
 
 local ok, err = ngx.timer.at(0, emit, payload)
 if not ok then
+  ngx.shared.mirage_cache:incr("telemetry_timer_errors", 1, 0, 60)
   ngx.log(ngx.ERR, "miragegate: failed to schedule telemetry timer: ", err)
 end

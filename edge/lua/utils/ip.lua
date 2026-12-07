@@ -6,6 +6,13 @@ local function parse_ipv4(s)
   if not a then
     return nil
   end
+  -- Reject leading zeros ("010.0.0.1"): Go netip rejects them too, and the
+  -- two parsers must agree on what is a valid address.
+  for _, octet in ipairs({ a, b, c, d }) do
+    if #octet > 1 and octet:sub(1, 1) == "0" then
+      return nil
+    end
+  end
   a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
   if not (a and b and c and d) then
     return nil
@@ -19,6 +26,13 @@ end
 local function parse_ipv6(s)
   s = tostring(s):gsub("%%.*$", "")
   if s == "" then
+    return nil
+  end
+  -- A single leading/trailing colon is invalid; only "::" may touch the ends.
+  if s:sub(1, 1) == ":" and s:sub(1, 2) ~= "::" then
+    return nil
+  end
+  if s:sub(-1) == ":" and s:sub(-2) ~= "::" then
     return nil
   end
   -- Convert a trailing embedded IPv4 address into two hex groups.
@@ -100,6 +114,15 @@ local function normalize(ip)
   if mapped then
     return mapped
   end
+  -- Hex-form IPv4-mapped address (::ffff:7f00:1) -> dotted IPv4, so IPv4
+  -- allowlist CIDRs match mapped clients the same way Go's Unmap() does.
+  local hi, lo = ip:match("^::ffff:(%x+):(%x+)$")
+  if hi and lo and #hi <= 4 and #lo <= 4 then
+    local n = tonumber(hi, 16) * 65536 + tonumber(lo, 16)
+    return string.format("%d.%d.%d.%d",
+      math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256,
+      math.floor(n / 256) % 256, n % 256)
+  end
   return ip
 end
 
@@ -180,6 +203,46 @@ function _M.cidr_match_any(ip, list)
     end
   end
   return false
+end
+
+-- Resolve the client IP from the socket peer and an optional X-Forwarded-For
+-- header. XFF is honoured only when the direct peer is inside trusted_cidrs,
+-- and the chain is walked RIGHT-TO-LEFT, skipping trusted hops: the rightmost
+-- untrusted entry is the client. This is safe with both overwrite-style and
+-- append-style proxies; taking the leftmost hop would let any client behind an
+-- appending proxy spoof its source (and bypass allowlists/telemetry).
+function _M.client_ip(remote, xff, trusted_cidrs)
+  remote = normalize(remote)
+  if type(trusted_cidrs) ~= "table" or #trusted_cidrs == 0 then
+    return remote
+  end
+  if not _M.cidr_match_any(remote, trusted_cidrs) then
+    return remote
+  end
+  if type(xff) == "table" then
+    xff = xff[1]
+  end
+  if type(xff) ~= "string" or xff == "" then
+    return remote
+  end
+  local hops = {}
+  for hop in xff:gmatch("[^,]+") do
+    hop = hop:match("^%s*(.-)%s*$"):gsub("%%.*$", "")
+    if hop ~= "" then
+      hops[#hops + 1] = hop
+    end
+  end
+  for i = #hops, 1, -1 do
+    local hop = normalize(hops[i])
+    if not _M.parse(hop) then
+      -- Malformed chain: fall back to the socket peer rather than guess.
+      return remote
+    end
+    if not _M.cidr_match_any(hop, trusted_cidrs) then
+      return hop
+    end
+  end
+  return remote
 end
 
 return _M

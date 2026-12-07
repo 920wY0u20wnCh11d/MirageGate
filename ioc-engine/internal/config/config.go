@@ -19,7 +19,6 @@ type Thresholds struct {
 	T3Score           int `yaml:"t3_score"`
 	T3MinSignals      int `yaml:"t3_min_signals"`
 	T3MinTurns        int `yaml:"t3_min_turns"`
-	T4Score           int `yaml:"t4_score"`
 	T4MinTurns        int `yaml:"t4_min_turns"`
 	SessionTTLSeconds int `yaml:"session_ttl_seconds"`
 	CadenceWindowSecs int `yaml:"cadence_window_seconds"`
@@ -32,11 +31,20 @@ type Thresholds struct {
 }
 
 type Webhooks struct {
-	Targets             []string `yaml:"targets"`
-	TimeoutSeconds      int      `yaml:"timeout_seconds"`
-	MaxRetries          int      `yaml:"max_retries"`
-	RetryBaseSeconds    int      `yaml:"retry_base_seconds"`
-	AllowPrivateTargets bool     `yaml:"allow_private_targets"`
+	Targets        []string `yaml:"targets"`
+	TimeoutSeconds int      `yaml:"timeout_seconds"`
+	// Pointer so an explicit 0 ("no retries") is distinguishable from unset.
+	MaxRetries          *int `yaml:"max_retries"`
+	RetryBaseSeconds    int  `yaml:"retry_base_seconds"`
+	AllowPrivateTargets bool `yaml:"allow_private_targets"`
+}
+
+// Retries resolves the configured retry count (default 5 when unset).
+func (w Webhooks) Retries() int {
+	if w.MaxRetries == nil {
+		return 5
+	}
+	return *w.MaxRetries
 }
 
 type Feeds struct {
@@ -96,9 +104,6 @@ func applyDefaults(c *Config) {
 	if t.T3MinTurns == 0 {
 		t.T3MinTurns = 10
 	}
-	if t.T4Score == 0 {
-		t.T4Score = 9
-	}
 	if t.T4MinTurns == 0 {
 		t.T4MinTurns = 16
 	}
@@ -132,9 +137,6 @@ func applyDefaults(c *Config) {
 
 	if c.Webhooks.TimeoutSeconds == 0 {
 		c.Webhooks.TimeoutSeconds = 5
-	}
-	if c.Webhooks.MaxRetries == 0 {
-		c.Webhooks.MaxRetries = 5
 	}
 	if c.Webhooks.RetryBaseSeconds == 0 {
 		c.Webhooks.RetryBaseSeconds = 5
@@ -176,7 +178,7 @@ func (c Config) Validate() error {
 	if c.Webhooks.TimeoutSeconds < 1 || c.Webhooks.TimeoutSeconds > 120 {
 		return fmt.Errorf("webhook timeout_seconds must be between 1 and 120")
 	}
-	if c.Webhooks.MaxRetries < 0 || c.Webhooks.MaxRetries > 20 {
+	if retries := c.Webhooks.Retries(); retries < 0 || retries > 20 {
 		return fmt.Errorf("webhook max_retries must be between 0 and 20")
 	}
 	switch c.T4Policy {

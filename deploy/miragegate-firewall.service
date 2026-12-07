@@ -1,0 +1,28 @@
+# Example persistence for the MirageGate DOCKER-USER egress lock.
+# Docker recreates its iptables chains on daemon restart, so re-apply after
+# every docker.service restart. Install with:
+#
+#   sudo cp deploy/miragegate-firewall.service /etc/systemd/system/
+#   # adjust WorkingDirectory to the repository checkout
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now miragegate-firewall.service
+#
+# Optional internal SIEM exceptions:
+#   Environment=MIRAGE_SIEM_ALLOW_CIDRS=10.20.0.5/32
+
+[Unit]
+Description=MirageGate DMZ egress lock (DOCKER-USER)
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/miragegate
+ExecStart=/opt/miragegate/scripts/harden-dmz-firewall.sh apply
+ExecReload=/opt/miragegate/scripts/harden-dmz-firewall.sh apply
+ExecStop=/opt/miragegate/scripts/harden-dmz-firewall.sh remove
+
+[Install]
+WantedBy=multi-user.target

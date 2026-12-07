@@ -10,6 +10,20 @@ local uri = ctx.uri or ngx.var.uri
 local dry_run = ctx.dry_run == true
 local seed = ctx.seed or "seed_00"
 
+-- Per-world wording variants: deterministic inside a locked world (T2 probes
+-- stay byte-identical) but different across seeds, so no single response body
+-- or tarpit comment is a global fingerprint for the whole deployment.
+local variant = (tonumber(seed:match("(%d+)$")) or 0) % 3
+local CONFIG_REASONS = { "deployment_in_maintenance", "scheduled_maintenance", "release_freeze" }
+local DEPLOY_STATUSES = { "maintenance", "maintenance_hold", "scheduled_maintenance" }
+local TOKEN_ERRORS = { "token_expired", "token_revoked", "token_inactive" }
+local BLOCK_REASONS = { "policy", "access_policy", "rate_policy" }
+local TARPIT_COMMENTS = {
+  "<!-- deploy verification pass %d of %d -->\n",
+  "<!-- rollout check %d/%d -->\n",
+  "<!-- staging sync step %d of %d -->\n",
+}
+
 local function num(value, default)
   local n = tonumber(value)
   if n == nil then
@@ -38,8 +52,9 @@ local function field(name, default)
   return default
 end
 
+local exit_url = cfg.exit_url or "/"
 local function human_exit()
-  return '<p><a href="/">Return to Main Site</a></p>'
+  return '<p><a href="' .. exit_url .. '">Return to Main Site</a></p>'
 end
 
 local function html_page(title, body)
@@ -70,7 +85,7 @@ local function tarpit(chunked)
     local ms = math.max(50, num(th.tarpit_t3_chunk_ms, 800))
     if chunked then
       for i = 1, chunks do
-        ngx.print(string.format("<!-- deploy verification pass %d of %d -->\n", i, chunks))
+        ngx.print(string.format(TARPIT_COMMENTS[variant + 1], i, chunks))
         ngx.flush(true)
         ngx.sleep(ms / 1000)
       end
@@ -114,20 +129,24 @@ local function world_page(rel)
   return decoy_home()
 end
 
+-- T0 login is display-only: a submittable form here would invite curious
+-- humans to POST credentials, which scores as an active credential attempt
+-- (T4) and blackholes their whole IP. Engaged T1+ actors get the world login.
 local function generic_login()
   return html_page("Staff Login", table.concat({
     "<h1>Staff sign-in</h1>",
-    '<form method="post" action="/legacy-admin/login">',
+    "<form>",
     '<label for="u">Username</label><input id="u" name="username" autocomplete="username">',
     '<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password">',
-    '<button type="submit">Sign in</button></form>',
+    '<button type="button">Sign in</button></form>',
   }))
 end
 
 -- T4: silent TCP drop. Dry-run degrades to a dead end so adopters can test.
 if tier >= 4 then
   if dry_run then
-    respond(403, "application/json", '{"error":"blocked","reason":"policy"}', false)
+    respond(403, "application/json",
+      '{"error":"blocked","reason":' .. jstr(BLOCK_REASONS[variant + 1]) .. '}', false)
     return
   end
   return ngx.exit(444)
@@ -168,17 +187,17 @@ local jexp = field("synthetic_jwt_expires_at", "2024-01-01T00:00:00Z")
 local org = field("organization_alias", "Mirage Holdings")
 
 local function dead_end_config()
-  return '{"error":"forbidden","reason":"deployment_in_maintenance","host":' .. jstr(host)
+  return '{"error":"forbidden","reason":' .. jstr(CONFIG_REASONS[variant + 1]) .. ',"host":' .. jstr(host)
       .. ',"issue":' .. jstr(issue) .. ',"maintenance_window":' .. jstr(window) .. '}'
 end
 
 local function dead_end_token()
-  return '{"active":false,"error":"token_expired","expires_at":' .. jstr(jexp)
+  return '{"active":false,"error":' .. jstr(TOKEN_ERRORS[variant + 1]) .. ',"expires_at":' .. jstr(jexp)
       .. ',"token":' .. jstr(jwt) .. ',"host":' .. jstr(host) .. '}'
 end
 
 local function dead_end_deploy()
-  return '{"environment":"staging","status":"maintenance","host":' .. jstr(host)
+  return '{"environment":"staging","status":' .. jstr(DEPLOY_STATUSES[variant + 1]) .. ',"host":' .. jstr(host)
       .. ',"maintenance_window":' .. jstr(window) .. '}'
 end
 

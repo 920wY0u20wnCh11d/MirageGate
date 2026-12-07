@@ -1,5 +1,43 @@
 # Verification Report
 
+## 2026-12-07 re-verification (post-review fixes)
+
+Host: same Kali Linux host, Docker Engine 26.1.5. All review items in
+[review-2026-12-07.md](../review-2026-12-07.md) were fixed and re-verified:
+
+| Command | Result |
+| :--- | :--- |
+| `go vet ./...`, `gofmt -l .`, `go test -race ./...` (golang:1.27-alpine + gcc) | PASS — all 7 packages, incl. new retention/STIX/OCSF/retry-0 tests |
+| `python -m unittest discover -s tests` | PASS — 17 tests (9 baker + 8 renderer YAML-parity) |
+| `./scripts/test-lua.sh` (new) | PASS — 57 Lua unit assertions (signals/IP/XFF/sanitize/seed) |
+| `./scripts/lint-lua.sh`, `make test-edge` | PASS — syntax + OpenResty `-t` (IPv6 listeners, resolver_timeout, metrics) |
+| `make bake` | PASS — 4 schema-valid worlds, date-anchored to the bake day |
+| `make e2e` | **PASS — 26 checks** (was 22; adds cookie reuse, display-only T0 login, cachebuster false-positive regression, restart + concurrent-probe monotonicity) |
+| `make verify-isolation` | PASS — all 25 checks |
+| `make benchmark` | PASS — 139.9 MiB total; edge p50 0.95 ms / p95 1.75 ms; API p95 0.84 ms (probes now run from fresh-IP disposable containers, independent of prior deception state) |
+| `make loadtest` (new) | PASS — 27 046 requests / 15 s (~1 800 req/s), benign T0 p95 31.7 ms all-200, zero 5xx/connection errors; per-IP `limit_conn` 429s observed as designed |
+| Trivy config scan (HIGH,CRITICAL, exit-code 1) | PASS — 0 findings after Dockerfile USER fixes |
+| `sh -n scripts/*.sh`, compose `config -q` | PASS |
+
+Notable E2E evidence for the reproduced bugs:
+
+```text
+PASS  valid session cookie is reused (no per-request rotation)
+PASS  T0 login form is display-only (no credential funnel)
+PASS  benign browser cachebuster stays T0 (no false escalation)
+PASS  edge restart + concurrent probes keep tier and world consistent
+PASS  edge fails open during a Valkey outage (0.29s)
+E2E PASS: 26 checks
+```
+
+The pre-existing live stack's data volumes were backed up before the
+volume-resetting E2E run and restored afterwards; the fixed stack is running
+with the original IOC evidence intact.
+
+---
+
+## 2026-12-06 reference run
+
 Date: 2026-12-06 (Asia/Macau)  
 Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB RAM  
 Runtime: Docker Engine 26.1.5, Docker Compose v2.39.1, Go 1.27.4, Python 3.12.6  

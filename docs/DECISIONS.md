@@ -14,11 +14,11 @@ overview is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | :--- | ---: | :--- |
 | `canary` | 1 | URI equals/starts with `/robots.txt`, `/internal-staging/`, `/api/v2/debug/`, `/legacy-admin`, `/config/` |
 | `path_depth` | 1 | ≥ 3 slashes or URI length > 40 |
-| `cadence` | 1 | actor request count ≥ 8 in 10 s (shared-dict sliding window) |
+| `cadence` | 1 | actor request rate ≥ 8 in 10 s (shared-dict sliding window, weighted-counter approximation) |
 | `tooling` | 1 | UA contains python/curl/wget/go-http-client/aiohttp/httpx/headless/scanner tokens |
 | `method_anomaly` | 1 | non-GET/HEAD/OPTIONS on a lure path |
-| `trap_probe` | 3 | `validate`, `consistency`, `manifest.json`, `ledger.json`, `verify`/`consistency`/`check`/`cachebuster`/`*` args, or HEAD/OPTIONS on lures at T1+ |
-| `exploit_attempt` | 4 | write/credential POST on a lure, traversal, injection markers, null byte |
+| `trap_probe` | 3 | `validate`, `consistency`, `manifest.json`, `ledger.json` paths; `verify`/`consistency`/`cachebuster` args anywhere; `_`/`check` args **on lure paths only** (benign jQuery cachebusters must not escalate); HEAD/OPTIONS on lures at T1+ |
+| `exploit_attempt` | 4 | write/credential POST on a lure, traversal, injection markers, null byte — in URI, args or the bounded POST body (read for write verbs on lures) |
 | `pivot_attempt` | 4 | URI starts with a configured `pivot_prefixes` entry |
 
 `strong = canary OR cadence OR trap_probe OR exploit_attempt OR pivot_attempt`.
@@ -27,19 +27,22 @@ This prevents escalating on tooling + path-depth alone.
 ### Transition table
 
 Applied in order; `tier` is the maximum of the candidate, the actor's
-persisted tier and the IP floor. It never decreases within the session TTL.
+persisted tier and the IP floor. It never decreases while the actor is active
+(state TTLs slide with each request). T2/T3 require the **prior persisted
+tier**, so the ladder advances at most one step per request; only
+exploit/pivot may jump directly to T4.
 
 | Result | Condition |
 | :--- | :--- |
 | **ALLOW** | client IP ∈ allowlist, or crawler UA on a non-probe path |
 | **T0** | no transition |
 | **T1** | `independent ≥ 2 AND score ≥ 2 AND strong` |
-| **T2** | already T1+ `AND trap_probe AND independent ≥ 2 AND score ≥ 3` |
-| **T3** | already T2+ `AND independent ≥ 3 AND score ≥ 6 AND turns ≥ 10` |
-| **T4** | `exploit_attempt OR pivot_attempt` under `t4_policy: exploit_only`; legacy `t4_policy: volume` uses already T3 `AND turns ≥ 16` |
+| **T2** | prior tier T1+ `AND trap_probe AND independent ≥ 2 AND score ≥ 3` |
+| **T3** | prior tier T2+ `AND independent ≥ 3 AND score ≥ 6 AND turns ≥ 10` |
+| **T4** | `exploit_attempt OR pivot_attempt` under `t4_policy: exploit_only`; legacy `t4_policy: volume` uses prior tier T3 `AND turns ≥ 16` |
 
-Defaults: session TTL 3600 s, cadence 8/10 s, T1 jitter 200–800 ms, T3
-4 × 1000 ms, webhook cooldown 30 min (production), IOC TTL 24 h. All are in
+Defaults: session TTL 3600 s (sliding), cadence 8/10 s, T1 jitter 200–800 ms,
+T3 4 × 1000 ms, webhook cooldown 30 min (production), IOC TTL 24 h. All are in
 `configs/miragegate.example.yaml` and rendered to the edge JSON.
 
 The default `t4_policy: exploit_only` keeps enumeration and consistency
@@ -83,6 +86,12 @@ failure in any of the four live containers.
 
 - Edge hot state is `ngx.shared`; Valkey is a durable mirror only.
 - Hydration and telemetry use 100 ms timeouts and fail open (ignore errors).
+  `resolver_timeout 100ms` bounds DNS too, so a failing embedded DNS cannot
+  stall the first request per actor for the 30 s nginx default.
+- Hydration **merges** (max tier/turns/probes, seed/first_seen only if
+  absent): a stale snapshot can never downgrade a concurrent escalation or
+  switch a locked seed. E2E restarts the edge mid-session and fires parallel
+  probes to prove it.
 - Allowlisted traffic never depends on Valkey.
 - ioc-engine starts its API before/independently of Valkey and retries consumer
   group creation with backoff; the API serves from SQLite during an outage.
@@ -98,41 +107,64 @@ failure in any of the four live containers.
 `scripts/harden-dmz-firewall.sh` builds a dedicated `MIRAGEGATE` chain hooked
 from `DOCKER-USER`:
 
-- edge → valkey subnet accepted, DNS (53) and established/related accepted,
-  other NEW edge egress dropped;
-- SIEM egress rejects RFC1918, loopback, CGNAT, link-local/metadata, multicast
-  and IPv6 ULA/link-local;
+- edge → valkey accepted with the **real** source range (edge_net
+  172.30.20.0/24); established/related accepted and other NEW egress dropped
+  for **both** edge source ranges (172.30.10.0/24 and 172.30.20.0/24), so
+  binding the internal-interface address cannot bypass the lock;
+- no blanket DNS allowance: embedded Docker DNS is container-local and never
+  traverses DOCKER-USER (a :53 ACCEPT to anywhere would be an exfil channel);
+- SIEM egress rejects RFC1918, loopback, CGNAT, link-local/metadata and
+  multicast, with an explicit `MIRAGE_SIEM_ALLOW_CIDRS` exception list for
+  on-prem SIEMs;
+- IPv6 rules are installed only when the MirageGate networks actually have
+  IPv6 subnets, and are scoped to those sources (no host-wide collateral);
 - `apply`/`check`/`remove` actions; check returns non-zero if rules are
-  missing; re-apply after Docker restarts.
+  missing; re-apply after Docker restarts (see
+  `deploy/miragegate-firewall.service` for persistence).
 
-The runtime isolation script separately verifies Docker network membership and
-that edge cannot reach the IoC API by name or IP.
+`ingress_net` must stay non-internal (Docker discards published ports on
+internal networks), so edge egress isolation is enforced by the host firewall
+script above. The runtime isolation script separately verifies Docker network
+membership and that edge cannot reach the IoC API by name or IP.
 
 ---
 
 ## 6. Session and actor identity (security gap #2)
 
 - `actor_key = H(salt | client_ip | UA_family | language_family)`, 32 hex chars.
-- `session_id` is an opaque 32-hex cookie generated per new session; it is
-  not trusted for identity.
+- `session_id` is an opaque 32-hex cookie generated per new session and
+  **reused** while valid (length + hex-class check; Lua patterns have no `{n}`
+  repetition); it is not trusted for identity.
 - Tier, seed, turns and probe count are stored under the actor key in shared
-  memory and mirrored to `sess:<actor>` in Valkey.
+  memory and mirrored to `sess:<actor>` in Valkey. State TTLs slide with
+  activity; one hour of silence expires the session.
 - An IP floor `iptier:<ip>` is mirrored to `sess:ip:<ip>`, so a cookie
   or UA-family reset cannot downgrade the actor; it survives edge restarts.
-- XFF is ignored unless the direct peer is in `trust_proxy_cidrs`.
+- XFF is ignored unless the direct peer is in `trust_proxy_cidrs`; when
+  trusted, the chain is walked **right-to-left skipping trusted hops** (the
+  rightmost untrusted entry is the client). This is safe with both
+  overwrite-style and append-style proxies.
 
-E2E proves a UA/cookie reset stays at T1.
+E2E proves a UA/cookie reset stays at T1, a valid cookie is reused, and
+restart + concurrent probes never downgrade the tier.
 
 ---
 
 ## 7. T2 consistency and trap awareness (security gap #1)
 
 - Trap probes are explicit path/arg/method patterns; they still require ≥ 2
-  independent signals.
+  independent signals. Generic cachebuster args (`_`, `check`) only count on
+  lure paths, so ordinary browser traffic never escalates on them.
 - T2 response bodies use a fixed field order built from `ledger.json`
   (host, issue, maintenance window, expired JWT). No timestamps, random
   values, seed, rotation hints or mutable state are included, so repeated
   probes are byte-identical.
+- Dead-end wording, tarpit comments and the dry-run T4 reason vary per locked
+  seed (deterministic inside a world, different across worlds): no single
+  response body is a global fingerprint for the deployment. Exact bodies are
+  not published in the README.
+- The T0 login page is display-only (no submittable form): a curious human
+  must not be funneled into a credential POST that T4s their whole IP.
 - T2 records `rotation_hint` in telemetry only; it is not returned in the
   response body and does not mutate the active world. Cross-session pool
   rotation is a separate offline operation.
@@ -157,10 +189,11 @@ E2E proves a UA/cookie reset stays at T1.
 ## 9. Webhook retry limits (security gap #4)
 
 - Payload cap 64 KB; queue rows store sanitized, bounded payload.
-- Max retries 5 (configurable 0–20), exponential backoff base 5 s, cap 5 min.
+- Max retries 5 (configurable 0–20; an explicit 0 disables retries and is
+  preserved, not silently defaulted). Exponential backoff base 5 s, cap 5 min.
 - Per-IP/per-tier cooldown (default 30 min); 0 is allowed for E2E.
 - `sending` rows are reclaimed after 10 min; exhausted jobs become
-  `dead`; dead rows and old cooldown rows are pruned by the expiry loop.
+  `dead`; dead **and sent** rows are pruned after 7 days by the expiry loop.
 - Fire only on transition to T3 or T4, never on T0–T2 or repeated same-tier events.
 
 ---
@@ -169,11 +202,18 @@ E2E proves a UA/cookie reset stays at T1.
 
 - OCSF v1.10.0 Detection Finding, `class_uid 2004`, `type_uid 200401`,
   severity mapping T1→Informational(1), T2→Low(2), T3→Medium(3), T4→High(4),
-  stable `finding--<uuid>` UID, ms timestamps, `metadata.version "1.10.0"`.
-- Dedup persisted per (IP, tier, hour) in SQLite and in-process per 10 min.
-- STIX 2.1 bundle with `bundle--<uuid>`, one `indicator--<uuid>` per IOC,
-  `spec_version 2.1`, `pattern_type stix`, IPv4 pattern, created/modified/
-  valid_from/valid_until, confidence, labels and an external reference.
+  **stable** `finding--<uuidv5(ip|tier)>` UID, `confidence_id` per tier
+  (T1 Low, T2 Medium, T3/T4 High), ms timestamps, `metadata.version "1.10.0"`,
+  observables with `type_id` (2 IP Address, 6 URL String).
+- Dedup persisted per (IP, tier) with a sliding 1 h window in SQLite (no
+  clock-hour buckets, which double-emitted across boundaries) and in-process
+  per 10 min; the in-process map is pruned and bounded.
+- STIX 2.1 bundle with `bundle--<uuid>`, one **stable**
+  `indicator--<uuidv5(ip)>` per IOC, `spec_version 2.1`, `pattern_type stix`,
+  family-correct `ipv4-addr`/`ipv6-addr` patterns, millisecond-precision
+  created/modified/valid_from/valid_until, confidence, labels and an external
+  reference. Expired IOCs drop out of the feed instead of being re-animated
+  with a fresh validity window.
 - EDL is plain text, one active IP per line, active = tier ≥ T3 and not expired.
 
 Tests assert these fields and that Vector ingests all T1–T4 findings.
@@ -184,10 +224,13 @@ Tests assert these fields and that Vector ingests all T1–T4 findings.
 
 - Empty `trust_proxy_cidrs` by default: `X-Forwarded-For` is ignored, so a
   direct client cannot spoof its source.
-- When configured, only the first XFF hop from a trusted peer is used, after
-  strict IP parsing; otherwise the socket peer is used.
+- When configured, the XFF chain is walked right-to-left, skipping hops inside
+  `trust_proxy_cidrs`; the rightmost untrusted, strictly parsed IP is the
+  client. Append-style proxies are therefore as safe as overwrite-style ones.
 - CIDRs are validated at config load (Go) and parsed with a dedicated
-  IPv4/IPv6 matcher (Lua).
+  IPv4/IPv6 matcher (Lua) that rejects leading-zero octets and malformed
+  addresses exactly like Go's `netip`, and normalizes hex-form IPv4-mapped
+  IPv6 so IPv4 allowlists match mapped clients.
 - Crawler UA allowlist is documented as spoofable; remove it when evasion risk
   outweighs crawler fairness.
 
@@ -196,15 +239,26 @@ Tests assert these fields and that Vector ingests all T1–T4 findings.
 ## 12. Operability
 
 - ioc-engine fails fast if required secrets are missing/short/placeholders.
-- `make init` rewrites ACL/config/cert; restart the stack afterwards.
+- `make init` rewrites ACL/config/cert; restart the stack afterwards. The
+  session salt is preserved across re-init (rotating it would orphan every
+  actor's tier/seed); delete the `MIRAGE_SESSION_SALT` line to rotate it
+  explicitly after a suspected compromise.
 - Compose config is validated in CI and `make validate`.
+- Images are pinned by tag **and multi-arch manifest digest**; the SLM
+  llama.cpp build is pinned to a release tag (`b13044`), not moving HEAD.
+- Live services use `restart: unless-stopped`; `make down` keeps data
+  volumes (use `make down-v` to delete evidence deliberately).
+- Edge telemetry error counters are exposed on the internal-only
+  `127.0.0.1:8081/metrics`; `health_user` may run read-only `INFO` for
+  eviction/memory monitoring.
 - Image tags were checked with `docker manifest inspect`: OpenResty 1.31,
   Valkey 9.2.1, Vector 0.63.0, distroless static nonroot, golang 1.27, Python
   3.13-slim-trixie all resolve on linux/amd64. (arm64 is supported by the same
   multi-arch tags; only amd64 was executed in this environment.)
 - RAM claim is measured, not assumed: reference run totals ~141 MiB for the
   four live containers, below the 300 MiB ceiling. Vector is the largest
-  contributor (~104 MiB) and can be tuned.
+  contributor (~104 MiB) and can be tuned. `make loadtest` adds a sustained
+  concurrent-load check (benign T0 p95 < 250 ms, no 5xx/connection errors).
 
 ---
 
@@ -234,7 +288,43 @@ Tests assert these fields and that Vector ingests all T1–T4 findings.
   `ioc_events` table.
 - The IOC row remains a latest-state view; `signals`/URI describe the last
   request, while `signal_counts` and `last_escalation` answer why the tier rose.
-- Evidence is bounded to 30 days by the existing five-minute expire loop.
+- Evidence is bounded to 30 days **and 1 M rows** by the five-minute expire
+  loop; IOC rows themselves are deleted one TTL after last seen.
 - OCSF and transition webhooks include the triggering request ID, previous tier,
   independent-signal count, turn count and cumulative signal counts; the Pull API
   exposes `/api/v1/iocs/{ip}` and `/api/v1/iocs/{ip}/events`.
+
+---
+
+## 15. Post-implementation review fixes (2026-12-07)
+
+The implementation review in [review-2026-12-07.md](../review-2026-12-07.md)
+found four reproduced defects and several gaps; all were addressed:
+
+- **Cookie validator**: `^%x{32}$` is not a Lua pattern (no `{n}` repetition);
+  sid rotated on every request. Fixed with explicit length + hex-class checks;
+  E2E now echoes a valid cookie and asserts reuse.
+- **Hydration race**: blind snapshot overwrites could downgrade concurrent
+  escalations. Hydration now merges (max) and keeps existing seed/first_seen;
+  E2E restarts the edge and fires parallel probes.
+- **Config drift**: the hand-rolled YAML subset kept inline comments, so the
+  edge and Go could enforce different T4 policies. The renderer now uses
+  PyYAML (strict, loudly-failing fallback) with parity tests.
+- **DNS bound**: `resolver_timeout 100ms` makes the fail-open claim true even
+  when the embedded DNS fails.
+- False-positive funnel: `_`/`check` cachebusters only score on lures; T2/T3
+  require the prior persisted tier; the T0 login form is display-only.
+- Consumer recovery: startup pending replay + periodic `XAUTOCLAIM`;
+  acknowledgements only after successful handling (poison excepted).
+- Lifecycle: IOC rows deleted after TTL, sent webhook rows pruned, OCSF dedup
+  map pruned, evidence row cap; README lifecycle table corrected.
+- Feeds: STIX ms timestamps, stable indicator IDs, IPv6 patterns, expired
+  exclusion; OCSF stable finding UIDs, per-tier confidence, observable
+  `type_id`; sliding dedup window.
+- Hardening: rightmost-untrusted XFF walk, IP parser parity with Go `netip`,
+  IPv6 listeners, firewall source-range/DNS/SIEM-exception fixes,
+  restart policies, `make down` keeps volumes, digest-pinned images,
+  pinned llama.cpp, blocking Trivy config scan, Lua unit tests, load test,
+  per-seed response wording variants, configurable `exit_url`, entropy-backed
+  RNG seed, bake-date-anchored worlds. (`ingress_net` stays non-internal:
+  Docker discards published ports on internal networks.)

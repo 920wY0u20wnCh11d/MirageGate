@@ -2,8 +2,6 @@
 package ocsf
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,7 +9,14 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+// findingNS anchors deterministic (UUIDv5) finding identities: the same
+// IP/tier keeps the same finding UID across emissions and restarts so SIEMs
+// can correlate updates instead of accumulating duplicates.
+var findingNS = uuid.NewSHA1(uuid.NameSpaceDNS, []byte("miragegate.invalid"))
 
 type Finding struct {
 	IP           string
@@ -110,6 +115,19 @@ func severity(tier string) (int, string) {
 	}
 }
 
+// confidenceID mirrors the engine's numeric confidence (T1 30, T2 50,
+// T3 75, T4 95) onto the OCSF Low/Medium/High enum.
+func confidenceID(tier string) int {
+	switch tier {
+	case "T1":
+		return 1 // Low
+	case "T2":
+		return 2 // Medium
+	default:
+		return 3 // High (T3/T4)
+	}
+}
+
 // Emit writes one finding. It returns false when the same IP/tier was emitted
 // within the dedupe window.
 func (w *Writer) Emit(f Finding) (bool, error) {
@@ -128,7 +146,7 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 	}
 
 	severityID, severityName := severity(f.Tier)
-	findingUID := newUID("finding")
+	findingUID := "finding--" + uuid.NewSHA1(findingNS, []byte(f.IP+"|"+f.Tier)).String()
 	signalCounts := f.SignalCounts
 	if signalCounts == nil {
 		signalCounts = map[string]int{}
@@ -162,14 +180,14 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 			"first_seen_time": now.UnixMilli(),
 			"last_seen_time":  now.UnixMilli(),
 			"types":           []string{"Deception Activity"},
-			"confidence_id":   3,
+			"confidence_id":   confidenceID(f.Tier),
 		},
 		"src_endpoint": map[string]any{
 			"ip": f.IP,
 		},
 		"observables": []map[string]any{
-			{"name": "src_endpoint.ip", "type": "IP Address", "value": f.IP},
-			{"name": "http_request.url", "type": "URL String", "value": f.URI},
+			{"name": "src_endpoint.ip", "type_id": 2, "type": "IP Address", "value": f.IP},
+			{"name": "http_request.url", "type_id": 6, "type": "URL String", "value": f.URI},
 		},
 		"unmapped": map[string]any{
 			"tier":          f.Tier,
@@ -202,6 +220,16 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 	}
 	w.size += int64(n)
 	w.seen[key] = now
+	// Bound the in-process dedup map: entries older than the window are
+	// useless, and one entry per unique IP|tier must not leak memory inside
+	// the container's tight limit.
+	if len(w.seen) > 4096 {
+		for k, emitted := range w.seen {
+			if now.Sub(emitted) >= w.dedupe {
+				delete(w.seen, k)
+			}
+		}
+	}
 	return true, nil
 }
 
@@ -223,15 +251,4 @@ func (w *Writer) rotateLocked() error {
 	w.file = f
 	w.size = 0
 	return nil
-}
-
-func newUID(prefix string) string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return prefix + "--00000000-0000-4000-8000-000000000000"
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return prefix + "--" + hex.EncodeToString(b[0:4]) + "-" + hex.EncodeToString(b[4:6]) + "-" +
-		hex.EncodeToString(b[6:8]) + "-" + hex.EncodeToString(b[8:10]) + "-" + hex.EncodeToString(b[10:16])
 }

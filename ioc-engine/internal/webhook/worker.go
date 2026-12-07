@@ -71,7 +71,9 @@ func (w *Worker) ProcessOnce(ctx context.Context) (int, error) {
 }
 
 func (w *Worker) maxRetries() int {
-	if w.MaxRetries <= 0 {
+	// 0 is a valid configuration ("no retries after the first attempt");
+	// only a negative value means "use the default".
+	if w.MaxRetries < 0 {
 		return 5
 	}
 	return w.MaxRetries

@@ -45,7 +45,6 @@ local THRESHOLD_DEFAULTS = {
   t3_score = 6,
   t3_min_signals = 3,
   t3_min_turns = 10,
-  t4_score = 9,
   t4_min_turns = 16,
   session_ttl_seconds = 3600,
   cadence_window_seconds = 10,
@@ -93,6 +92,21 @@ for _, ua in ipairs(cfg.crawler_allowlist or {}) do
 end
 cfg.crawler_allowlist = crawler
 
+-- Optional real-site exit URL for the human-safe exit links. Restrict to
+-- URL/path-safe characters so it can never break out of an href attribute.
+local exit_url = cfg.exit_url
+if type(exit_url) == "string" and exit_url ~= "" and exit_url ~= "/" then
+  if exit_url:match("^[A-Za-z0-9:/._%-%?=&~#]+$") then
+    cfg.exit_url = exit_url
+  else
+    log(ngx.WARN, "ignoring unsafe exit_url; exit links stay on /")
+    cfg.exit_url = nil
+  end
+else
+  cfg.exit_url = nil
+end
+local exit_repl = cfg.exit_url and cfg.exit_url:gsub("%%", "%%%%")
+
 package.loaded["mirage_config"] = cfg
 package.loaded["mirage_salt"] = os.getenv("MIRAGE_SESSION_SALT") or "miragegate-insecure-dev-salt"
 
@@ -103,6 +117,10 @@ local seed_seen = {}
 local file_count = 0
 
 local function store(seed, rel, body)
+  if exit_repl and rel:sub(-5) == ".html" then
+    body = body:gsub('href="/">Return to Main Site',
+      'href="' .. exit_repl .. '">Return to Main Site', 1)
+  end
   local ok, err = worlds:set("w:" .. seed .. ":" .. rel, body)
   if not ok then
     log(ngx.ERR, "failed to cache " .. seed .. "/" .. rel .. ": " .. tostring(err))

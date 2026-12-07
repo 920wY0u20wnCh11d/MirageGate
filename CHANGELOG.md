@@ -5,8 +5,63 @@ All notable changes to MirageGate are documented here. This project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Review fixes (see [review-2026-12-07.md](review-2026-12-07.md) and
+  [docs/DECISIONS.md §15](docs/DECISIONS.md)):
+  - Session cookie validator: `^%x{32}$` is not a Lua pattern, so `sid` was
+    re-issued on every request. Valid cookies are now reused; E2E echoes the
+    cookie and asserts no rotation.
+  - Hydration race: Valkey snapshots now merge (max) into shared state instead
+    of blind overwrites, so concurrent escalations are never downgraded and a
+    locked seed is never switched. E2E restarts the edge mid-session and fires
+    parallel probes.
+  - Config drift: the edge-config renderer uses PyYAML for exact parity with
+    the Go loader (inline comments no longer change T4 policy silently); the
+    dependency-free fallback fails loudly outside its strict subset. Parity
+    tests added.
+  - Fail-open bound: `resolver_timeout 100ms` — a failing embedded DNS can no
+    longer stall the first request per actor for 30 s.
+  - False positives: `_`/`check` cachebuster args only score as trap probes on
+    lure paths; T2/T3 require the prior persisted tier (one ladder step per
+    request, exploit/pivot jump excepted); the T0 login page is display-only.
+  - Consumer recovery: pending stream entries are replayed at startup and
+    reclaimed via periodic `XAUTOCLAIM`; events are acknowledged only after
+    successful handling (poison messages excepted).
+  - Data lifecycle: IOC rows are deleted one TTL after last seen; sent webhook
+    rows are pruned; the OCSF in-process dedup map is pruned/bounded; evidence
+    is capped at 1 M rows. README lifecycle tables corrected (all languages).
+  - STIX: millisecond timestamps, stable per-IP indicator IDs (UUIDv5),
+    family-correct `ipv6-addr` patterns, expired IOCs excluded instead of
+    re-animated. OCSF: stable per-(IP,tier) finding UIDs, per-tier
+    `confidence_id`, observable `type_id`, sliding dedup window (no clock-hour
+    bucket double-emission).
+  - `max_retries: 0` is preserved (no retries) instead of silently becoming 5;
+    removed the unused `t4_score` knob.
+  - XFF: rightmost-untrusted-hop walk (safe with append-style proxies); Lua IP
+    parser parity with Go `netip` (leading zeros/malformed IPv6 rejected,
+    hex-form IPv4-mapped normalization); IPv6 listeners added.
+  - Firewall script: rules match both edge source ranges, no blanket DNS
+    allowance, `MIRAGE_SIEM_ALLOW_CIDRS` exceptions for on-prem SIEMs, IPv6
+    rules scoped to actual MirageGate subnets; systemd persistence example.
+  - Live services use `restart: unless-stopped`.
+
 ### Added
 
+- Lua unit tests (`make test-lua-unit`, 57 assertions) for signals, IP/CIDR
+  parsing, XFF trust walking and sanitization; sustained load test
+  (`make loadtest`).
+- `exit_url` config retargets human-safe exit links (baked pages rewritten at
+  preload); internal-only edge `/metrics` telemetry error counters;
+  `health_user` read-only `INFO` for eviction monitoring.
+- Per-seed wording variants for dead ends, tarpit comments and the dry-run T4
+  body (deterministic inside a locked world; no global response fingerprint).
+- Image pins by multi-arch manifest digest; llama.cpp pinned to release
+  `b13044`; Trivy config scan is now blocking in CI.
+- `make down-v` (destructive) split from `make down`, which now keeps data
+  volumes; `make init` preserves the session salt across re-init.
+- Worlds anchor to the bake date (no more frozen-2024 "active deployments");
+  entropy-backed worker RNG seed.
 - Cumulative IoC evidence: per-signal counters, `first_tier`, `tier_since`,
   the triggering `last_escalation` and an append-only `ioc_events` history
   retained for 30 days.

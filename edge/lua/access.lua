@@ -52,22 +52,7 @@ end
 
 local function client_ip(remote)
   local trusted = package.loaded["mirage_trusted_proxies"] or cfg.trust_proxy_cidrs or {}
-  if #trusted > 0 and iputils.cidr_match_any(remote, trusted) then
-    local header = ngx.req.get_headers()["x-forwarded-for"]
-    if type(header) == "table" then
-      header = header[1]
-    end
-    if type(header) == "string" then
-      local first = header:match("^%s*([^,]+)")
-      if first then
-        first = sanitize.clean(first, 64)
-        if iputils.parse(first) then
-          return iputils.normalize(first)
-        end
-      end
-    end
-  end
-  return remote
+  return iputils.client_ip(remote, ngx.req.get_headers()["x-forwarded-for"], trusted)
 end
 
 local function flatten_args(args)
@@ -141,7 +126,8 @@ local language = lang_family(ngx.var.http_accept_language)
 local actor_key = ngx.md5(salt .. "|actor|" .. ip .. "|" .. family .. "|" .. language)
 
 local session_id = ngx.var.cookie_sid
-if not session_id or not session_id:match("^%x{32}$") then
+-- Lua patterns have no {n} repetition: validate length + hex class explicitly.
+if not session_id or #session_id ~= 32 or not session_id:match("^%x+$") then
   -- Opaque per-session value; identity and tiering stay keyed to actor_key.
   session_id = ngx.md5(salt .. "|sid|" .. actor_key .. "|" .. tostring(ngx.now())
       .. "|" .. tostring(ngx.worker.pid()) .. "|" .. tostring(ngx.var.request_id)
@@ -170,7 +156,41 @@ local ip_tier = num(cache:get("iptier:" .. ip), 0)
 local tier_prev = math.max(tier_local, ip_tier)
 local turns = cache:incr("turns:" .. actor_key, 1, 0, TTL) or 1
 local probe_count = num(cache:get("probes:" .. actor_key), 0)
-local rate = cache:incr("rate:" .. actor_key, 1, 0, RATE_WINDOW) or 1
+
+-- Sliding-window request rate (weighted counter approximation): blend the
+-- previous fixed window's count by the elapsed fraction of the current one.
+local now = ngx.now()
+local wid = math.floor(now / RATE_WINDOW)
+local rate_key = "ratec:" .. actor_key
+local stored_w = num(cache:get("ratew:" .. actor_key), -1)
+local rate_cur
+if stored_w ~= wid then
+  local prev_count = 0
+  if stored_w == wid - 1 then
+    prev_count = num(cache:get(rate_key), 0)
+  end
+  cache:set("ratep:" .. actor_key, prev_count, RATE_WINDOW * 2)
+  cache:set("ratew:" .. actor_key, wid, RATE_WINDOW * 2)
+  cache:set(rate_key, 1, RATE_WINDOW * 2)
+  rate_cur = 1
+else
+  rate_cur = cache:incr(rate_key, 1, 0, RATE_WINDOW * 2) or 1
+end
+local rate_prev = num(cache:get("ratep:" .. actor_key), 0)
+local rate = rate_prev * (1 - (now - wid * RATE_WINDOW) / RATE_WINDOW) + rate_cur
+
+-- Bounded body inspection for write verbs on lures: injection/traversal in a
+-- POST body must not be invisible just because the decoy never proxies it.
+local body = ""
+if method == "POST" or method == "PUT" or method == "PATCH" or method == "DELETE" then
+  if signals.is_decoy(uri) or uri == "/login" then
+    ngx.req.read_body()
+    local data = ngx.req.get_body_data()
+    if data then
+      body = data:sub(1, 8192)
+    end
+  end
+end
 
 local signal = signals.detect({
   uri = uri,
@@ -180,6 +200,7 @@ local signal = signals.detect({
   rate = rate,
   tier = tier_prev,
   turns = turns,
+  body = body,
   config = cfg,
 })
 
@@ -190,10 +211,13 @@ local candidate = tier_prev
 if independent >= num(th.t1_min_signals, 2) and score >= num(th.t1_score, 2) and signal.strong then
   candidate = math.max(candidate, 1)
 end
-if candidate >= 1 and signal.trap_probe and independent >= 2 and score >= num(th.t2_score, 3) then
+-- T2/T3 require the PRIOR persisted tier ("already T1+/T2+"), not the
+-- candidate computed in this same request: the ladder advances at most one
+-- step per request, except for the documented exploit/pivot jump to T4.
+if tier_prev >= 1 and signal.trap_probe and independent >= 2 and score >= num(th.t2_score, 3) then
   candidate = math.max(candidate, 2)
 end
-if candidate >= 2
+if tier_prev >= 2
     and independent >= num(th.t3_min_signals, 3)
     and score >= num(th.t3_score, 6)
     and turns >= num(th.t3_min_turns, 10) then
@@ -205,7 +229,7 @@ if t4_policy ~= "volume" then
 end
 if t4_policy == "volume" then
   -- Legacy containment mode: sustained volume can eventually reach T4.
-  if candidate >= 3 and turns >= num(th.t4_min_turns, 16) then
+  if tier_prev >= 3 and turns >= num(th.t4_min_turns, 16) then
     candidate = math.max(candidate, 4)
   end
 else
@@ -236,6 +260,16 @@ local first_seen = cache:get("first_seen:" .. actor_key)
 if not first_seen then
   first_seen = ngx.time()
   cache:set("first_seen:" .. actor_key, first_seen, TTL)
+end
+
+-- Sliding session TTL: activity refreshes the actor/IP state so an engaged
+-- actor keeps its tier and locked world; 1 h of silence expires the session.
+for _, key in ipairs({
+  "turns:" .. actor_key, "tier:" .. actor_key, "seed:" .. actor_key,
+  "probes:" .. actor_key, "first_seen:" .. actor_key, "hydrated:" .. actor_key,
+  "iptier:" .. ip, "iphydrated:" .. ip,
+}) do
+  cache:expire(key, TTL)
 end
 
 local TIERS = { "T0", "T1", "T2", "T3", "T4" }

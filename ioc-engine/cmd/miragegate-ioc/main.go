@@ -96,7 +96,7 @@ func main() {
 	worker := &webhook.Worker{
 		Store:      st,
 		Sender:     sender,
-		MaxRetries: cfg.Webhooks.MaxRetries,
+		MaxRetries: cfg.Webhooks.Retries(),
 		Base:       cfg.RetryBase(),
 		Interval:   time.Second,
 		Logger:     logger,

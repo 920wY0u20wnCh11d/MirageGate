@@ -51,24 +51,56 @@ func TestUpsertPreservesFirstSeenAndFiltersTiers(t *testing.T) {
 	}
 }
 
-func TestExpireDeactivatesStaleIOCs(t *testing.T) {
+func TestExpireDeletesStaleIOCs(t *testing.T) {
 	s := openTemp(t)
 	ctx := context.Background()
 	stale := time.Now().Add(-48 * time.Hour).UTC()
 	s.UpsertIOC(ctx, IOC{IP: "9.9.9.9", Tier: "T3", FirstSeen: stale, LastSeen: stale, Active: true})
+	fresh := time.Now().UTC()
+	s.UpsertIOC(ctx, IOC{IP: "8.8.8.8", Tier: "T1", FirstSeen: fresh, LastSeen: fresh, Active: false})
 	if err := s.Expire(ctx, 24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	got, ok, err := s.GetIOC(ctx, "9.9.9.9")
-	if err != nil || !ok {
-		t.Fatalf("get: %v %v", ok, err)
+	if _, ok, err := s.GetIOC(ctx, "9.9.9.9"); err != nil || ok {
+		t.Fatalf("expected stale IOC row deleted, got ok=%v err=%v", ok, err)
 	}
-	if got.Active {
-		t.Fatal("expected stale IOC to be deactivated")
+	if _, ok, err := s.GetIOC(ctx, "8.8.8.8"); err != nil || !ok {
+		t.Fatalf("fresh IOC must survive expiry: ok=%v err=%v", ok, err)
 	}
 	ips, err := s.ActiveIPs(ctx, 10)
 	if err != nil || len(ips) != 0 {
 		t.Fatalf("expected no active IPs, got %#v %v", ips, err)
+	}
+}
+
+func TestExpirePrunesSentWebhooks(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := s.EnqueueWebhook(ctx, WebhookJob{
+		IP: "1.2.3.4", Tier: "T3", Target: "https://example.com/hook",
+		Payload: `{}`, NextAttempt: now.Add(-time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.ClaimDueWebhooks(ctx, now, 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("claim: %#v %v", jobs, err)
+	}
+	if err := s.MarkWebhookSent(ctx, jobs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Age the sent row past the 7-day queue retention.
+	if _, err := s.db.ExecContext(ctx, "UPDATE webhook_queue SET updated_at=?",
+		now.Add(-8*24*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Expire(ctx, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	depth, err := s.QueueDepth(ctx)
+	if err != nil || depth["sent"] != 0 {
+		t.Fatalf("expected sent row pruned, got %#v %v", depth, err)
 	}
 }
 

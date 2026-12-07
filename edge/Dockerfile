@@ -1,5 +1,5 @@
 # Hardened non-root OpenResty edge.
-FROM openresty/openresty:1.31-alpine
+FROM openresty/openresty:1.31-alpine@sha256:604c8c67ac5531f564c4ad282a8c3bb137c5a5ecb6caefb6e4354fae9d96b637
 
 RUN addgroup -g 10001 -S mirage && \
     adduser -S -D -H -u 10001 -G mirage mirage

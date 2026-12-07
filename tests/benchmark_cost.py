@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Measure defender-side memory/latency overhead and the attacker time cost.
 
-Runs against a live stack (base or E2E). It does not require dry-run=false, but
-the deception-turn section will tarpit/drop only when the stack was started
-with MIRAGE_DRY_RUN=false.
+Runs against a live stack (base or E2E). Edge probes run from a disposable
+container with a FRESH source IP on ingress_net, so measurements are
+independent of prior deception state (an IP floor from an earlier E2E run
+would otherwise tarpit/drop host-originated probes). It does not require
+dry-run=false, but the deception-turn section will tarpit/drop only when the
+stack was started with MIRAGE_DRY_RUN=false.
 """
 from __future__ import annotations
 
 import http.client
 import json
+import random
 import re
 import statistics
 import subprocess
@@ -20,6 +24,44 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = [str(ROOT / "scripts" / "compose.sh"), "-f", str(ROOT / "compose.yaml")]
 SERVICES = ["edge", "valkey", "ioc-engine", "vector"]
 PY_UA = "python-requests/2.31.0"
+PYTHON_IMAGE = "python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+NETWORK = "miragegate_ingress_net"
+
+PROBE_WORKER = r'''
+import http.client, json, sys, time
+host, port, path, count, ua = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5]
+values, status = [], 0
+for _ in range(count):
+    start = time.monotonic()
+    conn = http.client.HTTPConnection(host, port, timeout=15)
+    try:
+        conn.request("GET", path, headers={"User-Agent": ua})
+        resp = conn.getresponse()
+        resp.read()
+        status = resp.status
+        values.append((time.monotonic() - start) * 1000)
+    except OSError:
+        values.append((time.monotonic() - start) * 1000)
+        status = 0
+    finally:
+        conn.close()
+print(json.dumps({"values": values, "status": status}))
+'''
+
+
+def fresh_edge_probe(path: str, count: int, ua: str) -> tuple[list[float], int]:
+    """Run count GET probes from a disposable fresh-IP container."""
+    cmd = [
+        "docker", "run", "--rm", "--network", NETWORK,
+        "--ip", f"172.30.10.{random.randint(128, 250)}",
+        PYTHON_IMAGE, "python", "-c", PROBE_WORKER,
+        "edge", "8080", path, str(count), ua,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=count * 16 + 120)
+    if proc.returncode != 0:
+        raise SystemExit(f"edge probe container failed: {proc.stderr[-500:]}")
+    data = json.loads(proc.stdout)
+    return data["values"], data["status"]
 
 
 def compose(*args: str, timeout: float = 60) -> subprocess.CompletedProcess:
@@ -85,7 +127,7 @@ def percentile(values: list[float], pct: float) -> float:
     return ordered[index]
 
 
-def latency(host: str, port: int, path: str, count: int = 40, ua: str = "MirageGate-Bench/1.0") -> tuple[list[float], int]:
+def host_latency(host: str, port: int, path: str, count: int = 40, ua: str = "MirageGate-Bench/1.0") -> tuple[list[float], int]:
     values = []
     last_status = 0
     for _ in range(count):
@@ -106,21 +148,8 @@ def latency(host: str, port: int, path: str, count: int = 40, ua: str = "MirageG
 
 
 def agent_turns(count: int = 12) -> tuple[list[float], list[int]]:
-    times, statuses = [], []
-    for _ in range(count):
-        start = time.monotonic()
-        conn = http.client.HTTPConnection("127.0.0.1", 8080, timeout=15)
-        try:
-            conn.request("GET", "/api/v2/debug/tokens/validate", headers={"User-Agent": PY_UA})
-            resp = conn.getresponse()
-            resp.read()
-            statuses.append(resp.status)
-        except (ConnectionError, OSError):
-            statuses.append(0)
-        finally:
-            conn.close()
-        times.append((time.monotonic() - start) * 1000)
-    return times, statuses
+    times, status = fresh_edge_probe("/api/v2/debug/tokens/validate", count, PY_UA)
+    return times, [status]
 
 
 def main() -> int:
@@ -129,8 +158,8 @@ def main() -> int:
     total_mem = sum(row["mem_bytes"] for row in rows)
     total_mem_mib = total_mem / 1024**2
 
-    edge_values, edge_status = latency("127.0.0.1", 8080, "/")
-    api_values, api_status = latency("127.0.0.1", 9090, "/healthz")
+    edge_values, edge_status = fresh_edge_probe("/", 40, "MirageGate-Bench/1.0")
+    api_values, api_status = host_latency("127.0.0.1", 9090, "/healthz")
 
     print("Live container footprint")
     print(f"{'service':<12} {'memory':>18} {'cpu':>8}")

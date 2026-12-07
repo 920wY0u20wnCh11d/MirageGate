@@ -40,7 +40,20 @@ IOC_PASS="$(gen_secret)"
 HEALTH_PASS="$(gen_secret)"
 API_TOKEN="$(gen_secret)"
 HMAC_SECRET="$(gen_secret)"
-SESSION_SALT="$(gen_secret)"
+# Rotating the session salt orphans every actor's tier/seed (they are keyed by
+# a salted hash). Keep an existing strong salt; rotate it explicitly by
+# deleting the MIRAGE_SESSION_SALT line after a suspected compromise.
+EXISTING_SALT="$(grep -m1 '^MIRAGE_SESSION_SALT=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+case "$EXISTING_SALT" in
+  ""|change-me|miragegate-dev-salt|miragegate-insecure-dev-salt)
+    SESSION_SALT="$(gen_secret)" ;;
+  *)
+    if [ "${#EXISTING_SALT}" -ge 16 ]; then
+      SESSION_SALT="$EXISTING_SALT"
+    else
+      SESSION_SALT="$(gen_secret)"
+    fi ;;
+esac
 
 set_kv VALKEY_PASS "$EDGE_PASS"
 set_kv IOC_VALKEY_PASS "$IOC_PASS"

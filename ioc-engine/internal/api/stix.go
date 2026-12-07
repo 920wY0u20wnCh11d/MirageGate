@@ -1,14 +1,22 @@
 package api
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/netip"
 	"time"
 
+	"github.com/google/uuid"
 	"miragegate/ioc-engine/internal/store"
 )
+
+// stixTimeLayout is RFC3339 with the millisecond precision STIX 2.1 requires.
+const stixTimeLayout = "2006-01-02T15:04:05.000Z07:00"
+
+// indicatorNS anchors deterministic (UUIDv5) indicator identities so repeated
+// feed pulls reference the same object for the same IP instead of creating
+// duplicates downstream.
+var indicatorNS = uuid.NewSHA1(uuid.NameSpaceDNS, []byte("miragegate.invalid"))
 
 type stixBundle struct {
 	Type    string          `json:"type"`
@@ -47,8 +55,10 @@ func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
 	objects := make([]stixIndicator, 0, len(iocs))
 	for _, ioc := range iocs {
 		validUntil := ioc.LastSeen.Add(ttl)
-		if validUntil.Before(now) {
-			validUntil = now.Add(ttl)
+		if !validUntil.After(now) {
+			// Expired indicators are not re-animated with a fresh validity
+			// window; they simply drop out of the feed.
+			continue
 		}
 		created := ioc.FirstSeen.UTC()
 		if created.IsZero() || created.After(now) {
@@ -58,18 +68,22 @@ func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
 		if modified.Before(created) {
 			modified = created
 		}
+		patternObject := "ipv4-addr"
+		if addr, err := netip.ParseAddr(ioc.IP); err == nil && addr.Is6() {
+			patternObject = "ipv6-addr"
+		}
 		objects = append(objects, stixIndicator{
 			Type:        "indicator",
 			SpecVersion: "2.1",
-			ID:          "indicator--" + newUUID(),
-			Created:     created.Format(time.RFC3339),
-			Modified:    modified.Format(time.RFC3339),
+			ID:          "indicator--" + uuid.NewSHA1(indicatorNS, []byte(ioc.IP)).String(),
+			Created:     created.Format(stixTimeLayout),
+			Modified:    modified.Format(stixTimeLayout),
 			Name:        "MirageGate " + ioc.Tier + " actor " + ioc.IP,
 			Description: "IP observed interacting with a MirageGate deception tier (seed " + ioc.Seed + ").",
-			Pattern:     "[ipv4-addr:value = '" + ioc.IP + "']",
+			Pattern:     "[" + patternObject + ":value = '" + ioc.IP + "']",
 			PatternType: "stix",
-			ValidFrom:   created.Format(time.RFC3339),
-			ValidUntil:  validUntil.Format(time.RFC3339),
+			ValidFrom:   created.Format(stixTimeLayout),
+			ValidUntil:  validUntil.Format(stixTimeLayout),
 			Confidence:  ioc.Confidence,
 			Labels:      []string{"malicious-activity", "deception"},
 			ExternalReferences: []stixRef{
@@ -83,18 +97,7 @@ func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(stixBundle{
 		Type:    "bundle",
-		ID:      "bundle--" + newUUID(),
+		ID:      "bundle--" + uuid.New().String(),
 		Objects: objects,
 	})
-}
-
-func newUUID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "00000000-0000-4000-8000-000000000000"
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return hex.EncodeToString(b[0:4]) + "-" + hex.EncodeToString(b[4:6]) + "-" +
-		hex.EncodeToString(b[6:8]) + "-" + hex.EncodeToString(b[8:10]) + "-" + hex.EncodeToString(b[10:16])
 }

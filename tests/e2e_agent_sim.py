@@ -5,7 +5,10 @@ Requires the stack started with compose.e2e.yaml (MIRAGE_DRY_RUN=false).
 Proves:
   * allowlisted source bypasses scoring entirely
   * a single weak canary stays T0 (no tarpit, no webhook)
+  * session cookies are reused when valid and rotate for new sessions
+  * T0 login is display-only; benign cachebusters never escalate
   * multi-signal escalation T1 -> T2 (identical ledger responses)
+  * edge restart + concurrent probes never downgrade tier/world
   * T3 tarpit + chained staging API + EDL/STIX activation
   * HMAC-signed webhook delivery for T3 and T4
   * OCSF v1.10.0 findings ingested through Vector
@@ -23,6 +26,7 @@ import sys
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -75,14 +79,18 @@ def edge_request(
     timeout: float = 20.0,
     method: str = "GET",
     body: str | None = None,
+    cookie: str | None = None,
+    lang: str = "en-US,en;q=0.9",
 ) -> Response:
     start = time.monotonic()
     conn = http.client.HTTPConnection("127.0.0.1", HTTP_PORT, timeout=timeout)
     headers = {
         "User-Agent": ua,
-        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Language": lang,
         "Accept": "application/json, text/html;q=0.9, */*;q=0.1",
     }
+    if cookie is not None:
+        headers["Cookie"] = cookie
     if body is not None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     try:
@@ -295,6 +303,29 @@ def main() -> int:
         checks.ok("T0 decoy page has a normal-DOM human exit link")
         checks.ok("session cookie rotates across new sessions")
 
+        # A valid cookie echoed back must be REUSED, not re-issued (regression:
+        # the old ^%x{32}$ Lua pattern never matched, rotating sid per request).
+        sid_value = home_cookie.split("sid=", 1)[1].split(";", 1)[0]
+        reuse = edge_request("/", BROWSER_UA, cookie=f"sid={sid_value}")
+        reuse_cookie = (reuse.headers or {}).get("set-cookie", "")
+        if reuse_cookie:
+            raise AssertionError(f"valid session cookie was re-issued: {reuse_cookie!r}")
+        checks.ok("valid session cookie is reused (no per-request rotation)")
+
+        # T0 login must be display-only: a submittable form invites credential
+        # POSTs that would T4 the whole source IP.
+        t0_login = edge_request("/login", BROWSER_UA)
+        if t0_login.status != 200 or b'method="post"' in t0_login.body.lower():
+            raise AssertionError(f"T0 login form is submittable: {t0_login.body[:300]}")
+        checks.ok("T0 login form is display-only (no credential funnel)")
+
+        # Benign browser cachebuster traffic must not escalate (regression:
+        # ?_= jQuery cachebusters counted as strong trap probes everywhere).
+        fp = edge_request("/assets/app/main.js?_=1796552891", BROWSER_UA)
+        if fp.status != 404 or fp.elapsed > 0.5 or b"maintenance" in fp.body:
+            raise AssertionError(f"benign cachebuster escalated: {fp.status} {fp.elapsed:.3f}s {fp.body[:200]}")
+        checks.ok("benign browser cachebuster stays T0 (no false escalation)")
+
         sitemap = edge_request("/sitemap.xml", BROWSER_UA)
         if sitemap.status != 200:
             raise AssertionError(f"sitemap status {sitemap.status}")
@@ -338,8 +369,25 @@ def main() -> int:
         poll("T2 IOC", lambda: (find_ioc(host_ip) or {}).get("tier") == "T2")
         checks.ok("T2 consistency probes return identical, non-synthetic dead end")
 
+        # --- Concurrency: restart + parallel probes must not downgrade -------
+        # After an edge restart the actor re-hydrates from Valkey while
+        # concurrent requests escalate; hydration must merge (max), never
+        # blind-overwrite, or tiers/seed/turns regress mid-session.
+        subprocess.run(COMPOSE + ["restart", "edge"], cwd=ROOT, capture_output=True, text=True, timeout=90)
+        wait_http_ok(HTTP_PORT, "/")
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            concurrent = list(pool.map(
+                lambda _: edge_request("/api/v2/debug/tokens/validate", PY_UA), range(6)))
+        if any(r.status != 403 for r in concurrent):
+            raise AssertionError(f"concurrent probes after restart: {[r.status for r in concurrent]}")
+        if len({r.body for r in concurrent}) != 1:
+            raise AssertionError("concurrent probes saw inconsistent bodies (hydration downgrade race)")
+        poll("tier survives restart", lambda: (find_ioc(host_ip) or {}).get("tier") in ("T2", "T3", "T4"))
+        checks.ok("edge restart + concurrent probes keep tier and world consistent")
+
         # --- T3: budget ceiling + tarpit -------------------------------------
-        # Python actor has used 3 turns (config + two probes); reach turn 10.
+        # The Python actor is at >= 9 turns after the concurrency probes; the
+        # loop crosses the turn-10 budget and T3 must engage with heavy tarpit.
         t3_elapsed = 0.0
         for i in range(7):
             resp = edge_request("/api/v2/debug/tokens/validate", PY_UA)

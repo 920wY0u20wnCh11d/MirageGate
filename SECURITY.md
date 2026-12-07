@@ -75,7 +75,9 @@ this by name and by IP.
 
 - `make init` generates 48-hex-character secrets and atomically rewrites
   `.env`, `configs/valkey.acl`, `configs/edge-config.json`, and
-  `certs/tls.{crt,key}`.
+  `certs/tls.{crt,key}`. The session salt is preserved across re-init so
+  actor state is not orphaned; delete the `MIRAGE_SESSION_SALT` line to
+  rotate it explicitly (e.g. after a suspected compromise).
 - `.env` and `configs/valkey.acl` are 0600 on the host.
 - The ACL and TLS key are copied by `init-volumes` into named volumes with
   ownership/modes 999:999 0440 and 10001:10001 0400 respectively. The host key
@@ -93,8 +95,9 @@ this by name and by IP.
 
 - Default user disabled; every client authenticates.
 - `edge_user`: only `sess:*` / `ioc:events` keys, `get/set/incr/expire/xadd`.
-- `ioc_user`: only `ioc:events`, consumer-group commands.
-- `health_user`: `PING` only.
+- `ioc_user`: only `ioc:events`, consumer-group commands (including
+  `xautoclaim`/`xclaim`/`xpending`, used for pending-entry recovery).
+- `health_user`: `PING` plus read-only `INFO` for eviction/memory monitoring.
 - `FLUSHALL`, `FLUSHDB`, `DEBUG`, `MODULE`, `EVAL`,
   `SCRIPT`, `CONFIG`, `SHUTDOWN`, `SLAVEOF`/`REPLICAOF` are
   renamed away; ACL files do not support comments, so the template is filtered
@@ -158,8 +161,10 @@ pipelines. It is not a substitute for treating log data as data in your SOC.
 - `allowlist_cidrs` (file) is unioned with `MIRAGE_ALLOWLIST_CIDRS` (env).
   Allowlisted clients bypass scoring entirely and produce no telemetry.
 - `trust_proxy_cidrs` is empty by default; `X-Forwarded-For` is ignored
-  unless the direct peer is in this list. Do not enable it for direct published
-  ports without a trusted proxy in front.
+  unless the direct peer is in this list. When trusted, the chain is walked
+  right-to-left, skipping trusted hops; the rightmost untrusted entry is the
+  client, which is safe with both overwrite-style and append-style proxies.
+  Do not enable it for direct published ports without a trusted proxy in front.
 - Known crawler User-Agents in `crawler_allowlist` bypass scoring on
   non-probe paths to avoid tarpitting legitimate crawlers. **This is spoofable.**
   Remove the entries if attacker evasion dominates; use network-level allowlists
@@ -178,11 +183,21 @@ sudo ./scripts/harden-dmz-firewall.sh check
 
 The `MIRAGEGATE` chain hooked from `DOCKER-USER`:
 
-- allows edge → valkey on `edge_net` and DNS/return traffic;
-- drops other `NEW` egress from the edge;
-- rejects SIEM egress to RFC1918, loopback, CGNAT, link-local (metadata),
-  multicast and IPv6 ULA/link-local;
-- re-apply after Docker daemon restarts.
+- allows edge → valkey with the real edge_net source range, and drops other
+  `NEW` egress from **both** edge source ranges (ingress and edge_net), so
+  binding the internal-interface address cannot bypass the lock;
+- allows no blanket DNS: embedded Docker DNS is container-local and never
+  traverses DOCKER-USER (a :53 ACCEPT to anywhere would be an exfil channel);
+- rejects SIEM egress to RFC1918, loopback, CGNAT, link-local (metadata) and
+  multicast, with an explicit `MIRAGE_SIEM_ALLOW_CIDRS` exception list for
+  on-prem SIEMs;
+- installs IPv6 rules only for actual MirageGate IPv6 subnets, scoped to
+  those sources;
+- re-apply after Docker daemon restarts (see
+  `deploy/miragegate-firewall.service`).
+
+`ingress_net` must stay non-internal (Docker discards published ports on
+internal networks), so apply the egress lock on any internet-facing host.
 
 Also:
 

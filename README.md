@@ -141,9 +141,11 @@ MirageGate can be reset or fully compromised without exposing production.
 | ~1 GB free RAM | Four live containers plus build/cache headroom |
 | Free ports | Defaults 8080/8443 (edge), 9090 loopback (API) |
 
-Host-side baker tests also need `jsonschema`
+Host-side baker tests and the config renderer need `jsonschema` and `PyYAML`
 (`pip install -r baker/requirements.txt`); the containerized baker installs
-it itself. First image pulls can exceed 60 seconds; later runs are fast.
+them itself. Without PyYAML the renderer falls back to a strict subset parser
+that fails loudly on anything it cannot interpret exactly. First image pulls
+can exceed 60 seconds; later runs are fast.
 
 ### One command
 
@@ -238,8 +240,8 @@ tier floor. Exact values live in [docs/DECISIONS.md](docs/DECISIONS.md) and
 | :--- | :--- | :--- | :--- |
 | **T0** | One weak canary | Normal decoy page, accessible exit link | Stream event only; no tarpit, no webhook |
 | **T1** | ≥ 2 independent signals + strong signal | Lock one pre-baked world; 200–800 ms jitter | OCSF Informational finding |
-| **T2** | Trap-awareness / consistency probe at T1+ | Locked ledger; deterministic dead ends (403, expired JWT, maintenance) | OCSF Low; SQLite IoC; rotation hint |
-| **T3** | Turn budget (≥ 10) + score/signals | Heavy tarpit + chained staging API traps; scans remain here | OCSF Medium; HMAC webhook; EDL activation |
+| **T2** | Trap-awareness / consistency probe at prior T1+ | Locked ledger; deterministic dead ends (403, expired JWT, maintenance) | OCSF Low; SQLite IoC; rotation hint |
+| **T3** | Prior T2+ and turn budget (≥ 10) + score/signals | Heavy tarpit + chained staging API traps; scans remain here | OCSF Medium; HMAC webhook; EDL activation |
 | **T4** | **Active exploit, credential attempt, or configured pivot path** | Silent TCP drop via `ngx.exit(444)` | OCSF High; escalation webhook; active IoC |
 
 The default `t4_policy: exploit_only` keeps enumeration in T1–T3. A 200-path
@@ -255,13 +257,16 @@ scan is not, by itself, a T4 event. Set `t4_policy: volume` only for the legacy
 | Cadence | 1 | ≥ 8 requests / 10 s (configurable) |
 | Tooling | 1 | python/curl/wget/go-http/headless/scanner UA families |
 | Method anomaly | 1 | write verb against a static lure |
-| Trap probe | 3 | `validate` / consistency paths, cachebuster args, HEAD/OPTIONS at T1+ |
-| Exploit attempt | 4 | write/credential POST on a lure, traversal, injection markers, null byte |
+| Trap probe | 3 | `validate` / consistency paths, `verify`/`cachebuster` args, `_`/`check` args on lures only, HEAD/OPTIONS at T1+ |
+| Exploit attempt | 4 | write/credential POST on a lure, traversal, injection markers, null byte (URI, args or POST body) |
 | Pivot attempt | 4 | configured real-production prefixes |
 
 The **strong** flag (canary, cadence, trap probe, exploit or pivot) prevents
 escalating on tooling + path-depth alone. Exploit and pivot are the only signals
-that can jump directly to T4 under the default policy.
+that can jump directly to T4 under the default policy. Generic cachebuster
+args (`?_=`, `?check=`) only score on lure paths, so ordinary browser traffic
+never escalates on them, and the T0 login page is display-only — no
+submittable form funnels curious humans into a T4 credential attempt.
 
 ### Shadow worlds
 
@@ -365,6 +370,7 @@ Copied to `configs/miragegate.yaml` on first `make init`. It controls:
 | `thresholds` | T1/T2/T3/T4 scores, independent-signal minimums, turn budgets, session TTL, cadence window, T1/T3 tarpit timings, webhook cooldown |
 | `t4_policy` | `exploit_only` (default) or legacy `volume` |
 | `pivot_prefixes` | Real production path prefixes that should trigger T4 |
+| `exit_url` | Where human-safe exit links point (`/` = decoy root; set your real site) |
 | `allowlist_cidrs` | Clients that bypass scoring and telemetry |
 | `crawler_allowlist` | UA tokens exempted on non-probe paths (spoofable; see limitations) |
 | `trust_proxy_cidrs` | Peers whose `X-Forwarded-For` is accepted |
@@ -373,9 +379,11 @@ Copied to `configs/miragegate.yaml` on first `make init`. It controls:
 | `api` | Pull API listen address |
 
 The edge consumes a rendered JSON view (`configs/edge-config.json`) because
-LuaJIT has no YAML parser; the renderer fails loudly on unsupported input.
-Webhook targets are loaded **only** from this read-only file and can never be
-changed through the API.
+LuaJIT has no YAML parser. The renderer uses PyYAML for exact parity with the
+Go config loader (its dependency-free fallback fails loudly on anything
+outside a strict subset), so the two halves can never silently enforce
+different policies. Webhook targets are loaded **only** from this read-only
+file and can never be changed through the API.
 
 ---
 
@@ -503,13 +511,15 @@ pattern.
 | `make info` | Print effective URLs, DNS step and dry-run state |
 | `make init` | Generate/rotate secrets, ACL, edge JSON and TLS cert |
 | `make recreate` | Apply new secrets/config, keep data volumes |
-| `make up` / `make down` | Start / stop (down deletes volumes) |
+| `make up` / `make down` | Start / stop (**down keeps data volumes**) |
+| `make down-v` | Stop and delete data volumes (destructive) |
 | `make logs` | Follow all live logs |
 | `make bake` / `make bake-slm` | Deterministic / llama.cpp worlds |
-| `make test` | Go, Python, Lua, Vector and OpenResty checks |
+| `make test` | Go, Python, Lua syntax + unit, Vector and OpenResty checks |
 | `make e2e` | Full container T0–T4 + webhook/feed suite |
 | `make verify-isolation` | Runtime boundary checks |
 | `make benchmark` | Live RAM/CPU/latency measurement |
+| `make loadtest` | Sustained concurrent load against the edge |
 | `make firewall-apply` / `make firewall-check` | Host DMZ egress lock (root) |
 
 ### TLS
@@ -524,9 +534,11 @@ file owned by UID 10001.
 
 ### Secrets and state
 
-`make init` rotates all generated secrets. Apply them with `make recreate`
-(data volumes kept) or `make setup` (full reset). For a compromised
-host, prefer a full reset and re-issuance.
+`make init` rotates all generated secrets **except the session salt**, which
+is preserved so re-initialization does not orphan every actor's tier/seed
+(delete the `MIRAGE_SESSION_SALT` line to rotate it explicitly). Apply new
+secrets with `make recreate` (data volumes kept) or `make setup` (full reset).
+For a compromised host, prefer a full reset and re-issuance.
 
 Back up the two state volumes if you need IoC history:
 
@@ -547,8 +559,12 @@ sudo ./scripts/harden-dmz-firewall.sh apply
 sudo ./scripts/harden-dmz-firewall.sh check
 ```
 
-The script constrains MirageGate container egress. It does not dynamically
-block attacker IPs; that is the EDL/webhook integration's job.
+The script constrains MirageGate container egress (both edge source ranges;
+no blanket DNS allowance). Internal SIEMs can be excepted with
+`MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."`; see
+`deploy/miragegate-firewall.service` for persistence across Docker restarts.
+The script does not dynamically block attacker IPs; that is the EDL/webhook
+integration's job.
 
 ---
 
@@ -571,10 +587,11 @@ by itself.
 
 | Command | Coverage |
 | :--- | :--- |
-| `make test` | Go `-race` + vet, 9 baker schema/coherence/permission tests, Lua syntax, Vector validate, OpenResty `-t` |
-| `make e2e` | 22 container checks: allowlist, T0, T1/T2 consistency, T3 chain/tarpit, T4 on an active credential attempt, EDL/STIX, HMAC webhooks, OCSF via Vector, Valkey fail-open |
+| `make test` | Go `-race` + vet, baker schema/coherence/permission tests, renderer YAML-parity tests, Lua syntax **and Lua unit tests** (signals/IP/XFF/sanitize), Vector validate, OpenResty `-t` |
+| `make e2e` | 26 container checks: allowlist, T0, cookie reuse, display-only T0 login, cachebuster false-positive regression, T1/T2 consistency, restart + concurrent-probe monotonicity, T3 chain/tarpit, T4 on an active credential attempt, EDL/STIX, HMAC webhooks, OCSF via Vector, Valkey fail-open |
 | `make verify-isolation` | 25 checks: read-only rootfs, cap drops, network segmentation, unreachable API, read-only mounts, ACL denials, loopback-only API |
 | `make benchmark` | Total live RSS, per-container CPU, edge/API p50/p95 latency, simulated agent turns |
+| `make loadtest` | Sustained concurrency: benign T0 p95 < 250 ms, T1 jitter budget, zero 5xx/connection errors |
 
 Current evidence and exact numbers: [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
@@ -595,8 +612,10 @@ Reference run (8 vCPU / 16 GB host, Docker 26.1.5, four live containers):
 | T4 | silent TCP close on active exploit/pivot |
 
 Run `make benchmark` on your host; it fails if total live memory exceeds
-300 MiB or health p95 exceeds 100 ms. Vector is the dominant memory consumer;
-tune its limit for high-volume SIEM sinks.
+300 MiB or health p95 exceeds 100 ms. Run `make loadtest` for sustained
+concurrency (benign T0 p95 must stay under 250 ms with zero 5xx/connection
+errors). Vector is the dominant memory consumer; tune its limit for
+high-volume SIEM sinks.
 
 ---
 
@@ -604,7 +623,7 @@ tune its limit for high-volume SIEM sinks.
 
 | Symptom | Likely cause | Fix |
 | :--- | :--- | :--- |
-| `{"error":"blocked","reason":"policy"}` | Your client IP is at T4 and dry-run is on | Wait for the 1 h actor/IP TTL, use a fresh source IP, or reset with `make setup` |
+| `{"error":"blocked",...}` (403) | Your client IP is at T4 and dry-run is on | Wait for the 1 h actor/IP TTL, use a fresh source IP, or reset with `make setup` |
 | Empty reply / `444` | T4 active exploit/pivot with `MIRAGE_DRY_RUN=false` | Expected containment; use a different IP or reset state |
 | `403 not_available` | T1 dead end | Escalate further or reset; do not treat as a server error |
 | Browser certificate warning | Self-signed decoy cert | Replace certs or use `-k` during validation |
@@ -690,10 +709,11 @@ works; repeated requests refresh the sliding TTL.
 | Data | Location | Default retention |
 | :--- | :--- | :--- |
 | Actor tier, seed, IP floor | shared dict + `valkey_data` | 1 h sliding session TTL |
-| IoCs | `sqlite_data` + Pull API/EDL/STIX | 24 h after last seen |
+| IoCs | `sqlite_data` + Pull API/EDL/STIX | deleted 24 h after last seen |
+| Request evidence (`ioc_events`) | `sqlite_data` | 30 days, capped at 1 M rows |
 | OCSF findings | `ocsf_logs` | 10 MB × 3 rotated files |
 | Webhook cooldown/history | SQLite | 7 days |
-| Dead-letter webhook jobs | SQLite | 7 days |
+| Sent/dead-letter webhook jobs | SQLite | 7 days |
 | Container logs | Docker json-file | 10 MB × 3 |
 | Worlds / certs | `worlds/` / `certs/` | until `make clean` / replaced |
 

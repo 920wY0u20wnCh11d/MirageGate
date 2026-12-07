@@ -1,0 +1,144 @@
+-- Unit tests for the pure edge modules (signals, ip, sanitize, world).
+-- Run inside the pinned OpenResty image: ./scripts/test-lua.sh
+-- These cover the security-critical logic that previously had syntax linting
+-- only: cookie-era identity helpers, CIDR/XFF trust, signal false positives.
+
+local LUA_DIR = os.getenv("MIRAGE_LUA_DIR") or "/opt/miragegate/lua"
+package.path = LUA_DIR .. "/?.lua;" .. package.path
+
+local signals = require("utils.signals")
+local iputils = require("utils.ip")
+local sanitize = require("utils.sanitize")
+
+local passed, failed = 0, 0
+local function ok(cond, msg)
+  if cond then
+    passed = passed + 1
+  else
+    failed = failed + 1
+    io.stderr:write("FAIL  " .. msg .. "\n")
+  end
+end
+local function eq(got, want, msg)
+  ok(got == want, msg .. " (got " .. tostring(got) .. ", want " .. tostring(want) .. ")")
+end
+
+-- ---- IP parsing -------------------------------------------------------------
+ok(iputils.parse("192.0.2.1") ~= nil, "ipv4 parse")
+ok(iputils.parse("010.0.0.1") == nil, "ipv4 leading zeros rejected (matches Go netip)")
+ok(iputils.parse("256.1.1.1") == nil, "ipv4 octet range")
+ok(iputils.parse("1.2.3") == nil, "ipv4 short")
+ok(iputils.parse("::1") ~= nil, "ipv6 loopback")
+ok(iputils.parse("2001:db8::1") ~= nil, "ipv6 compressed")
+ok(iputils.parse("::ffff:1.2.3.4") ~= nil, "ipv6 mapped dotted")
+ok(iputils.parse(":1:2:3:4:5:6:7:8") == nil, "ipv6 leading single colon rejected")
+ok(iputils.parse("1:2:3:4:5:6:7:8:") == nil, "ipv6 trailing single colon rejected")
+ok(iputils.parse("1::2::3") == nil, "ipv6 double :: rejected")
+ok(iputils.parse("12345::1") == nil, "ipv6 oversized group rejected")
+eq(iputils.normalize("::ffff:7f00:1"), "127.0.0.1", "hex mapped normalized")
+eq(iputils.normalize("::ffff:127.0.0.1"), "127.0.0.1", "dotted mapped normalized")
+
+-- ---- CIDR matching ----------------------------------------------------------
+ok(iputils.cidr_match("10.1.2.3", "10.0.0.0/8"), "v4 cidr match")
+ok(not iputils.cidr_match("11.1.2.3", "10.0.0.0/8"), "v4 cidr miss")
+ok(iputils.cidr_match("127.0.0.1", "127.0.0.1/32"), "v4 /32")
+ok(iputils.cidr_match("::ffff:7f00:1", "127.0.0.0/8"), "hex mapped matches v4 allowlist")
+ok(iputils.cidr_match("2001:db8::5", "2001:db8::/32"), "v6 cidr match")
+ok(not iputils.cidr_match("2001:db9::5", "2001:db8::/32"), "v6 cidr miss")
+ok(iputils.cidr_match("::1", "::1/128"), "v6 /128")
+ok(not iputils.cidr_match("10.0.0.1", "10.0.0.0/33"), "invalid prefix rejected")
+
+-- ---- XFF client resolution --------------------------------------------------
+local trusted = { "10.30.0.10/32" }
+eq(iputils.client_ip("203.0.113.9", "1.2.3.4", {}), "203.0.113.9", "no trust: XFF ignored")
+eq(iputils.client_ip("203.0.113.9", "1.2.3.4", trusted), "203.0.113.9", "untrusted peer: XFF ignored")
+eq(iputils.client_ip("10.30.0.10", "198.51.100.7", trusted), "198.51.100.7", "overwrite-style proxy")
+eq(iputils.client_ip("10.30.0.10", "1.2.3.4, 198.51.100.7", trusted), "198.51.100.7",
+  "append-style proxy: rightmost untrusted wins (spoofed leftmost ignored)")
+eq(iputils.client_ip("10.30.0.10", "1.2.3.4, 10.30.0.10", trusted), "1.2.3.4",
+  "trusted hops skipped right-to-left")
+eq(iputils.client_ip("10.30.0.10", "10.30.0.10", trusted), "10.30.0.10", "all-trusted chain falls back to peer")
+eq(iputils.client_ip("10.30.0.10", "198.51.100.7, not-an-ip", trusted), "10.30.0.10",
+  "malformed rightmost hop falls back to peer")
+eq(iputils.client_ip("10.30.0.10", "not-an-ip, 198.51.100.7", trusted), "198.51.100.7",
+  "spoofed malformed leftmost entry is never consulted")
+eq(iputils.client_ip("10.30.0.10", "", trusted), "10.30.0.10", "empty XFF falls back to peer")
+
+-- ---- Signals ----------------------------------------------------------------
+local BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+local function detect(uri, args, ua, method, tier, rate, body)
+  return signals.detect({
+    uri = uri, args = args or {}, ua = ua or BROWSER, method = method or "GET",
+    tier = tier or 0, rate = rate or 1, turns = 1, body = body,
+    config = { thresholds = {} },
+  })
+end
+
+local s = detect("/robots.txt")
+eq(s.independent, 1, "single canary is one signal")
+ok(s.strong, "canary is strong")
+
+s = detect("/assets/app/main.js", { ["_"] = "1796552891" })
+ok(not s.trap_probe, "jQuery cachebuster on benign path is NOT a trap probe")
+eq(s.independent, 1, "cachebuster benign path stays one weak signal")
+
+s = detect("/api/v2/debug/config", { ["_"] = "1" })
+ok(s.trap_probe, "cachebuster on a lure path is a trap probe")
+
+s = detect("/anything", { verify = "1" })
+ok(s.trap_probe, "explicit verify arg is a trap probe anywhere")
+
+s = detect("/api/v2/debug/tokens/validate", {}, "python-requests/2.31")
+ok(s.trap_probe and s.tooling and s.canary, "probe path + tooling + canary")
+ok(s.score >= 6, "multi-signal probe score")
+
+s = detect("/deep/path/here", {}, "python-requests/2.31")
+ok(not s.strong, "tooling + path_depth alone is not strong")
+
+s = detect("/legacy-admin/login", {}, BROWSER, "POST")
+ok(s.exploit_attempt, "credential POST on lure is exploit")
+
+s = detect("/api/v2/debug/config", {}, BROWSER, "POST", 0, 1, "q=union select 1,2")
+ok(s.exploit_attempt, "injection in POST body is detected")
+
+s = detect("/x", { f = "../../etc/passwd" })
+ok(s.exploit_attempt, "traversal in args")
+
+s = detect("/x", { f = "a\0b" })
+ok(s.exploit_attempt, "decoded null byte in args")
+
+s = detect("/x", { f = "%00" })
+ok(s.exploit_attempt, "double-encoded null byte (decodes to literal %00)")
+
+s = detect("/api/v2/debug/config", {}, BROWSER, "HEAD", 1)
+ok(s.trap_probe, "HEAD on lure at T1+ is a probe")
+s = detect("/api/v2/debug/config", {}, BROWSER, "HEAD", 0)
+ok(not s.trap_probe, "HEAD on lure at T0 is not a probe")
+
+ok(signals.is_probe("/api/v2/debug/tokens/validate", {}), "is_probe path")
+ok(not signals.is_probe("/assets/app.js", { ["_"] = "1" }), "is_probe ignores benign cachebuster")
+ok(signals.is_decoy("/internal-staging/x"), "is_decoy exported")
+
+-- ---- Sanitize ---------------------------------------------------------------
+eq(sanitize.clean("a\27[31mb\0c", 64), "abc", "ANSI + NUL stripped")
+eq(sanitize.clean("<script>x</script>", 64), "scriptx/script", "HTML metacharacters stripped")
+eq(sanitize.clean("  a   b  ", 64), "a b", "whitespace collapsed")
+eq(#sanitize.clean(string.rep("x", 300), 64), 64, "truncation bound")
+eq(sanitize.clean("a\226\128\139b", 64), "ab", "zero-width stripped")
+
+-- ---- World seed selection (real ngx.md5 under resty) ------------------------
+local world = require("utils.world")
+local pool = { "seed_01", "seed_02", "seed_03", "seed_04" }
+local pick = world.select_seed("actor-key", pool)
+eq(world.select_seed("actor-key", pool), pick, "seed selection is deterministic per actor")
+local in_pool = false
+for _, s in ipairs(pool) do
+  if s == pick then in_pool = true end
+end
+ok(in_pool, "selected seed is a pool member")
+eq(world.select_seed("actor", {}), "seed_00", "empty pool falls back")
+
+print(string.format("Lua unit tests: %d passed, %d failed", passed, failed))
+if failed > 0 then
+  os.exit(1)
+end

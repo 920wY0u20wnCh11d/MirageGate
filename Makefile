@@ -3,7 +3,7 @@ COMPOSE := ./scripts/compose.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help setup info init bake bake-slm up up-e2e recreate down logs test test-go test-python test-lua test-vector test-edge e2e verify-isolation firewall-apply firewall-check benchmark validate fmt clean
+.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v logs test test-go test-python test-lua test-lua-unit test-vector test-edge e2e verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
 
 help:
 	@echo "make setup            one-command fresh install (init + bake + up + URL)"
@@ -18,9 +18,11 @@ help:
 	@echo "make test             Go, Python, Lua, Vector and nginx checks"
 	@echo "make verify-isolation runtime isolation checks"
 	@echo "make benchmark        RAM/CPU/latency overhead measurement"
+	@echo "make loadtest         sustained concurrent load against the edge"
 	@echo "make firewall-apply   apply the host DOCKER-USER egress lock (root)"
 	@echo "make firewall-check   verify the host egress lock (root)"
-	@echo "make down             stop the stack and remove volumes"
+	@echo "make down             stop the stack (KEEPS data volumes)"
+	@echo "make down-v           stop the stack and DELETE data volumes"
 
 init:
 	./scripts/init-secrets.sh
@@ -63,12 +65,16 @@ up-e2e: check-init check-worlds
 	MIRAGE_DRY_RUN=false $(E2E_COMPOSE) up -d --build
 
 down:
+	$(E2E_COMPOSE) down --remove-orphans || $(COMPOSE) -f compose.yaml down --remove-orphans
+
+# Destructive: deletes IOC evidence and all state volumes.
+down-v:
 	$(E2E_COMPOSE) down -v --remove-orphans || $(COMPOSE) -f compose.yaml down -v --remove-orphans
 
 logs:
 	$(COMPOSE) -f compose.yaml logs -f --tail=200
 
-test: test-go test-python test-lua test-vector test-edge
+test: test-go test-python test-lua test-lua-unit test-vector test-edge
 
 test-go:
 	cd ioc-engine && $(GO) vet ./... && $(GO) test -race ./...
@@ -79,9 +85,12 @@ test-python:
 test-lua:
 	./scripts/lint-lua.sh
 
+test-lua-unit:
+	./scripts/test-lua.sh
+
 test-vector:
 	docker run --rm -v "$(CURDIR)/configs/vector.yaml:/etc/vector/vector.yaml:ro" \
-		timberio/vector:0.63.0-distroless-libc validate /etc/vector/vector.yaml
+		timberio/vector:0.63.0-distroless-libc@sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904 validate /etc/vector/vector.yaml
 
 test-edge: check-init
 	docker build -t miragegate-edge:test ./edge
@@ -111,6 +120,9 @@ firewall-check:
 benchmark:
 	python3 tests/benchmark_cost.py
 
+loadtest:
+	python3 tests/load_test.py
+
 validate:
 	$(E2E_COMPOSE) config -q
 	$(COMPOSE) -f compose.baker.yaml config -q
@@ -124,7 +136,7 @@ fmt:
 clean:
 	$(E2E_COMPOSE) down -v --remove-orphans || true
 	@if [ -d worlds ]; then \
-		docker run --rm -v "$(CURDIR)/worlds:/w" busybox:1.36 sh -c 'rm -rf /w/*' || true; \
+		docker run --rm -v "$(CURDIR)/worlds:/w" busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sh -c 'rm -rf /w/*' || true; \
 		rmdir worlds 2>/dev/null || true; \
 	fi
 	rm -rf certs

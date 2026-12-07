@@ -115,8 +115,8 @@ make recreate
 | 約 1 GB 可用記憶體 | 四個即時容器與建置快取 |
 | 可用連接埠 | 預設 8080/8443（邊緣）、9090（僅 loopback API） |
 
-主機端 baker 測試另需 `jsonschema`
-（`pip install -r baker/requirements.txt`）；容器化 baker 會自行安裝。首次拉取映像可能超過 60 秒，之後會很快。
+主機端 baker 測試與設定轉譯器另需 `jsonschema` 和 `PyYAML`
+（`pip install -r baker/requirements.txt`）；容器化 baker 會自行安裝。沒有 PyYAML 時轉譯器回退到嚴格子集解析器，遇到無法精確解釋的輸入會直接失敗。首次拉取映像可能超過 60 秒，之後會很快。
 
 ### 一鍵安裝
 
@@ -163,7 +163,7 @@ docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # 邊緣內
 make e2e
 ```
 
-這會重設資料卷、啟動非試跑模式的 E2E 堆疊，執行 22 項行為檢查與 25 項隔離檢查，並讓堆疊繼續運行。結束後可用 `make setup` 回到安全的試跑預設。
+這會重設資料卷、啟動非試跑模式的 E2E 堆疊，執行 26 項行為檢查與 25 項隔離檢查，並讓堆疊繼續運行。結束後可用 `make setup` 回到安全的試跑預設。
 
 ---
 
@@ -201,8 +201,8 @@ make e2e
 | :--- | :--- | :--- | :--- |
 | **T0** | 單一弱誘餌 | 正常誘捕頁面、可存取退出連結 | 僅串流事件；不延遲、不送 Webhook |
 | **T1** | ≥ 2 個獨立訊號 + 強訊號 | 鎖定一個預烘焙世界；200–800 ms 抖動 | OCSF Informational |
-| **T2** | T1+ 的一致性探測／陷阱感知 | 鎖定帳本；確定性死路（403、過期 JWT、維護訊息） | OCSF Low；SQLite IoC；輪替提示 |
-| **T3** | 回合預算（≥ 10）＋分數／訊號 | 重度泥沼延遲 + 串接假 staging API；掃描停留於此 | OCSF Medium；HMAC Webhook；EDL 啟用 |
+| **T2** | 先前 T1+ 的一致性探測／陷阱感知 | 鎖定帳本；確定性死路（403、過期 JWT、維護訊息） | OCSF Low；SQLite IoC；輪替提示 |
+| **T3** | 先前 T2+ 且回合預算（≥ 10）＋分數／訊號 | 重度泥沼延遲 + 串接假 staging API；掃描停留於此 | OCSF Medium；HMAC Webhook；EDL 啟用 |
 | **T4** | **主動利用、憑證嘗試或設定的樞轉路徑** | 透過 `ngx.exit(444)` 無聲中斷 TCP | OCSF High；升級 Webhook；IoC 啟用 |
 
 預設 `t4_policy: exploit_only` 會把列舉留在 T1–T3；單純 200 路徑掃描不會單獨觸發 T4。只有舊版 `t4_policy: volume` 才使用 `turns >= t4_min_turns`。
@@ -216,11 +216,11 @@ make e2e
 | 節奏（cadence） | 1 | 10 秒內 ≥ 8 次請求（可設定） |
 | 工具特徵 | 1 | python/curl/wget/go-http/headless/掃描器 UA |
 | 方法異常 | 1 | 對靜態誘餌使用寫入方法 |
-| 陷阱探測 | 3 | `validate`／一致性路徑、cachebuster 參數、T1+ 的 HEAD/OPTIONS |
-| 主動利用 | 4 | 誘餌上的寫入／憑證 POST、路徑穿越、注入標記、空位元組 |
+| 陷阱探測 | 3 | `validate`／一致性路徑、`verify`/`cachebuster` 參數、僅誘餌路徑上的 `_`/`check` 參數、T1+ 的 HEAD/OPTIONS |
+| 主動利用 | 4 | 誘餌上的寫入／憑證 POST、路徑穿越、注入標記、空位元組（URI、參數或 POST 主體） |
 | 樞轉嘗試 | 4 | 設定的真實生產前綴 |
 
-**強訊號**（誘餌、節奏、陷阱探測、主動利用、樞轉）可避免只憑工具特徵與路徑深度就升級。主動利用與樞轉是預設原則下唯一可直接跳到 T4 的訊號。
+**強訊號**（誘餌、節奏、陷阱探測、主動利用、樞轉）可避免只憑工具特徵與路徑深度就升級。主動利用與樞轉是預設原則下唯一可直接跳到 T4 的訊號。通用 cachebuster 參數（`?_=`、`?check=`）只在誘餌路徑上計分，一般瀏覽器流量不會因此升級；T0 登入頁僅為展示（無可提交表單），避免好奇的人類被引向會導致整個 IP 被 T4 的憑證 POST。
 
 ### 影子世界
 
@@ -318,7 +318,7 @@ docs/                     整合、設計決策、驗證報告
 | `feeds` | IoC TTL 與 EDL 筆數上限 |
 | `api` | Pull API 監聽位址 |
 
-邊緣讀取渲染後的 JSON（`configs/edge-config.json`），因為 LuaJIT 沒有 YAML 解析器；渲染器遇到不支援的輸入會直接失敗，不會默默套用部分策略。Webhook 目標**只**從這個唯讀檔案載入，無法透過 API 修改。
+邊緣讀取渲染後的 JSON（`configs/edge-config.json`），因為 LuaJIT 沒有 YAML 解析器。轉譯器使用 PyYAML 與 Go 設定載入器保持完全一致（無依賴的回退解析器遇到嚴格子集之外的輸入會直接失敗），兩半系統絕不會默默執行不同策略。Webhook 目標**只**從這個唯讀檔案載入，無法透過 API 修改。
 
 ---
 
@@ -417,13 +417,15 @@ OCSF 告警為 `Detection Finding`，`class_uid 2004` / `type_uid 200401`，`met
 | `make info` | 顯示實際網址、DNS 步驟與試跑狀態 |
 | `make init` | 產生／輪替密鑰、ACL、邊緣 JSON 與 TLS 憑證 |
 | `make recreate` | 套用新密鑰／設定，保留資料卷 |
-| `make up` / `make down` | 啟動／停止（down 會刪除資料卷） |
+| `make up` / `make down` | 啟動／停止（**down 保留資料卷**） |
+| `make down-v` | 停止並刪除資料卷（破壞性） |
 | `make logs` | 跟隨所有即時日誌 |
 | `make bake` / `make bake-slm` | 決定性／llama.cpp 世界 |
-| `make test` | Go、Python、Lua、Vector、OpenResty 檢查 |
+| `make test` | Go、Python、Lua 語法＋單元、Vector、OpenResty 檢查 |
 | `make e2e` | 完整容器 T0–T4 + Webhook／feed 測試 |
 | `make verify-isolation` | 執行期邊界檢查 |
 | `make benchmark` | 即時記憶體／CPU／延遲量測 |
+| `make loadtest` | 對邊緣的持續並行負載測試 |
 | `make firewall-apply` / `make firewall-check` | 主機 DMZ 出口鎖（需 root） |
 
 ### TLS
@@ -432,7 +434,7 @@ OCSF 告警為 `Detection Finding`，`class_uid 2004` / `type_uid 200401`，`met
 
 ### 密鑰與狀態
 
-`make init` 會輪替所有產生的密鑰。用 `make recreate` 套用（保留資料卷），或 `make setup` 完整重設。若主機疑似遭攻陷，建議完整重設並重新簽發。
+`make init` 會輪替所有產生的密鑰，**但保留工作階段鹽**（輪替鹽會使所有行為者的層級／種子失效；刪除 `MIRAGE_SESSION_SALT` 行可顯式輪替）。用 `make recreate` 套用（保留資料卷），或 `make setup` 完整重設。若主機疑似遭攻陷，建議完整重設並重新簽發。
 
 需要保留 IoC 歷史時，備份兩個狀態資料卷：
 
@@ -452,7 +454,7 @@ sudo ./scripts/harden-dmz-firewall.sh apply
 sudo ./scripts/harden-dmz-firewall.sh check
 ```
 
-此腳本限制 MirageGate 容器的出口，不會動態封鎖攻擊者 IP；後者屬於 EDL／Webhook 整合的責任。
+此腳本限制 MirageGate 容器的出口（涵蓋邊緣的兩個來源網段；不開放通用 DNS）。內部 SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 例外放行；Docker 重啟後的持久化參見 `deploy/miragegate-firewall.service`。腳本不會動態封鎖攻擊者 IP；後者屬於 EDL／Webhook 整合的責任。
 
 ---
 
@@ -471,10 +473,11 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 
 | 指令 | 涵蓋範圍 |
 | :--- | :--- |
-| `make test` | Go `-race` + vet、9 項 baker schema／一致性／權限測試、Lua 語法、Vector 驗證、OpenResty `-t` |
-| `make e2e` | 22 項容器檢查：允許清單、T0、T1/T2 一致性、T3 串接／泥沼、T4 主動憑證嘗試、EDL/STIX、HMAC Webhook、Vector OCSF、Valkey fail-open |
+| `make test` | Go `-race` + vet、baker schema／一致性／權限測試、轉譯器 YAML 一致性測試、Lua 語法**與 Lua 單元測試**（訊號/IP/XFF/清洗）、Vector 驗證、OpenResty `-t` |
+| `make e2e` | 26 項容器檢查：允許清單、T0、Cookie 复用、T0 展示型登入、cachebuster 誤報回歸、T1/T2 一致性、重啟＋並行探測單調性、T3 串接／泥沼、T4 主動憑證嘗試、EDL/STIX、HMAC Webhook、Vector OCSF、Valkey fail-open |
 | `make verify-isolation` | 25 項檢查：唯讀根檔案系統、能力丟棄、網路分段、API 不可達、唯讀掛載、ACL 拒絕、API 僅 loopback |
 | `make benchmark` | 總記憶體、各容器 CPU、邊緣／API p50/p95、模擬代理回合 |
+| `make loadtest` | 持續並行：良性 T0 p95 < 250 ms、T1 抖動預算、零 5xx／連線錯誤 |
 
 目前證據與精確數字：[docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
@@ -494,7 +497,7 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 | T3 延遲 | 約 4.0 秒 |
 | T4 | 主動利用／樞轉時無聲 TCP 中斷 |
 
-在你的主機執行 `make benchmark`；總記憶體超過 300 MiB 或健康檢查 p95 超過 100 ms 會失敗。Vector 是主要記憶體使用者；高流量 SIEM sink 請調整其上限。
+在你的主機執行 `make benchmark`；總記憶體超過 300 MiB 或健康檢查 p95 超過 100 ms 會失敗。執行 `make loadtest` 驗證持續並行（良性 T0 p95 須低於 250 ms，且零 5xx／連線錯誤）。Vector 是主要記憶體使用者；高流量 SIEM sink 請調整其上限。
 
 ---
 
@@ -502,7 +505,7 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 
 | 症狀 | 可能原因 | 處理 |
 | :--- | :--- | :--- |
-| `{"error":"blocked","reason":"policy"}` | 用戶端 IP 已到 T4，且試跑模式開啟 | 等待 1 小時 TTL、改用新來源 IP，或 `make setup` 重設 |
+| `{"error":"blocked",...}`（403） | 用戶端 IP 已到 T4，且試跑模式開啟 | 等待 1 小時 TTL、改用新來源 IP，或 `make setup` 重設 |
 | 空回應／`444` | T4 主動利用／樞轉且 `MIRAGE_DRY_RUN=false` | 這是預期的 圍堵；換 IP 或重設狀態 |
 | `403 not_available` | T1 死路 | 繼續升級或重設；這不是伺服器錯誤 |
 | 瀏覽器憑證警告 | 自簽誘捕憑證 | 換憑證，驗證期間可用 `-k` |
@@ -566,10 +569,11 @@ SQLite WAL 在 `sqlite_data`、OCSF 在 `ocsf_logs`、工作階段／串流在 `
 | 資料 | 位置 | 預設保留 |
 | :--- | :--- | :--- |
 | 行為者層級、種子、IP 下限 | 共享記憶體 + `valkey_data` | 1 小時滑動工作階段 TTL |
-| IoC | `sqlite_data` + Pull API/EDL/STIX | 最後出現後 24 小時 |
+| IoC | `sqlite_data` + Pull API/EDL/STIX | 最後出現後 24 小時刪除 |
+| 請求證據（`ioc_events`） | `sqlite_data` | 30 天，上限 100 萬行 |
 | OCSF 告警 | `ocsf_logs` | 10 MB × 3 個輪替檔案 |
 | Webhook 冷卻／歷史 | SQLite | 7 天 |
-| Webhook 死信 | SQLite | 7 天 |
+| Webhook 已發送／死信 | SQLite | 7 天 |
 | 容器日誌 | Docker json-file | 10 MB × 3 |
 | 世界／憑證 | `worlds/`／`certs/` | 直到 `make clean`／被取代 |
 

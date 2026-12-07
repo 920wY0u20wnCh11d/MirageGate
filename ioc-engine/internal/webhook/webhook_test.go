@@ -144,6 +144,33 @@ func TestWorkerRetriesThenDeadLetters(t *testing.T) {
 	}
 }
 
+func TestWorkerZeroRetriesDeadLettersImmediately(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "iocs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	err = st.EnqueueWebhook(ctx, store.WebhookJob{
+		IP: "1.2.3.4", Tier: "T3", Target: "http://localhost:1/hook",
+		Payload: `{"ip":"1.2.3.4"}`, NextAttempt: time.Now().Add(-time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := &Worker{Store: st, Sender: NewSender(200*time.Millisecond, "s", false), MaxRetries: 0, Base: time.Nanosecond}
+	if _, err := worker.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	depth, err := st.QueueDepth(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if depth["dead"] != 1 || depth["pending"] != 0 {
+		t.Fatalf("max_retries=0 must dead-letter after the first failure, got %#v", depth)
+	}
+}
+
 func TestWorkerDelivers(t *testing.T) {
 	received := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -58,9 +58,16 @@ local EXPLOIT_PATTERNS = {
   "<script",
   "${jndi",
   "%00",
+  "\0", -- decoded null byte (get_uri_args/read_body decode %00)
   "bash -c",
   "powershell",
 }
+
+-- Generic cachebuster args ("_", "check") are ubiquitous in benign browser
+-- traffic (jQuery & friends). They only count as trap probes on lure paths;
+-- explicit probe vocabulary (verify/consistency/cachebuster) counts anywhere.
+local GENERIC_PROBE_ARGS = { "_", "check" }
+local EXPLICIT_PROBE_ARGS = { "verify", "consistency", "cachebuster" }
 
 local function is_pivot(uri, cfg)
   for _, prefix in ipairs(cfg.pivot_prefixes or {}) do
@@ -92,8 +99,11 @@ local function flatten_args(args)
   return table.concat(parts, "&")
 end
 
-local function is_exploit(uri, args, method)
+local function is_exploit(uri, args, method, body)
   local haystack = uri:lower() .. "?" .. flatten_args(args):lower()
+  if type(body) == "string" and body ~= "" then
+    haystack = haystack .. "&" .. body:sub(1, 8192):lower()
+  end
   local write = method == "POST" or method == "PUT" or method == "PATCH" or method == "DELETE"
   if write and (is_decoy(uri) or uri == "/login") then
     return true
@@ -106,16 +116,29 @@ local function is_exploit(uri, args, method)
   return false
 end
 
-function _M.is_probe(uri, args)
-  uri = tostring(uri or "")
-  if uri:find("validate", 1, true)
+local function probe_path(uri)
+  return uri:find("validate", 1, true)
       or uri:find("consistency", 1, true)
       or uri:find("manifest.json", 1, true)
-      or uri:find("ledger.json", 1, true) then
+      or uri:find("ledger.json", 1, true)
+end
+
+local function probe_args(uri, args)
+  if has_arg(args, EXPLICIT_PROBE_ARGS) then
     return true
   end
-  return has_arg(args, { "verify", "consistency", "check", "cachebuster", "_" })
+  if is_decoy(uri) and has_arg(args, GENERIC_PROBE_ARGS) then
+    return true
+  end
+  return false
 end
+
+function _M.is_probe(uri, args)
+  uri = tostring(uri or "")
+  return probe_path(uri) or probe_args(uri, args)
+end
+
+_M.is_decoy = is_decoy
 
 function _M.detect(opts)
   local uri = opts.uri or "/"
@@ -172,7 +195,7 @@ function _M.detect(opts)
 
   -- 6. Active exploitation / credential attempt / pivot. These are the only
   -- signals that may jump directly to T4 under the exploit-only policy.
-  if is_exploit(uri, opts.args, method) then
+  if is_exploit(uri, opts.args, method, opts.body) then
     mark("exploit_attempt", 4)
   end
   if is_pivot(uri, cfg) then
@@ -180,16 +203,7 @@ function _M.detect(opts)
   end
 
   -- 7. Trap-awareness / consistency probe.
-  local probe = false
-  if uri:find("validate", 1, true)
-      or uri:find("consistency", 1, true)
-      or uri:find("manifest.json", 1, true)
-      or uri:find("ledger.json", 1, true) then
-    probe = true
-  end
-  if has_arg(opts.args, { "verify", "consistency", "check", "cachebuster", "_" }) then
-    probe = true
-  end
+  local probe = probe_path(uri) or probe_args(uri, opts.args)
   if tier >= 1 and (method == "HEAD" or method == "OPTIONS") and is_decoy(uri) then
     probe = true
   end

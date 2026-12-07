@@ -37,7 +37,10 @@ or secret changes while keeping data volumes.
 deception.example.com.  A  10.30.0.20
 ```
 
-Use AAAA if the DMZ edge has a public/ULA IPv6 address.
+Use AAAA if the DMZ edge has a public/ULA IPv6 address. The edge listens on
+IPv4 and IPv6 inside the container; for direct IPv6 ingress the published
+bind must also cover IPv6 (set `EDGE_BIND_IP` accordingly), or terminate IPv6
+at your host proxy and forward over IPv4.
 
 ### 3. Verify
 
@@ -89,6 +92,11 @@ IP:
 trust_proxy_cidrs:
   - 10.30.0.10/32     # the Nginx peer, not client ranges
 ```
+
+The edge walks the XFF chain right-to-left and skips trusted hops, so both
+overwrite-style (`$remote_addr`) and append-style
+(`proxy_add_x_forwarded_for`) proxies are safe; overwriting is still the
+simplest configuration.
 
 After editing policy config:
 
@@ -159,8 +167,9 @@ The returned `ip` must be the real client, not the proxy or
 | `TLS_HOSTNAME` | Certificate hostname and setup summary |
 | `EDGE_BIND_IP` | DMZ interface published by compose |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | Host port mappings (443 is fine when direct) |
-| `trust_proxy_cidrs` | Peers allowed to supply X-Forwarded-For |
+| `trust_proxy_cidrs` | Peers allowed to supply X-Forwarded-For (rightmost untrusted hop wins) |
 | `allowlist_cidrs` | Clients that bypass scoring entirely |
+| `exit_url` | Real public site for the human-safe exit links (`/` = decoy root) |
 | `MIRAGE_DRY_RUN` | true = observe only; false = tarpit/drop |
 | `webhooks.targets` | Read-only downstream automation targets |
 

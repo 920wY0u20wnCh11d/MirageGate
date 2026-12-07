@@ -79,3 +79,23 @@ func TestRejectsInvalidCIDR(t *testing.T) {
 		t.Fatal("expected invalid CIDR to be rejected")
 	}
 }
+
+func TestMaxRetriesDefaultAndExplicitZero(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "webhooks:\n  timeout_seconds: 5\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Webhooks.Retries() != 5 {
+		t.Fatalf("unset max_retries should default to 5, got %d", cfg.Webhooks.Retries())
+	}
+	cfg, err = Load(writeConfig(t, "webhooks:\n  max_retries: 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Webhooks.Retries() != 0 {
+		t.Fatalf("explicit max_retries: 0 must be preserved, got %d", cfg.Webhooks.Retries())
+	}
+	if _, err := Load(writeConfig(t, "webhooks:\n  max_retries: 21\n")); err == nil {
+		t.Fatal("expected out-of-range max_retries to be rejected")
+	}
+}

@@ -80,7 +80,17 @@ func (s *Service) Run(ctx context.Context) {
 	if err := s.ensureGroup(ctx); err != nil {
 		return
 	}
+	// Replay this consumer's pending entries first: a crash between delivery
+	// and acknowledgement must not strand events in the PEL.
+	s.drainPending(ctx)
+	lastClaim := time.Now()
 	for ctx.Err() == nil {
+		// Periodically reclaim entries idle in any consumer's PEL (e.g. left
+		// behind by a previous process that died mid-batch).
+		if time.Since(lastClaim) >= 30*time.Second {
+			lastClaim = time.Now()
+			s.claimIdle(ctx)
+		}
 		res, err := s.Redis.XReadGroup(ctx, &redis.XReadGroupArgs{
 			Group:    Group,
 			Consumer: s.consumerName(),
@@ -111,6 +121,57 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
+// drainPending re-reads this consumer's unacknowledged entries (ID "0") until
+// the PEL is empty, processing each one again.
+func (s *Service) drainPending(ctx context.Context) {
+	for ctx.Err() == nil {
+		res, err := s.Redis.XReadGroup(ctx, &redis.XReadGroupArgs{
+			Group:    Group,
+			Consumer: s.consumerName(),
+			Streams:  []string{Stream, "0"},
+			Count:    50,
+		}).Result()
+		if err != nil {
+			if err != redis.Nil && ctx.Err() == nil {
+				s.logf("pending drain error: %v", err)
+			}
+			return
+		}
+		n := 0
+		for _, stream := range res {
+			for _, msg := range stream.Messages {
+				s.processMessage(ctx, msg)
+				n++
+			}
+		}
+		if n == 0 {
+			return
+		}
+	}
+}
+
+// claimIdle reclaims entries that have been pending unacknowledged for over a
+// minute, covering crashes of any consumer in the group.
+func (s *Service) claimIdle(ctx context.Context) {
+	msgs, _, err := s.Redis.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+		Stream:   Stream,
+		Group:    Group,
+		Consumer: s.consumerName(),
+		MinIdle:  time.Minute,
+		Start:    "0",
+		Count:    50,
+	}).Result()
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logf("xautoclaim error: %v", err)
+		}
+		return
+	}
+	for _, msg := range msgs {
+		s.processMessage(ctx, msg)
+	}
+}
+
 func (s *Service) ensureGroup(ctx context.Context) error {
 	backoff := time.Second
 	for {
@@ -131,23 +192,29 @@ func (s *Service) ensureGroup(ctx context.Context) error {
 }
 
 func (s *Service) processMessage(ctx context.Context, msg redis.XMessage) {
-	defer func() {
+	ack := func() {
 		if err := s.Redis.XAck(context.WithoutCancel(ctx), Stream, Group, msg.ID).Err(); err != nil {
 			s.logf("xack failed for %s: %v", msg.ID, err)
 		}
-	}()
+	}
 	raw, ok := msg.Values["payload"].(string)
 	if !ok || raw == "" {
+		ack() // poison: nothing to process
 		return
 	}
 	var ev Event
 	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
 		s.logf("dropping malformed event %s: %v", msg.ID, err)
+		ack() // poison: retrying cannot fix malformed JSON
 		return
 	}
 	if err := s.Handle(ctx, ev); err != nil {
-		s.logf("event handling failed for %s: %v", msg.ID, err)
+		// Leave the entry pending: drainPending/claimIdle will retry it.
+		// Acknowledging here would silently lose the event.
+		s.logf("event handling failed for %s (left pending): %v", msg.ID, err)
+		return
 	}
+	ack()
 }
 
 func (s *Service) Handle(ctx context.Context, ev Event) error {
@@ -274,7 +341,10 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		if window <= 0 {
 			window = time.Hour
 		}
-		key := fmt.Sprintf("%s|%s|%d", ip, effective, now.Unix()/3600)
+		// Sliding per-(IP,tier) window enforced by MarkFinding's emitted_at
+		// comparison; no clock-hour bucket (which double-emitted across
+		// hour boundaries).
+		key := ip + "|" + effective
 		first, err := s.Store.MarkFinding(ctx, key, window, now)
 		if err != nil {
 			s.logf("finding dedupe failed: %v", err)
