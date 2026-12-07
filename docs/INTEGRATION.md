@@ -42,9 +42,9 @@ Use AAAA if the DMZ edge has a public/ULA IPv6 address.
 ### 3. Verify
 
 ```sh
-curl -k https://deception.example.com/healthz      # ok
 curl -k https://deception.example.com/robots.txt   # decoy branches
 curl -k https://deception.example.com/sitemap.xml  # zero decoy routes
+docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # internal edge health
 ```
 
 Replace `certs/tls.crt` / `certs/tls.key` with a real certificate for
@@ -112,7 +112,7 @@ It works only as a reduced-capability mode:
 - MirageGate sees only the decoy prefixes routed to it
   (`/internal-staging/`, `/api/v2/debug/`, `/legacy-admin/`, `/config/`).
 - The full-world root, the robots.txt canary, the clean sitemap and the
-  `mirage_sid` cookie isolation are lost or shared with production.
+  `sid` cookie isolation are lost or shared with production.
 - The current edge has no `base_path` option. If you want the complete
   world under a prefix, that is a new feature, not a configuration switch.
 

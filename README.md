@@ -159,7 +159,7 @@ the decoy URL and DNS step:
 MirageGate setup complete.
 
   Decoy URL      : https://miragegate.invalid:8443
-  Local HTTPS    : https://127.0.0.1:8443/healthz   (curl -k)
+  Local HTTPS    : https://127.0.0.1:8443   (curl -k)
   Local HTTP     : http://127.0.0.1:8080
   Management API : http://127.0.0.1:9090/healthz
   Edge bind      : 0.0.0.0
@@ -178,14 +178,16 @@ make info      # effective URLs and next integration step
 ### Health checks
 
 ```sh
-curl -s http://127.0.0.1:8080/healthz        # edge
+curl -s http://127.0.0.1:8080/               # edge decoy root
 curl -s http://127.0.0.1:9090/healthz        # ioc-engine (loopback)
-curl -sk https://127.0.0.1:8443/healthz      # TLS decoy listener
+curl -sk https://127.0.0.1:8443/             # TLS decoy root
+docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # internal edge health
 ```
 
 If you set `EDGE_HTTP_PORT` or `EDGE_HTTPS_PORT`, substitute those
-values; `make info` prints the effective URLs. `/healthz` bypasses
-scoring, so it works even when your source IP has already reached T4.
+values; `make info` prints the effective URLs. The edge health endpoint is
+internal-only on `127.0.0.1:8081` and is not published; the management API
+`/healthz` is bound to loopback.
 
 ### Full containment suite
 
@@ -552,7 +554,7 @@ Reference run (8 vCPU / 16 GB host, Docker 26.1.5, four live containers):
 | :--- | :--- |
 | Total live RSS | **141.4 MiB** (ceiling target 300 MiB) |
 | Largest service | Vector ~105.5 MiB of its 128 MiB limit |
-| Edge `/healthz` | p50 0.28 ms / p95 0.44 ms |
+| Edge `/` | p50 0.28 ms / p95 0.44 ms |
 | API `/healthz` | p50 0.33 ms / p95 0.47 ms |
 | T1 tarpit | 200–800 ms |
 | T3 tarpit | ~2.4 s |

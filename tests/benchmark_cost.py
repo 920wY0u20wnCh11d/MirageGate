@@ -129,7 +129,7 @@ def main() -> int:
     total_mem = sum(row["mem_bytes"] for row in rows)
     total_mem_mib = total_mem / 1024**2
 
-    edge_values, edge_status = latency("127.0.0.1", 8080, "/healthz")
+    edge_values, edge_status = latency("127.0.0.1", 8080, "/")
     api_values, api_status = latency("127.0.0.1", 9090, "/healthz")
 
     print("Live container footprint")
@@ -138,7 +138,7 @@ def main() -> int:
         print(f"{row['service']:<12} {row['mem']:>18} {row['cpu']:>8}")
     print(f"{'TOTAL':<12} {total_mem_mib:>16.1f} MiB")
     print()
-    print(f"edge /healthz     p50={statistics.median(edge_values):.2f}ms p95={percentile(edge_values, 95):.2f}ms status={edge_status}")
+    print(f"edge /            p50={statistics.median(edge_values):.2f}ms p95={percentile(edge_values, 95):.2f}ms status={edge_status}")
     print(f"api  /healthz     p50={statistics.median(api_values):.2f}ms p95={percentile(api_values, 95):.2f}ms status={api_status}")
 
     turn_times, turn_status = agent_turns()

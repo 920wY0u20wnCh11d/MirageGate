@@ -169,20 +169,17 @@ local org = field("organization_alias", "Mirage Holdings")
 
 local function dead_end_config()
   return '{"error":"forbidden","reason":"deployment_in_maintenance","host":' .. jstr(host)
-      .. ',"issue":' .. jstr(issue) .. ',"maintenance_window":' .. jstr(window)
-      .. ',"seed":' .. jstr(seed) .. ',"rotation_hint":true}'
+      .. ',"issue":' .. jstr(issue) .. ',"maintenance_window":' .. jstr(window) .. '}'
 end
 
 local function dead_end_token()
   return '{"active":false,"error":"token_expired","expires_at":' .. jstr(jexp)
-      .. ',"token":' .. jstr(jwt) .. ',"host":' .. jstr(host)
-      .. ',"seed":' .. jstr(seed) .. ',"rotation_hint":true}'
+      .. ',"token":' .. jstr(jwt) .. ',"host":' .. jstr(host) .. '}'
 end
 
 local function dead_end_deploy()
   return '{"environment":"staging","status":"maintenance","host":' .. jstr(host)
-      .. ',"maintenance_window":' .. jstr(window) .. ',"seed":' .. jstr(seed)
-      .. ',"rotation_hint":true}'
+      .. ',"maintenance_window":' .. jstr(window) .. '}'
 end
 
 local function not_available()

@@ -26,7 +26,7 @@ DRY_RUN="${DRY_RUN:-true}"
 # Wait briefly for the edge health endpoint (setup may still be starting).
 i=0
 while [ "$i" -lt 30 ]; do
-  if curl -fsS -m 1 "http://127.0.0.1:$HTTP_PORT/healthz" >/dev/null 2>&1; then
+  if curl -fsS -m 1 "http://127.0.0.1:$HTTP_PORT/" >/dev/null 2>&1; then
     break
   fi
   i=$((i + 1))
@@ -44,7 +44,7 @@ fi
 
 printf '\nMirageGate setup complete.\n\n'
 printf '  Decoy URL      : https://%s%s\n' "$HOST" "$https_suffix"
-printf '  Local HTTPS    : https://127.0.0.1:%s/healthz   (curl -k)\n' "$HTTPS_PORT"
+printf '  Local HTTPS    : https://127.0.0.1:%s   (curl -k)\n' "$HTTPS_PORT"
 printf '  Local HTTP     : http://127.0.0.1%s\n' "$http_suffix"
 printf '  Management API : http://127.0.0.1:9090/healthz\n'
 printf '  Edge bind      : %s\n' "$BIND"
@@ -56,7 +56,7 @@ else
 fi
 printf '\nNext steps:\n'
 printf '  1. Point an A/AAAA record for %s at the DMZ host IP.\n' "$HOST"
-printf '  2. Verify: curl -k https://%s%s/healthz\n' "$HOST" "$https_suffix"
+printf '  2. Verify: curl -k https://%s%s/robots.txt\n' "$HOST" "$https_suffix"
 printf '  3. Read docs/INTEGRATION.md for reverse-proxy and client-IP setup.\n'
 case "$HOST" in
   *.invalid)

@@ -130,7 +130,7 @@ make setup
 MirageGate setup complete.
 
   Decoy URL      : https://miragegate.invalid:8443
-  Local HTTPS    : https://127.0.0.1:8443/healthz   (curl -k)
+  Local HTTPS    : https://127.0.0.1:8443   (curl -k)
   Local HTTP     : http://127.0.0.1:8080
   Management API : http://127.0.0.1:9090/healthz
   Edge bind      : 0.0.0.0
@@ -149,12 +149,13 @@ make info      # 顯示實際網址與下一個整合步驟
 ### 健康檢查
 
 ```sh
-curl -s http://127.0.0.1:8080/healthz        # edge
+curl -s http://127.0.0.1:8080/               # 邊緣誘捕根路徑
 curl -s http://127.0.0.1:9090/healthz        # ioc-engine（loopback）
-curl -sk https://127.0.0.1:8443/healthz      # TLS 誘捕監聽
+curl -sk https://127.0.0.1:8443/             # TLS 誘捕根路徑
+docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # 邊緣內部健康檢查
 ```
 
-若設定 `EDGE_HTTP_PORT` 或 `EDGE_HTTPS_PORT`，請替換連接埠；`make info` 會顯示實際網址。`/healthz` 會繞過評分，因此即使來源 IP 已到 T4，仍可用來檢查存活。
+若設定 `EDGE_HTTP_PORT` 或 `EDGE_HTTPS_PORT`，請替換連接埠；`make info` 會顯示實際網址。邊緣健康檢查僅在容器內 `127.0.0.1:8081` 提供，不對外發布；管理 API 的 `/healthz` 則綁定在回環位址。
 
 ### 完整驗證
 
@@ -477,7 +478,7 @@ MirageGate 只在自己的邊緣於 T4 中斷連線，不會自行修改正式�
 | :--- | :--- |
 | 即時容器總記憶體 | **141.4 MiB**（目標上限 300 MiB） |
 | 最大服務 | Vector 約 105.5 MiB（上限 128 MiB） |
-| 邊緣 `/healthz` | p50 0.28 ms / p95 0.44 ms |
+| 邊緣 `/` | p50 0.28 ms / p95 0.44 ms |
 | API `/healthz` | p50 0.33 ms / p95 0.47 ms |
 | T1 延遲 | 200–800 ms |
 | T3 延遲 | 約 2.4 秒 |

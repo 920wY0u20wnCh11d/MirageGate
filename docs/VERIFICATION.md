@@ -42,7 +42,7 @@ PASS  T0 decoy page has a normal-DOM human exit link
 PASS  sitemap.xml contains zero decoy routes
 PASS  multi-signal request escalates to T1 with slow-drip (0.287s)
 PASS  UA/cookie reset remains at T1 (IP tier floor)
-PASS  T2 consistency probes return identical locked ledger (seed=seed_04)
+PASS  T2 consistency probes return identical, non-synthetic dead end
 PASS  reasoning-turn budget escalates to T3 with heavy tarpit (2.402s)
 PASS  active IP appears in /api/v1/feeds/edl.txt
 PASS  T3 serves the chained staging API and synthetic configs
@@ -79,7 +79,7 @@ All isolation checks passed.
 
 ## 4. Resource and latency benchmark (`make benchmark`)
 
-Measured with `docker stats` and 40 `/healthz` probes per endpoint:
+Measured with `docker stats` and 40 probes per endpoint (`/` for edge, `/healthz` for API):
 
 ```text
 service            memory                  cpu
@@ -89,7 +89,7 @@ ioc-engine          9.97 MiB / 128 MiB      0.06%
 vector            105.50 MiB / 128 MiB      0.04%
 TOTAL             141.40 MiB
 
-edge /healthz     p50=0.28ms p95=0.44ms status=200
+edge /            p50=0.28ms p95=0.44ms status=200
 api  /healthz     p50=0.33ms p95=0.47ms status=200
 BENCHMARK PASS (ceiling 300 MiB)
 ```

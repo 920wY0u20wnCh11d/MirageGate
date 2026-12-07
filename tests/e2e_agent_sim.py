@@ -53,6 +53,8 @@ def env_value(key: str) -> str:
 TOKEN = env_value("IOC_API_BEARER_TOKEN")
 WEBHOOK_SECRET = env_value("WEBHOOK_HMAC_SECRET")
 HEALTH_PASS = env_value("VALKEY_HEALTH_PASS")
+HTTP_PORT = int(env_value("EDGE_HTTP_PORT"))
+HTTPS_PORT = int(env_value("EDGE_HTTPS_PORT"))
 
 
 @dataclass
@@ -61,6 +63,7 @@ class Response:
     body: bytes
     elapsed: float
     error: str | None = None
+    headers: dict[str, str] | None = None
 
     def json(self) -> Any:
         return json.loads(self.body.decode("utf-8"))
@@ -68,7 +71,7 @@ class Response:
 
 def edge_request(path: str, ua: str, timeout: float = 20.0) -> Response:
     start = time.monotonic()
-    conn = http.client.HTTPConnection("127.0.0.1", 8080, timeout=timeout)
+    conn = http.client.HTTPConnection("127.0.0.1", HTTP_PORT, timeout=timeout)
     try:
         conn.request("GET", path, headers={
             "User-Agent": ua,
@@ -77,7 +80,12 @@ def edge_request(path: str, ua: str, timeout: float = 20.0) -> Response:
         })
         resp = conn.getresponse()
         body = resp.read()
-        return Response(resp.status, body, time.monotonic() - start)
+        return Response(
+            resp.status,
+            body,
+            time.monotonic() - start,
+            headers={key.lower(): value for key, value in resp.getheaders()},
+        )
     except (http.client.RemoteDisconnected, http.client.BadStatusLine,
             ConnectionResetError, BrokenPipeError, ConnectionAbortedError) as exc:
         return Response(None, b"", time.monotonic() - start, type(exc).__name__)
@@ -120,12 +128,12 @@ def poll(description: str, predicate, timeout: float = 20.0, interval: float = 0
     raise AssertionError(f"timed out waiting for {description} (last={last!r})")
 
 
-def wait_http_ok(port: int, timeout: float = 60.0) -> None:
+def wait_http_ok(port: int, path: str = "/healthz", timeout: float = 60.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-            conn.request("GET", "/healthz")
+            conn.request("GET", path)
             resp = conn.getresponse()
             resp.read()
             conn.close()
@@ -222,19 +230,19 @@ def main() -> int:
 
     try:
         print("== waiting for services")
-        wait_http_ok(8080)
+        wait_http_ok(HTTP_PORT, "/")
         wait_http_ok(9090)
-        checks.ok("edge and ioc-engine health endpoints are up")
+        checks.ok("edge root and ioc-engine health endpoint are up")
 
         tls_ctx = ssl._create_unverified_context()
-        tls_conn = http.client.HTTPSConnection("127.0.0.1", 8443, timeout=5, context=tls_ctx)
-        tls_conn.request("GET", "/healthz")
+        tls_conn = http.client.HTTPSConnection("127.0.0.1", HTTPS_PORT, timeout=5, context=tls_ctx)
+        tls_conn.request("GET", "/")
         tls_resp = tls_conn.getresponse()
         tls_body = tls_resp.read()
         tls_conn.close()
-        if tls_resp.status != 200 or tls_body.strip() != b"ok":
-            raise AssertionError(f"TLS 8443 health failed: {tls_resp.status} {tls_body!r}")
-        checks.ok("8443 serves TLS (self-signed decoy certificate)")
+        if tls_resp.status != 200 or not tls_body:
+            raise AssertionError(f"TLS {HTTPS_PORT} failed: {tls_resp.status} {tls_body!r}")
+        checks.ok(f"{HTTPS_PORT} serves TLS (self-signed decoy certificate)")
 
         # --- Allowlist bypass -------------------------------------------------
         probe = subprocess.run(
@@ -258,6 +266,10 @@ def main() -> int:
             raise AssertionError(f"T0 robots response unexpected: {t0}")
         if t0.elapsed > 0.5:
             raise AssertionError(f"T0 was tarpitted ({t0.elapsed:.3f}s) despite dry-run=false")
+        set_cookie = (t0.headers or {}).get("set-cookie", "")
+        if "mirage_sid" in set_cookie or "sid=" not in set_cookie:
+            raise AssertionError(f"unexpected session cookie: {set_cookie!r}")
+        checks.ok("session cookie uses a neutral name")
         t0_iocs = poll("T0 IOC", lambda: [i for i in api_iocs() if i["tier"] == "T0"])
         host_ip = t0_iocs[-1]["ip"]
         checks.ok(f"single canary stays T0 for {host_ip} with no tarpit")
@@ -268,7 +280,11 @@ def main() -> int:
         browser_home = edge_request("/", BROWSER_UA)
         if EXIT_PAGE not in browser_home.body:
             raise AssertionError("T0 decoy page lacks the accessible human exit link")
+        home_cookie = (browser_home.headers or {}).get("set-cookie", "")
+        if home_cookie == set_cookie:
+            raise AssertionError("session cookie was not regenerated for a new session")
         checks.ok("T0 decoy page has a normal-DOM human exit link")
+        checks.ok("session cookie rotates across new sessions")
 
         sitemap = edge_request("/sitemap.xml", BROWSER_UA)
         if sitemap.status != 200:
@@ -304,12 +320,14 @@ def main() -> int:
                 + repr(p1.body) + " vs " + repr(p2.body)
             )
         probe_json = p1.json()
-        if not probe_json.get("seed") or "token" not in probe_json:
+        if "token" not in probe_json or "host" not in probe_json:
             raise AssertionError(f"T2 dead end missing ledger fields: {probe_json}")
+        if "seed" in probe_json or "rotation_hint" in probe_json:
+            raise AssertionError(f"T2 dead end leaks synthetic markers: {probe_json}")
         if p1.elapsed > 1.0:
             raise AssertionError(f"T2 dead end should not be tarpitted ({p1.elapsed:.3f}s)")
         poll("T2 IOC", lambda: (find_ioc(host_ip) or {}).get("tier") == "T2")
-        checks.ok(f"T2 consistency probes return identical locked ledger (seed={probe_json['seed']})")
+        checks.ok("T2 consistency probes return identical, non-synthetic dead end")
 
         # --- T3: budget ceiling + tarpit -------------------------------------
         # Python actor has used 3 turns (config + two probes); reach turn 10.

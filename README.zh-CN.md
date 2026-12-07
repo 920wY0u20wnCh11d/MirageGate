@@ -130,7 +130,7 @@ make setup
 MirageGate setup complete.
 
   Decoy URL      : https://miragegate.invalid:8443
-  Local HTTPS    : https://127.0.0.1:8443/healthz   (curl -k)
+  Local HTTPS    : https://127.0.0.1:8443   (curl -k)
   Local HTTP     : http://127.0.0.1:8080
   Management API : http://127.0.0.1:9090/healthz
   Edge bind      : 0.0.0.0
@@ -149,12 +149,13 @@ make info      # 显示实际网址与下一个集成步骤
 ### 健康检查
 
 ```sh
-curl -s http://127.0.0.1:8080/healthz        # edge
+curl -s http://127.0.0.1:8080/               # 边缘诱捕根路径
 curl -s http://127.0.0.1:9090/healthz        # ioc-engine（loopback）
-curl -sk https://127.0.0.1:8443/healthz      # TLS 诱捕监听
+curl -sk https://127.0.0.1:8443/             # TLS 诱捕根路径
+docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # 边缘内部健康检查
 ```
 
-若设置 `EDGE_HTTP_PORT` 或 `EDGE_HTTPS_PORT`，请替换连接端口；`make info` 会显示实际网址。`/healthz` 会绕过评分，因此即使来源 IP 已到 T4，仍可用来检查存活。
+若设置 `EDGE_HTTP_PORT` 或 `EDGE_HTTPS_PORT`，请替换连接端口；`make info` 会显示实际网址。边缘健康检查仅在容器内 `127.0.0.1:8081` 提供，不对外发布；管理 API 的 `/healthz` 则绑定在回环地址。
 
 ### 完整验证
 
@@ -477,7 +478,7 @@ MirageGate 只在自己的边缘于 T4 中断连接，不会自行修改正式�
 | :--- | :--- |
 | 实时容器总内存 | **141.4 MiB**（目标上限 300 MiB） |
 | 最大服务 | Vector 约 105.5 MiB（上限 128 MiB） |
-| 边缘 `/healthz` | p50 0.28 ms / p95 0.44 ms |
+| 边缘 `/` | p50 0.28 ms / p95 0.44 ms |
 | API `/healthz` | p50 0.33 ms / p95 0.47 ms |
 | T1 延迟 | 200–800 ms |
 | T3 延迟 | 约 2.4 秒 |

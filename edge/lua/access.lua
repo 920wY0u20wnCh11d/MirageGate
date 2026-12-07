@@ -140,10 +140,13 @@ local family = ua_family(ua)
 local language = lang_family(ngx.var.http_accept_language)
 local actor_key = ngx.md5(salt .. "|actor|" .. ip .. "|" .. family .. "|" .. language)
 
-local session_id = ngx.var.cookie_mirage_sid
+local session_id = ngx.var.cookie_sid
 if not session_id or not session_id:match("^%x{32}$") then
-  session_id = ngx.md5(salt .. "|sid|" .. actor_key)
-  local cookie = "mirage_sid=" .. session_id .. "; Path=/; HttpOnly; SameSite=Lax"
+  -- Opaque per-session value; identity and tiering stay keyed to actor_key.
+  session_id = ngx.md5(salt .. "|sid|" .. actor_key .. "|" .. tostring(ngx.now())
+      .. "|" .. tostring(ngx.worker.pid()) .. "|" .. tostring(ngx.var.request_id)
+      .. "|" .. tostring(math.random()))
+  local cookie = "sid=" .. session_id .. "; Path=/; HttpOnly; SameSite=Lax"
   if ngx.var.scheme == "https" then
     cookie = cookie .. "; Secure"
   end

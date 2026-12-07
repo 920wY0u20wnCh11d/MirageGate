@@ -107,8 +107,8 @@ that edge cannot reach the IoC API by name or IP.
 ## 6. Session and actor identity (security gap #2)
 
 - `actor_key = H(salt | client_ip | UA_family | language_family)`, 32 hex chars.
-- `session_id` is a deterministic 32-hex cookie derived from the salt and
-  actor key; it is not trusted for identity.
+- `session_id` is an opaque 32-hex cookie generated per new session; it is
+  not trusted for identity.
 - Tier, seed, turns and probe count are stored under the actor key in shared
   memory and mirrored to `sess:<actor>` in Valkey.
 - An IP floor `iptier:<ip>` is mirrored to `sess:ip:<ip>`, so a cookie
@@ -124,11 +124,12 @@ E2E proves a UA/cookie reset stays at T1.
 - Trap probes are explicit path/arg/method patterns; they still require ≥ 2
   independent signals.
 - T2 response bodies use a fixed field order built from `ledger.json`
-  (host, issue, maintenance window, seed, expired JWT, rotation hint). No
-  timestamps, random values or mutable state are included, so repeated probes
-  are byte-identical.
-- T2 sets `rotation_hint` but does not mutate the active world; cross-session
-  pool rotation is a separate offline operation.
+  (host, issue, maintenance window, expired JWT). No timestamps, random
+  values, seed, rotation hints or mutable state are included, so repeated
+  probes are byte-identical.
+- T2 records `rotation_hint` in telemetry only; it is not returned in the
+  response body and does not mutate the active world. Cross-session pool
+  rotation is a separate offline operation.
 - E2E compares two probe bodies byte-for-byte.
 
 ---

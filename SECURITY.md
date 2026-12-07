@@ -33,8 +33,9 @@ independent network/identity boundary.
 
 1. **Never escalate on one weak signal.** T1 requires ≥ 2 independent signals
    and at least one strong signal (canary/cadence/trap probe).
-2. **Never mutate a T2 ledger.** T2 bodies are built from the locked seed in a
-   fixed field order; repeated probes are byte-identical.
+2. **Never mutate a T2 ledger.** T2 bodies are built from the locked ledger in a
+   fixed field order; repeated probes are byte-identical and contain no seed or
+   rotation markers.
 3. **Never let a reset escape.** Tier and seed are keyed to a salted actor hash
    plus an IP floor persisted in Valkey; a new cookie or UA family does not
    reset them.
