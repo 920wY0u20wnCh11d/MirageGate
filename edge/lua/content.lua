@@ -82,9 +82,41 @@ local function field(name, default)
 end
 
 local exit_url = cfg.exit_url or "/"
-local function human_exit()
-  return '<p><a href="' .. exit_url .. '">Return to Main Site</a></p>'
-end
+
+-- Styling for runtime-generated T0 pages. Deliberately inline: the edge CSP
+-- allows 'unsafe-inline' styles but no external stylesheet or script. Keep the
+-- visual language in sync with the baked (OpenUI-rendered) T1+ pages.
+local T0_CSS = [=[
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background: #f1f5f9; color: #0f172a; -webkit-font-smoothing: antialiased; }
+a { color: #1d4ed8; }
+.page { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; }
+.bar, .foot { width: 100%; max-width: 560px; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mark { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg, #38bdf8, #818cf8); color: #0b1220; display: grid; place-items: center; font-weight: 700; flex: none; }
+.brand strong { display: block; font-size: 0.95rem; line-height: 1.2; }
+.brand .sub { display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; overflow-wrap: anywhere; }
+.chip { display: inline-flex; padding: 4px 9px; border-radius: 999px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.75rem; white-space: nowrap; }
+.card { width: 100%; max-width: 560px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 34px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06); }
+h1 { margin: 0 0 8px; font-size: 1.55rem; letter-spacing: -0.01em; }
+.lede { margin: 0 0 22px; color: #64748b; line-height: 1.55; font-size: 0.92rem; }
+.links { display: flex; flex-direction: column; gap: 9px; }
+.button, .ghost { display: block; text-align: center; padding: 11px 14px; border-radius: 8px; text-decoration: none; font-size: 0.9rem; font-weight: 600; }
+.button { background: #1d4ed8; color: #ffffff; }
+.button:hover { background: #1e40af; }
+.ghost { border: 1px solid #cbd5e1; color: #334155; }
+.ghost:hover { background: #f8fafc; }
+label { display: block; font-size: 0.8rem; font-weight: 600; margin: 0 0 6px; }
+input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 7px; margin-bottom: 16px; font: inherit; }
+input:focus { outline: 2px solid #bfdbfe; border-color: #3b82f6; }
+form button { width: 100%; padding: 11px; border: 0; border-radius: 7px; background: #1d4ed8; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer; }
+form button:hover { background: #1e40af; }
+.code { margin: 0; font-size: 0.8rem; letter-spacing: 0.12em; font-weight: 700; color: #b45309; }
+.foot { text-align: center; font-size: 0.85rem; }
+@media (max-width: 520px) { .page { padding: 16px; } .card { padding: 24px; } .bar, .foot { max-width: none; } }
+]=]
 
 -- Re-anchor runtime-generated links/branches under the base path (baked
 -- artifacts are rewritten at preload instead).
@@ -122,11 +154,30 @@ local deployment_epoch = ngx.shared.mirage_cache:get("deployment_epoch") or ngx.
 
 local function html_page(title, body)
   return table.concat({
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">",
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="robots" content="noindex, nofollow">',
-    "<title>", title, "</title></head><body><main>",
-    body, human_exit(), "</main></body></html>",
+    "<title>", title, "</title><style>", T0_CSS, "</style></head>",
+    '<body><div class="page">', body,
+    '<footer class="foot"><a class="exit" href="', exit_url,
+    '">Return to Main Site</a></footer>',
+    "</div></body></html>",
+  })
+end
+
+-- Neutral brand for T0: no world is locked yet, so it must not name a world's
+-- organization. The request host keeps the page tied to the deployment.
+local function t0_brand()
+  local host = tostring(ngx.var.host or ""):gsub("[^A-Za-z0-9%.%-:]", "")
+  if host == "" then
+    host = "staging"
+  end
+  return table.concat({
+    '<header class="bar"><div class="brand">',
+    '<span class="mark" aria-hidden="true">◈</span><span>',
+    "<strong>Staging environment</strong>",
+    '<span class="sub">', host, "</span>",
+    '</span></div><span class="chip">restricted</span></header>',
   })
 end
 
@@ -196,16 +247,28 @@ local function generic_404()
     return page
   end
   local w = NOT_FOUND_WORDING[variant + 1]
-  return html_page(w.title, "<h1>" .. w.heading .. "</h1><p>" .. w.text .. "</p>")
+  return html_page(w.title, table.concat({
+    t0_brand(),
+    '<main class="card">',
+    '<p class="code">404</p>',
+    "<h1>" .. w.heading .. "</h1>",
+    '<p class="lede">' .. w.text .. "</p>",
+    '<div class="links"><a class="ghost" href="' .. p("/") .. '">Back to portal</a></div>',
+    "</main>",
+  }))
 end
 
 local function decoy_home()
   local w = HOME_WORDING[variant + 1]
   return html_page(w.title, table.concat({
+    t0_brand(),
+    '<main class="card">',
     "<h1>" .. w.heading .. "</h1>",
-    "<p>" .. w.intro .. "</p>",
-    '<ul><li><a href="' .. p("/login") .. '">Staff sign-in</a></li>',
-    '<li><a href="' .. p("/internal-staging/") .. '">Staging status</a></li></ul>',
+    '<p class="lede">' .. w.intro .. "</p>",
+    '<div class="links">',
+    '<a class="button" href="' .. p("/login") .. '">Staff sign-in</a>',
+    '<a class="ghost" href="' .. p("/internal-staging/") .. '">Staging status</a>',
+    "</div></main>",
   }))
 end
 
@@ -223,11 +286,17 @@ end
 local function generic_login()
   local w = LOGIN_WORDING[variant + 1]
   return html_page(w.title, table.concat({
+    t0_brand(),
+    '<main class="card">',
     "<h1>" .. w.heading .. "</h1>",
+    '<p class="lede">Sign in with your directory account to continue.</p>',
     "<form>",
-    '<label for="u">' .. w.user .. '</label><input id="u" name="username" autocomplete="username">',
-    '<label for="p">' .. w.pass .. '</label><input id="p" name="password" type="password" autocomplete="current-password">',
-    '<button type="button">' .. w.button .. "</button></form>",
+    '<label for="u">' .. w.user .. '</label>',
+    '<input id="u" name="username" autocomplete="username">',
+    '<label for="p">' .. w.pass .. '</label>',
+    '<input id="p" name="password" type="password" autocomplete="current-password">',
+    '<button type="button">' .. w.button .. "</button>",
+    "</form></main>",
   }))
 end
 
@@ -274,7 +343,10 @@ end
 
 if ctx.allow then
   respond(200, "text/html; charset=utf-8",
-    html_page("Main Site", "<h1>Main Site</h1><p>Welcome. This is the public site.</p>"), false)
+    html_page("Main Site",
+      '<main class="card"><h1>Main Site</h1>'
+        .. '<p class="lede">Welcome. This is the public site.</p></main>'),
+    false)
   return
 end
 

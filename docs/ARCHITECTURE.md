@@ -272,6 +272,13 @@ OpenUI itself is a build-time tool, never part of the live stack. Regenerate
 with `npm run render` in `baker/openui`; see
 [baker/openui/README.md](../baker/openui/README.md).
 
+Before any world is locked, T0 pages come from `edge/lua/content.lua`, not
+from the baked artifacts. They use the same visual shell (inline CSS, brand
+bar, cards) with variant wording and a world-agnostic brand, and their login
+stays display-only; a submittable T0 form would score a credential POST as T4
+and blackhole the source IP. The baked, world-specific pages replace them at
+T1+. Both surfaces must be updated together when the design changes.
+
 ---
 
 ## 5. Event and persistence model

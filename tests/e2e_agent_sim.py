@@ -302,6 +302,8 @@ def main() -> int:
         browser_home = edge_request("/", BROWSER_UA)
         if EXIT_PAGE not in browser_home.body:
             raise AssertionError("T0 decoy page lacks the accessible human exit link")
+        if b'<style>' not in browser_home.body or b'class="card"' not in browser_home.body:
+            raise AssertionError("T0 decoy page is not using the shared styled shell")
         home_cookie = (browser_home.headers or {}).get("set-cookie", "")
         if "mirage_sid" in home_cookie or "sid=" not in home_cookie:
             raise AssertionError(f"unexpected session cookie: {home_cookie!r}")
@@ -363,6 +365,8 @@ def main() -> int:
         t0_login = edge_request("/login", BROWSER_UA)
         if t0_login.status != 200 or b'method="post"' in t0_login.body.lower():
             raise AssertionError(f"T0 login form is submittable: {t0_login.body[:300]}")
+        if b'class="card"' not in t0_login.body or b'<style>' not in t0_login.body:
+            raise AssertionError("T0 login is not using the shared styled shell")
         checks.ok("T0 login form is display-only (no credential funnel)")
 
         # Benign browser cachebuster traffic must not escalate (regression:
