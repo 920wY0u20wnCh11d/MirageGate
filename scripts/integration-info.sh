@@ -68,14 +68,19 @@ esac
 # Deception-fingerprint warnings: the remaining tells an operator controls
 # (see docs/DECISIONS.md section 13).
 WORLD_CFG="$ROOT_DIR/configs/world.json"
+# Precedence matches the baker: configs/world.json > WORLD_DOMAIN from .env.
 WORLD_DOMAIN=""
 if [ -f "$WORLD_CFG" ]; then
   WORLD_DOMAIN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("domain") or "")' "$WORLD_CFG" 2>/dev/null || true)
 fi
 if [ -z "$WORLD_DOMAIN" ]; then
+  WORLD_DOMAIN="${WORLD_DOMAIN:-$(get_env WORLD_DOMAIN)}"
+fi
+if [ -z "$WORLD_DOMAIN" ]; then
   printf '\nFINGERPRINT: worlds still use the reserved .mirage.invalid zone.\n'
-  printf '      Set "domain" (a domain you own) and "organization" in\n'
-  printf '      configs/world.json, then run make bake && make recreate.\n'
+  printf '      Set WORLD_DOMAIN (a domain you own) and WORLD_ORGANIZATION in .env,\n'
+  printf '      or "domain"/"organization" in configs/world.json, then run\n'
+  printf '      make bake && make recreate.\n'
 fi
 case "$HOST" in
   *.invalid|"")

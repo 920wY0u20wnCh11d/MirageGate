@@ -62,6 +62,12 @@ set_kv IOC_API_BEARER_TOKEN "$API_TOKEN"
 set_kv WEBHOOK_HMAC_SECRET "$HMAC_SECRET"
 set_kv MIRAGE_SESSION_SALT "$SESSION_SALT"
 
+# World zone/branding defaults for the baker. Add missing keys without
+# touching operator values (empty = reserved .mirage.invalid zone).
+for key in WORLD_DOMAIN WORLD_ORGANIZATION; do
+  grep -q "^$key=" "$ENV_FILE" || printf '%s=\n' "$key" >>"$ENV_FILE"
+done
+
 # Hostname and host-port overrides are persisted so compose and the setup
 # summary always read the same values. Environment wins over .env.
 if [ -n "${EDGE_BIND_IP:-}" ]; then
