@@ -381,6 +381,37 @@ score saturates), so every number is explainable and testable. Confidence is
 recomputed at read time for the Pull API/STIX (so idle actors decay) and at
 event time for OCSF/webhooks. Bands: `< 35` low, `< 70` medium, else high.
 
+### Client class
+
+Threat tier says how dangerous an actor is; it says nothing about *what kind*
+of client it is. `internal/clientclass` (method `heuristic_v1`) labels each
+actor `agent_like`, `scanner_like` or `unknown` from a bounded window of
+recent requests (default last 200, minimum 20). Four evidence factors are
+scored 0-99 and reported in `class_factors`, which sums to `class_confidence`
+(with a `clamp` factor when the score saturates):
+
+| Factor | Evidence | Agent | Scanner |
+| :--- | :--- | :--- | :--- |
+| `revisit` | re-requesting known routes | returns after re-planning | moves on through the list |
+| `think` | share of gaps above `think_gap_seconds` (2 s) | pauses to read | fixed ~1 s sleeps stay below |
+| `write` | share of write verbs | submits forms | GET only |
+| `archive` | penalty for backup/archive paths | rare | dominant |
+
+The label is persisted on the IoC row (`client_class`, `class_confidence`,
+`class_factors`, `class_method`) and recomputed on every event. It is
+attribution, not access control, and it never uses User-Agent, which is
+trivially forged. Every knob lives in `clientclass.Thresholds`;
+`IOC_CLASS_THRESHOLDS` takes a partial JSON override (omitted fields keep
+their defaults) so a deployment can retune the window, weights and cutoffs
+without a rebuild. Defaults were calibrated on two recorded runs against the
+same edge - a mass scanner (904 events) and an autonomous penetration agent
+(246 events, which tripped T4 containment on its first credential POST) - and
+both are kept as regression fixtures.
+
+Honest limits: an actor seen once stays `unknown`; a client that imitates
+either profile defeats the heuristic; and second-granularity timestamps
+flatten sub-second structure.
+
 ---
 
 ## 6. Failure behavior

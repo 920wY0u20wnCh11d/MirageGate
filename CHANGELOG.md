@@ -7,6 +7,16 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Client-class identifier (`heuristic_v1`)**: IoCs now carry
+  `client_class` (`agent_like`/`scanner_like`/`unknown`), `class_confidence`,
+  `class_factors` and `class_method`, derived from the recent request window -
+  route revisits, think gaps, write verbs and an archive-hunting penalty. The
+  class is persisted on the IoC row (with an ALTER-based migration for
+  existing databases) and recomputed per event. Thresholds, window size,
+  weights and cutoffs are runtime-configurable via `IOC_CLASS_THRESHOLDS`
+  (partial JSON; omitted fields keep calibrated defaults). Defaults derived
+  from two recorded runs - a mass scanner and an autonomous agent - both kept
+  as test fixtures.
 - **Optional per-seed route randomization**: set
   `WORLD_ROUTE_RANDOMIZATION=true` (or `route_randomization: true` in
   `configs/world.json`) and re-bake to give each seed deterministic
