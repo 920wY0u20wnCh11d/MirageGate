@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"miragegate/ioc-engine/internal/api"
+	"miragegate/ioc-engine/internal/clientclass"
 	"miragegate/ioc-engine/internal/config"
 	"miragegate/ioc-engine/internal/consumer"
 	"miragegate/ioc-engine/internal/ocsf"
@@ -23,6 +25,23 @@ import (
 )
 
 const version = "1.0.0"
+
+// loadClassThresholds reads IOC_CLASS_THRESHOLDS (JSON) so the client-class
+// identifier can be retuned per deployment without a rebuild. Invalid input is
+// reported and ignored, keeping the calibrated defaults.
+func loadClassThresholds(logger *log.Logger) clientclass.Thresholds {
+	thresholds := clientclass.DefaultThresholds()
+	raw := os.Getenv("IOC_CLASS_THRESHOLDS")
+	if raw == "" {
+		return thresholds
+	}
+	if err := json.Unmarshal([]byte(raw), &thresholds); err != nil {
+		logger.Printf("IOC_CLASS_THRESHOLDS ignored: %v", err)
+		return clientclass.DefaultThresholds()
+	}
+	logger.Printf("client class thresholds overridden from IOC_CLASS_THRESHOLDS")
+	return thresholds.Normalize()
+}
 
 func main() {
 	healthCheck := flag.Bool("health-check", false, "probe the local /healthz endpoint and exit")
@@ -85,13 +104,14 @@ func main() {
 
 	sender := webhook.NewSender(cfg.WebhookTimeout(), hmacSecret, cfg.Webhooks.AllowPrivateTargets)
 	service := &consumer.Service{
-		Redis:        redisClient,
-		Store:        st,
-		Writer:       writer,
-		Targets:      cfg.Webhooks.Targets,
-		Cooldown:     cfg.Cooldown(),
-		ConsumerName: "consumer-1",
-		Logger:       logger,
+		Redis:           redisClient,
+		Store:           st,
+		Writer:          writer,
+		Targets:         cfg.Webhooks.Targets,
+		Cooldown:        cfg.Cooldown(),
+		ConsumerName:    "consumer-1",
+		Logger:          logger,
+		ClassThresholds: loadClassThresholds(logger),
 	}
 	worker := &webhook.Worker{
 		Store:      st,

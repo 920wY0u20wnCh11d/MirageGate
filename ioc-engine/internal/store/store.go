@@ -66,6 +66,10 @@ type IOC struct {
 	ConfidenceBand    string               `json:"confidence_band,omitempty"`
 	ConfidenceMethod  string               `json:"confidence_method,omitempty"`
 	RequestConfidence int                  `json:"request_confidence"`
+	ClientClass       string               `json:"client_class,omitempty"`
+	ClassConfidence   int                  `json:"class_confidence"`
+	ClassFactors      map[string]int       `json:"class_factors,omitempty"`
+	ClassMethod       string               `json:"class_method,omitempty"`
 	Evidence          *confidence.Evidence `json:"evidence,omitempty"`
 }
 
@@ -155,7 +159,11 @@ func (s *Store) migrate() error {
   max_independent INTEGER NOT NULL DEFAULT 0,
   own_tier INTEGER NOT NULL DEFAULT 0,
   last_score INTEGER NOT NULL DEFAULT 0,
-  last_independent INTEGER NOT NULL DEFAULT 0
+  last_independent INTEGER NOT NULL DEFAULT 0,
+  client_class TEXT NOT NULL DEFAULT '',
+  class_confidence INTEGER NOT NULL DEFAULT 0,
+  class_factors TEXT NOT NULL DEFAULT '{}',
+  class_method TEXT NOT NULL DEFAULT ''
 )`,
 		"CREATE INDEX IF NOT EXISTS idx_iocs_last_seen ON iocs(last_seen)",
 		`CREATE TABLE IF NOT EXISTS webhook_events(
@@ -228,6 +236,10 @@ func (s *Store) migrate() error {
 		{"own_tier", "ALTER TABLE iocs ADD COLUMN own_tier INTEGER NOT NULL DEFAULT 0"},
 		{"last_score", "ALTER TABLE iocs ADD COLUMN last_score INTEGER NOT NULL DEFAULT 0"},
 		{"last_independent", "ALTER TABLE iocs ADD COLUMN last_independent INTEGER NOT NULL DEFAULT 0"},
+		{"client_class", "ALTER TABLE iocs ADD COLUMN client_class TEXT NOT NULL DEFAULT ''"},
+		{"class_confidence", "ALTER TABLE iocs ADD COLUMN class_confidence INTEGER NOT NULL DEFAULT 0"},
+		{"class_factors", "ALTER TABLE iocs ADD COLUMN class_factors TEXT NOT NULL DEFAULT '{}'"},
+		{"class_method", "ALTER TABLE iocs ADD COLUMN class_method TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, column := range columns {
 		if err := s.ensureColumn("iocs", column.name, column.ddl); err != nil {
@@ -314,6 +326,14 @@ func (s *Store) UpsertIOC(ctx context.Context, i IOC) error {
 		}
 		signalCounts = string(encoded)
 	}
+	classFactors := "{}"
+	if len(i.ClassFactors) > 0 {
+		encoded, err := json.Marshal(i.ClassFactors)
+		if err != nil {
+			return fmt.Errorf("encode class factors: %w", err)
+		}
+		classFactors = string(encoded)
+	}
 	lastEscalation := ""
 	if i.LastEscalation != nil {
 		encoded, err := json.Marshal(i.LastEscalation)
@@ -323,8 +343,8 @@ func (s *Store) UpsertIOC(ctx context.Context, i IOC) error {
 		lastEscalation = string(encoded)
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent,client_class,class_confidence,class_factors,class_method)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(ip) DO UPDATE SET
   actor_key=excluded.actor_key,
   tier=excluded.tier,
@@ -346,11 +366,16 @@ ON CONFLICT(ip) DO UPDATE SET
   max_independent=MAX(iocs.max_independent, excluded.max_independent),
   own_tier=MAX(iocs.own_tier, excluded.own_tier),
   last_score=excluded.last_score,
-  last_independent=excluded.last_independent
+  last_independent=excluded.last_independent,
+  client_class=excluded.client_class,
+  class_confidence=excluded.class_confidence,
+  class_factors=excluded.class_factors,
+  class_method=excluded.class_method
 `, i.IP, i.ActorKey, i.Tier, i.PreviousTier, i.FirstSeen.Unix(), i.LastSeen.Unix(),
 		boolToInt(i.Active), i.Seed, i.SessionID, i.Signals, i.URI, i.Confidence, boolToInt(i.RotationHint),
 		i.FirstTier, tierSince, signalCounts, lastEscalation,
-		i.EventCount, i.MaxScore, i.MaxIndependent, i.OwnTier, i.LastScore, i.LastIndependent)
+		i.EventCount, i.MaxScore, i.MaxIndependent, i.OwnTier, i.LastScore, i.LastIndependent,
+		i.ClientClass, i.ClassConfidence, classFactors, i.ClassMethod)
 	return err
 }
 
@@ -358,12 +383,13 @@ func scanIOC(scan func(dest ...any) error) (IOC, error) {
 	var i IOC
 	var first, last, tierSince int64
 	var active, rotation int
-	var signalCounts, lastEscalation string
+	var signalCounts, lastEscalation, classFactors string
 	err := scan(&i.IP, &i.ActorKey, &i.Tier, &i.PreviousTier, &first, &last,
 		&active, &i.Seed, &i.SessionID, &i.Signals, &i.URI, &i.Confidence, &rotation,
 		&i.FirstTier, &tierSince, &signalCounts, &lastEscalation,
 		&i.EventCount, &i.MaxScore, &i.MaxIndependent, &i.OwnTier,
-		&i.LastScore, &i.LastIndependent)
+		&i.LastScore, &i.LastIndependent,
+		&i.ClientClass, &i.ClassConfidence, &classFactors, &i.ClassMethod)
 	if err != nil {
 		return i, err
 	}
@@ -387,10 +413,15 @@ func scanIOC(scan func(dest ...any) error) (IOC, error) {
 		}
 		i.LastEscalation = &escalation
 	}
+	if classFactors != "" {
+		if err := json.Unmarshal([]byte(classFactors), &i.ClassFactors); err != nil {
+			return i, fmt.Errorf("decode class factors: %w", err)
+		}
+	}
 	return i, nil
 }
 
-const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent"
+const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent,client_class,class_confidence,class_factors,class_method"
 
 func (s *Store) GetIOC(ctx context.Context, ip string) (IOC, bool, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT "+iocColumns+" FROM iocs WHERE ip=?", ip)

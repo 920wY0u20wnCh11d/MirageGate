@@ -12,6 +12,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"miragegate/ioc-engine/internal/clientclass"
 	"miragegate/ioc-engine/internal/confidence"
 	"miragegate/ioc-engine/internal/ocsf"
 	"miragegate/ioc-engine/internal/sanitize"
@@ -59,6 +60,9 @@ type Service struct {
 	Logger       *log.Logger
 	OCSFWindow   time.Duration
 	Now          func() time.Time
+	// ClassThresholds tunes the client-class identifier; zero values fall back
+	// to clientclass defaults.
+	ClassThresholds clientclass.Thresholds
 }
 
 func (s *Service) now() time.Time {
@@ -222,6 +226,35 @@ func (s *Service) processMessage(ctx context.Context, msg redis.XMessage) {
 	ack()
 }
 
+// classifyClient labels the actor from its recent request window. The current
+// event is appended in memory because it is persisted after the IoC upsert.
+func (s *Service) classifyClient(ctx context.Context, ip string, ev Event, at time.Time) clientclass.Result {
+	th := s.ClassThresholds.Normalize()
+	limit := th.WindowEvents - 1
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	recent, err := s.Store.IOCEvents(ctx, ip, limit)
+	if err != nil {
+		s.logf("client class: recent events failed: %v", err)
+		return clientclass.Result{Class: clientclass.ClassUnknown, Method: clientclass.Method}
+	}
+	window := make([]clientclass.Event, 0, len(recent)+1)
+	for i := len(recent) - 1; i >= 0; i-- {
+		window = append(window, clientclass.Event{
+			Time: recent[i].Time, URI: recent[i].URI, Method: recent[i].Method,
+		})
+	}
+	if at.IsZero() {
+		at = s.now()
+	}
+	window = append(window, clientclass.Event{Time: at, URI: ev.URI, Method: ev.Method})
+	return clientclass.Classify(clientclass.Input{Events: window}, th)
+}
+
 func (s *Service) Handle(ctx context.Context, ev Event) error {
 	ip, ok := sanitize.CleanIP(ev.IP)
 	if !ok {
@@ -295,6 +328,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		Now:            now,
 	})
 	requestConfidence := confidence.Request(ev.Score, ev.Independent, ev.Signals)
+	clientClass := s.classifyClient(ctx, ip, ev, eventTime)
 
 	firstTier := effective
 	var tierSince *time.Time
@@ -347,6 +381,10 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		OwnTier:         ownTier,
 		LastScore:       ev.Score,
 		LastIndependent: ev.Independent,
+		ClientClass:     clientClass.Class,
+		ClassConfidence: clientClass.Value,
+		ClassFactors:    clientClass.Factors,
+		ClassMethod:     clientClass.Method,
 		RotationHint:    ev.RotationHint || rank >= 2,
 		FirstTier:       firstTier,
 		TierSince:       tierSince,

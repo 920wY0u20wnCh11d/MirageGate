@@ -1,0 +1,8 @@
+{"key": ["T0", "tooling", 6], "at": "2026-12-08T03:23:01.397216+00:00", "tier": "T0", "signals": "tooling", "confidence": 6, "event_count": 2}
+{"key": ["T4", "canary", 99], "at": "2026-12-08T03:23:31.464709+00:00", "tier": "T4", "signals": "canary", "confidence": 99, "event_count": 181}
+{"key": ["T4", "tooling", 99], "at": "2026-12-08T03:24:01.581852+00:00", "tier": "T4", "signals": "tooling", "confidence": 99, "event_count": 212}
+{"key": ["T4", "canary,path_depth,tooling", 99], "at": "2026-12-08T03:30:02.443208+00:00", "tier": "T4", "signals": "canary,path_depth,tooling", "confidence": 99, "event_count": 241}
+{"key": ["T4", "tooling", 99], "at": "2026-12-08T03:33:02.931873+00:00", "tier": "T4", "signals": "tooling", "confidence": 99, "event_count": 242}
+{"key": ["T4", "canary,tooling", 99], "at": "2026-12-08T03:36:03.465397+00:00", "tier": "T4", "signals": "canary,tooling", "confidence": 99, "event_count": 244}
+{"key": ["T4", "tooling", 99], "at": "2026-12-08T03:39:04.000489+00:00", "tier": "T4", "signals": "tooling", "confidence": 99, "event_count": 245}
+{"key": ["T4", "canary,tooling", 99], "at": "2026-12-08T03:39:34.082625+00:00", "tier": "T4", "signals": "canary,tooling", "confidence": 99, "event_count": 246}
