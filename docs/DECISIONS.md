@@ -176,6 +176,12 @@ wording, `MG-` ticket prefix and the branded fallback world, HTTP/1.1-only.
 Added: absolute cacheable cookie-free crawler files with static metadata,
 per-deployment/per-world wording variants, rotated robots branches, HTTP/2.
 
+Malformed request lines that nginx normalizes to an empty URI (e.g.
+`GET /../../etc/passwd`) or rejects as too long are mapped to plain
+`400`/`414` through explicit URI error pages. Named-location mappings failed
+for those cases and exposed nginx's default `500` page
+(`<center>openresty</center>`), so the error handlers must stay URI-addressed.
+
 Residual, operator-controlled tells: the `.mirage.invalid` default zone
 (§12), the self-signed certificate (§2), and the human-safe exit link (by
 design). `make info` warns about the first two; the TLS certificate should

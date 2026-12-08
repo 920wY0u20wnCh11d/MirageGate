@@ -335,6 +335,19 @@ def main() -> int:
             for marker in (b"openresty", b"nginx", b"mirage", b"MirageGate"):
                 if marker in blob:
                     raise AssertionError(f"{blob_name} body leaks {marker!r}")
+        # Request lines nginx normalizes to an empty URI (e.g. /../../etc/passwd),
+        # or rejects as too long, must not fall through to nginx's default error
+        # page, which advertises "openresty". They map to the plain handlers.
+        for name, path, want in (
+            ("traversal", "/../../etc/passwd", 400),
+            ("overlong", "/" + "a" * 9000, 414),
+        ):
+            resp = edge_request(path, BROWSER_UA)
+            if resp.status != want or b"openresty" in resp.body.lower():
+                raise AssertionError(
+                    f"{name} request did not get a plain {want}: "
+                    f"{resp.status} {resp.body[:200]!r}"
+                )
         checks.ok("no Server header, no duplicate nosniff, no platform/brand markers")
 
         # robots.txt/sitemap.xml semantics: real crawler files are absolute and
