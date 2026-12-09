@@ -33,7 +33,8 @@ WORKER = r'''
 import http.client, json, random, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
-mode, host, port, duration, concurrency = sys.argv[1], sys.argv[2], int(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5])
+mode, host, port, host_header, duration, concurrency = (
+    sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], float(sys.argv[5]), int(sys.argv[6]))
 BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 PY = "python-requests/2.31.0"
 stop = time.monotonic() + duration
@@ -54,7 +55,11 @@ def worker():
         start = time.monotonic()
         conn = http.client.HTTPConnection(host, port, timeout=10)
         try:
-            conn.request("GET", path, headers={"User-Agent": ua, "Accept-Language": "en-US"})
+            conn.request("GET", path, headers={
+                "User-Agent": ua,
+                "Accept-Language": "en-US",
+                "Host": host_header,
+            })
             resp = conn.getresponse()
             resp.read()
             elapsed = time.monotonic() - start
@@ -104,12 +109,17 @@ def main() -> int:
 
     print(f"load: 2 generators x {args.concurrency} workers x {args.duration:.0f}s (fresh source IPs)")
     port = env_value("EDGE_HTTP_PORT")
+    allowed = next((line.split("=", 1)[1] for line in (ROOT / ".env").read_text(
+        encoding="utf-8").splitlines() if line.startswith("ALLOWED_HOSTS=")), "")
+    host_header = next((part.strip() for part in allowed.split(",") if part.strip()), "")
+    if not host_header:
+        host_header = env_value("TLS_HOSTNAME")
     procs = {}
     for mode in ("benign", "lure"):
         procs[mode] = subprocess.Popen(
             ["docker", "run", "--rm", "--network", NETWORK, "--ip", fresh_ip(),
              PYTHON_IMAGE, "python", "-c", WORKER,
-             mode, "edge", port, str(args.duration), str(args.concurrency)],
+             mode, "edge", port, host_header, str(args.duration), str(args.concurrency)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
     results = {}

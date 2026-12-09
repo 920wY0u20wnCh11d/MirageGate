@@ -22,6 +22,11 @@ pivot_prefixes: []
 base_path: /staging
 exit_url: /
 
+host_guard: enforce
+allowed_hosts:
+  - 127.0.0.1
+  - localhost
+
 allowlist_cidrs:
   - 127.0.0.1/32
   - ::1/128

@@ -18,8 +18,8 @@ the suites CI runs; evidence from the reference host is at the bottom.
 | `make test-lua` / `make test-lua-unit` | Docker or `luacheck`/`resty` | Lua syntax; signals, IP/CIDR/XFF, sanitize, wording variants |
 | `make test-vector` | Docker | `configs/vector.yaml` validates |
 | `make test-edge` | Docker | OpenResty `-t` with the real config and certs |
-| `make e2e` | Docker, stack | 29 container checks (T0–T4, feeds, webhooks, OCSF, fail-open, fingerprints) |
-| `make e2e-base-path` | Docker, stack | 15 checks for full-capability `base_path` mode |
+| `make e2e` | Docker, stack | 30 container checks (host guard, T0–T4, feeds, webhooks, OCSF, fail-open, fingerprints) |
+| `make e2e-base-path` | Docker, stack | 18 checks for full-capability `base_path` + host-guard mode |
 | `make verify-isolation` | Running stack | 25 runtime boundary/ACL checks |
 | `make benchmark` | Running stack | memory ceiling, edge/API latency, agent turn cost |
 | `make loadtest` | Running stack | sustained concurrency, no 5xx/connection errors |
@@ -43,7 +43,8 @@ the suites CI runs; evidence from the reference host is at the bottom.
 - Webhooks: HMAC signing/verification, redirect refusal, dial-time SSRF
   checks (incl. DNS resolving to loopback), retries/backoff/dead-letter,
   `max_retries: 0`.
-- Config: defaults, validation, retry/`base_path` edge cases.
+- Config: defaults, validation, retry/`base_path` edge cases, host-guard
+  modes and allowed-hostname normalization/rejection.
 - Confidence: band thresholds, evidence breadth/depth/persistence, IP-floor
   penalty, staleness decay, request scoring, saturation clamping, and the
   invariant that factors sum to the final value.
@@ -60,19 +61,22 @@ the suites CI runs; evidence from the reference host is at the bottom.
   validation, artifact/link/JSON rewriting, legacy fallback, disabled-by-default
   behavior and env/config precedence.
 - Renderer: edge JSON matches real YAML semantics (inline comments), rejects
-  invalid `base_path`/`t4_policy`/threshold types.
+  invalid `base_path`/`t4_policy`/threshold types, normalizes/validates
+  `allowed_hosts` and the `host_guard` mode (including YAML boolean spellings).
 
 ### Lua
 
 Syntax (`lint-lua.sh`) plus unit tests (`scripts/test-lua.sh`) for the
 security-critical pure modules: signal extraction/false positives
 (cachebusters, exploit in body), IP/CIDR parsing parity with Go, rightmost-
-untrusted XFF walking, sanitization, deterministic wording variants and path
-prefix normalization/stripping.
+untrusted XFF walking, sanitization, deterministic wording variants, path
+prefix normalization/stripping, and Host normalization/allowlist matching
+(case, port, trailing dot, missing/duplicate/invalid hosts, punycode).
 
 ### Container E2E (`make e2e`)
 
-Allowlist bypass and no-telemetry; T0 single canary (no tarpit/webhook);
+Host guard (unknown `Host` gets a bare `ok` with no cookie/headers); allowlist
+bypass and no-telemetry; T0 single canary (no tarpit/webhook);
 cookie issuance/reuse; display-only T0 login; cachebuster false-positive
 regression; T1 escalation and IP-floor reset resistance; T2 byte-identical
 dead ends; restart + concurrent probes keep tier/world; T3 chain + tarpit;
@@ -85,7 +89,9 @@ with a self-earned tier, webhook payloads carrying confidence).
 
 ### Base-path E2E (`make e2e-base-path`, `base_path: /staging`)
 
-Prefix ownership and unscored 404 outside the prefix; re-anchored portal /
+Host guard before the prefix check (unknown `Host` gets `ok`, POST included,
+allowed `Host:port` normalized); prefix ownership and unscored 404 outside the
+prefix; re-anchored portal /
 chain / robots / sitemap; prefix-scoped cookie reuse; production exit link;
 T0–T4 ladder under the prefix; full-URI telemetry retention.
 
@@ -110,15 +116,18 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | Check | Result |
 | :--- | :--- |
 | Go `vet`/`gofmt`/`test -race` | PASS (all packages) |
-| Python unittest | PASS — 44 tests |
-| Lua syntax + unit | PASS — 78 assertions |
+| Python unittest | PASS — 53 tests |
+| Lua syntax + unit | PASS — 100 assertions |
 | `make test-edge`, Vector validate, compose config | PASS |
-| `make e2e` | PASS — **29/29** |
+| `make e2e` | PASS — **29/29** (host-guard check added after this run) |
 | `make verify-isolation` | PASS — **25/25** |
-| `make e2e-base-path` | PASS — **15/15** |
+| `make e2e-base-path` | PASS — **15/15** (host-guard checks added after this run) |
 | `make benchmark` | PASS — **135.9 MiB** total; edge `/` p50 1.6 ms / p95 3.4 ms; API p95 1.7 ms |
 | `make loadtest` | PASS — 18 075 requests / 15 s (~1 200 req/s), zero 5xx/connection errors |
 | Fingerprint probe | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, `h2` on TLS |
+
+The host-guard checks were added after the reference run above; a fresh
+`make e2e` / `make e2e-base-path` reports 30 and 18 checks respectively.
 
 Historical verification runs, the pre-build critique and the full
 implementation review are kept under [archive/](HISTORY.md) for auditability.

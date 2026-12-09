@@ -21,6 +21,32 @@ class SubsetError(ValueError):
     pass
 
 
+HOST_LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+HOST_GUARD_MODES = ("enforce", "disabled")
+MAX_ALLOWED_HOSTS = 64
+
+
+def normalize_host(raw: object) -> str | None:
+    """Canonicalize an allowed hostname; mirrors edge/lua/utils/host.lua."""
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip().lower()
+    if not value or "," in value or any(ch.isspace() or ord(ch) < 0x20 for ch in value):
+        return None
+    # Strip a numeric port; IPv6 literals are intentionally unsupported.
+    match = re.fullmatch(r"([^:]+):(\d{1,5})", value)
+    if match:
+        value = match.group(1)
+    if value.endswith("."):
+        value = value[:-1]
+    if not value or len(value) > 253:
+        return None
+    labels = value.split(".")
+    if any(not label or len(label) > 63 or not HOST_LABEL_RE.fullmatch(label) for label in labels):
+        return None
+    return value
+
+
 def _subset_scalar(value: str):
     value = value.strip()
     if value == "":
@@ -129,6 +155,44 @@ def _validate_types(cfg: dict) -> None:
             raise ValueError(f"base_path must be / or a clean URL path prefix like /staging (got {base_path!r})")
     cfg["base_path"] = base_path
 
+    host_guard = cfg.get("host_guard")
+    if host_guard is None or host_guard == "":
+        host_guard = "enforce"
+    # YAML 1.1 parsers (PyYAML) resolve on/off/yes/no to booleans.
+    if isinstance(host_guard, bool):
+        host_guard = "enforce" if host_guard else "disabled"
+    if not isinstance(host_guard, str):
+        raise ValueError("host_guard must be a string")
+    host_guard = host_guard.strip().lower()
+    if host_guard in ("off", "false", "no"):
+        host_guard = "disabled"
+    elif host_guard in ("on", "true", "yes"):
+        host_guard = "enforce"
+    if host_guard not in HOST_GUARD_MODES:
+        raise ValueError(f"host_guard must be enforce or disabled (got {host_guard!r})")
+    cfg["host_guard"] = host_guard
+
+    raw_hosts = cfg.get("allowed_hosts")
+    if raw_hosts is None:
+        raw_hosts = []
+    if not isinstance(raw_hosts, list) or any(not isinstance(item, str) for item in raw_hosts):
+        raise ValueError("allowed_hosts must be a list of hostname strings")
+    if len(raw_hosts) > MAX_ALLOWED_HOSTS:
+        raise ValueError(f"allowed_hosts supports at most {MAX_ALLOWED_HOSTS} entries")
+    hosts: list[str] = []
+    for raw in raw_hosts:
+        host = normalize_host(raw)
+        if host is None:
+            raise ValueError(
+                f"allowed_hosts entry {raw!r} must be an exact hostname "
+                "(no scheme, path, wildcard or IPv6 literal)"
+            )
+        if host not in hosts:
+            hosts.append(host)
+    # An empty list is valid: HOST_GUARD/ALLOWED_HOSTS in .env override it at
+    # runtime, and an enforced empty list fails closed with a startup error.
+    cfg["allowed_hosts"] = hosts
+
 
 def main() -> int:
     if len(sys.argv) != 3:
@@ -146,6 +210,8 @@ def main() -> int:
         "t4_policy": cfg.get("t4_policy") or "exploit_only",
         "exit_url": cfg.get("exit_url") or "/",
         "base_path": cfg.get("base_path") or "/",
+        "host_guard": cfg.get("host_guard") or "enforce",
+        "allowed_hosts": cfg.get("allowed_hosts") or [],
         "webhook_configured": bool((cfg.get("webhooks") or {}).get("targets")),
         "dry_run_default": True,
     }

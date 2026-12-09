@@ -9,6 +9,10 @@ services:
       MIRAGE_DRY_RUN: "false"
       # Unioned with configs/edge-config.json by edge/lua/init.lua.
       MIRAGE_ALLOWLIST_CIDRS: "127.0.0.1/32,::1/128,10.10.0.0/16,172.30.10.200/32"
+      # Test hosts: local probes (127.0.0.1), the compose service name used by
+      # the allowlist/resilience probe containers, and localhost.
+      MIRAGE_HOST_GUARD: "enforce"
+      MIRAGE_ALLOWED_HOSTS: "127.0.0.1,localhost,edge"
 
   ioc-engine:
     volumes:

@@ -114,7 +114,7 @@ e2e:
 e2e-base-path: check-init check-worlds
 	python3 scripts/render_edge_config.py configs/miragegate.basepath.yaml configs/edge-config.basepath.json
 	$(COMPOSE) -f compose.yaml -f compose.basepath.yaml down -v --remove-orphans || true
-	$(COMPOSE) -f compose.yaml -f compose.basepath.yaml up -d --build
+	HOST_GUARD=enforce ALLOWED_HOSTS=127.0.0.1,localhost $(COMPOSE) -f compose.yaml -f compose.basepath.yaml up -d --build
 	python3 tests/e2e_base_path.py
 
 verify-isolation:

@@ -84,9 +84,10 @@ locked seed’s route map with legacy fallback. See
 ## Configuration
 
 - `.env` — bind addresses, ports, TLS hostname, generated secrets, dry-run,
-  allowlist/trusted-proxy CIDRs, the baked-world zone/brand
-  (`WORLD_DOMAIN`/`WORLD_ORGANIZATION`) and optional per-seed route
-  randomization (`WORLD_ROUTE_RANDOMIZATION`); see [.env.example](.env.example).
+  host guard (`HOST_GUARD`/`ALLOWED_HOSTS`), allowlist/trusted-proxy CIDRs,
+  the baked-world zone/brand (`WORLD_DOMAIN`/`WORLD_ORGANIZATION`) and
+  optional per-seed route randomization (`WORLD_ROUTE_RANDOMIZATION`);
+  see [.env.example](.env.example).
 - `configs/miragegate.yaml` — tier thresholds, T4 policy, tarpit timings,
   allowlists, proxy trust, webhook targets, feed limits.
 - `configs/world.json` — world zone/branding and optional
@@ -100,6 +101,8 @@ production path prefix, world realism) and troubleshooting:
 ## Safety defaults
 
 - `MIRAGE_DRY_RUN=true`: score and emit telemetry, never tarpit or drop.
+- `HOST_GUARD=enforce`: only `ALLOWED_HOSTS` receive the decoy; every other
+  `Host` gets a bare `ok` (no cookie, world, scoring or telemetry).
 - Webhook targets empty; API token required; management API loopback-only.
 - The default allowlist contains only loopback/example ranges; add authorized
   scanners, never the proxy address.
@@ -112,8 +115,8 @@ production path prefix, world realism) and troubleshooting:
 
 ```sh
 make test              # Go -race/vet, Python, Lua syntax + unit, Vector, OpenResty
-make e2e               # 29 container checks (T0–T4, feeds, webhooks, fail-open, fingerprints)
-make e2e-base-path     # 15 checks for full-capability base_path mode
+make e2e               # 30 container checks (T0–T4, feeds, webhooks, fail-open, fingerprints)
+make e2e-base-path     # 18 checks for full-capability base_path mode
 make verify-isolation  # 25 runtime boundary/ACL checks
 make benchmark         # memory/latency ceilings
 make loadtest          # sustained concurrency
@@ -153,6 +156,9 @@ Every guide above except `CHANGELOG.md` has a Simplified and Traditional Chinese
 - Host egress isolation requires root and must be re-applied after Docker
   restarts.
 - IP-level attribution can merge NAT peers; review before auto-blocking.
+- The host guard is concealment, not authentication: a known hostname can
+  still be sent. DNS, certificate transparency and differential responses can
+  reveal a listed name.
 - Not a WAF: it drops at its own edge at T4 and exports feeds, but does not
   modify your production defences.
 

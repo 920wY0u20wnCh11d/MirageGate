@@ -2,6 +2,7 @@
 -- Blocking file I/O is confined to this phase; request handlers only touch
 -- ngx.shared and (best effort, bounded) cosocket Redis.
 local cjson = require("cjson.safe")
+local hostutils = require("utils.host")
 local pathutils = require("utils.path")
 
 local WORLDS_ROOT = "/var/www/worlds"
@@ -118,6 +119,51 @@ if base_path == nil then
 end
 cfg.base_path = base_path
 package.loaded["mirage_base_path"] = base_path
+
+-- Host guard: only the configured hostnames reach the decoy surface. The
+-- mode/list come from .env (HOST_GUARD / ALLOWED_HOSTS, passed by compose as
+-- MIRAGE_HOST_GUARD / MIRAGE_ALLOWED_HOSTS) and fall back to the YAML config.
+-- An enforced guard with no hosts fails closed: every request gets "ok".
+local host_guard = (os.getenv("MIRAGE_HOST_GUARD") or ""):match("^%s*(.-)%s*$"):lower()
+if host_guard == "" then
+  host_guard = tostring(cfg.host_guard or "enforce"):lower()
+end
+if host_guard == "" then
+  host_guard = "enforce"
+end
+-- Canonical modes are "enforce" and "disabled"; accept YAML/env spellings.
+if host_guard == "off" or host_guard == "false" or host_guard == "no" then
+  host_guard = "disabled"
+elseif host_guard == "on" or host_guard == "true" or host_guard == "yes" then
+  host_guard = "enforce"
+end
+if host_guard ~= "enforce" and host_guard ~= "disabled" then
+  log(ngx.ERR, "invalid host_guard " .. tostring(host_guard) .. "; enforcing")
+  host_guard = "enforce"
+end
+
+local configured_hosts = split_csv(os.getenv("MIRAGE_ALLOWED_HOSTS") or "")
+if #configured_hosts == 0 then
+  configured_hosts = cfg.allowed_hosts or {}
+end
+local host_set, host_count, host_rejected = hostutils.set(configured_hosts)
+if host_rejected > 0 then
+  log(ngx.WARN, "ignored " .. tostring(host_rejected) .. " invalid allowed_hosts entr(ies)")
+end
+cfg.host_guard = host_guard
+cfg.allowed_hosts = configured_hosts
+package.loaded["mirage_host_guard"] = {
+  mode = host_guard,
+  hosts = host_set,
+  count = host_count,
+}
+if host_guard == "disabled" then
+  log(ngx.WARN, "host guard DISABLED (HOST_GUARD=disabled); every Host reaches the decoy surface")
+elseif host_count == 0 then
+  log(ngx.ERR, "host guard enforced with no valid allowed_hosts; all requests will receive 'ok'")
+else
+  log(ngx.NOTICE, string.format("host guard enforced for %d hostname(s)", host_count))
+end
 
 -- Decoy route prefixes re-anchored under base_path inside baked artifacts so
 -- every world link, form action, JSON chain reference and robots branch stays

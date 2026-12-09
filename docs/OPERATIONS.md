@@ -58,6 +58,52 @@ Replace `certs/tls.crt` / `certs/tls.key` with a real certificate for the
 hostname and run `make recreate`. The self-signed default is one of the two
 remaining deception fingerprints; `make info` warns while it is in use.
 
+### 1.4 Host guard: hide the page from IP/vhost scans
+
+The edge serves the decoy only to the hostnames you list. Every other `Host`
+(IP-only scans, random vhosts, typos) gets a bare `200 text/plain` with body
+`ok\n` — no cookie, no world, no scoring, no telemetry. Choose the mode in
+`.env`; compose passes it to the edge as `MIRAGE_HOST_GUARD` /
+`MIRAGE_ALLOWED_HOSTS`:
+
+```sh
+HOST_GUARD=enforce
+ALLOWED_HOSTS=deception.example.com,www.deception.example.com
+```
+
+- `enforce` (default): exact, case-insensitive match. One trailing dot and a
+  numeric `:port` are normalized. Unknown, missing and IP-literal `Host`
+  values get `ok`.
+- `disabled`: development only. The guard is off, every Host reaches the
+  decoy, and startup logs a warning.
+- An empty `ALLOWED_HOSTS` with `enforce` fails closed: every request gets
+  `ok` and the edge logs an error. Add all public names.
+- `configs/miragegate.yaml` also accepts `host_guard` / `allowed_hosts` as a
+  fallback; a non-empty `.env` `ALLOWED_HOSTS` replaces that list.
+  `HOST_GUARD` in `.env` likewise overrides `host_guard` in YAML.
+
+```sh
+make init       # adds missing .env keys, re-renders the edge JSON
+make recreate   # apply
+```
+
+Verify from the edge host:
+
+```sh
+# Unknown host: 200, exactly 3 bytes, no Set-Cookie
+curl -si -H 'Host: not-mine.example' http://127.0.0.1:8080/ | head
+# Allowed host: the normal decoy
+curl -si -H 'Host: deception.example.com' http://127.0.0.1:8080/ | head
+```
+
+`localhost` and `127.0.0.1` are useful for local checks but should be removed
+from `ALLOWED_HOSTS` on a public deployment. The guard is concealment, not
+authentication: a client that already knows a listed hostname can still send
+it. It does not hide DNS, certificate-transparency records or the TLS
+fingerprint.
+
+---
+
 **Do not set `MIRAGE_DRY_RUN=false` until routing and client IPs are verified.**
 
 ---
@@ -118,6 +164,68 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?lim
 ```
 
 The returned `ip` must be the real client, not the proxy or `172.30.10.1`.
+
+### 2.1 Multiple domains sharing one `base_path`
+
+All allowed hostnames can share one `base_path` and one edge config. Put every
+name in `ALLOWED_HOSTS` and use one virtual server (or one per certificate):
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name deception.example.com deception2.example.com;
+    ssl_certificate     /etc/ssl/decoy-multisan.crt;   # SANs or wildcard
+    ssl_certificate_key /etc/ssl/decoy-multisan.key;
+
+    location = /staging { return 301 /staging/; }
+    location /staging/ {
+        proxy_pass http://miragegate_edge;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_read_timeout 30s;
+    }
+    location / { return 404; }
+}
+```
+
+The edge `sid` cookie is host-only (no `Domain` attribute), so each domain has
+its own session, while the actor tier (IP + UA family + language family) is
+shared across all allowed hosts. Different per-host `base_path` values are not
+supported: the baked world is re-anchored once at preload.
+
+### 2.2 WAF in front of nginx
+
+`client -> WAF -> nginx -> edge` is supported, with these rules:
+
+1. **Preserve the original `Host` end to end.** If the WAF or nginx rewrites
+   `Host` to a fixed origin name, the host guard either rejects everything or
+   accepts everything. Never use a fixed origin host header for this route.
+2. **Run the WAF in detection/pass-through mode for decoy hosts.** Bot
+   challenges, JS challenges, managed-rule blocks and WAF rate limits prevent
+   the edge from seeing probes and scoring them. WAF caching also breaks
+   cadence and dead-end consistency.
+3. **Pass a trustworthy client IP.** The WAF must overwrite/sanitize
+   `X-Forwarded-For` (or use a dedicated header). At nginx restore it with
+   `set_real_ip_from <WAF ranges>; real_ip_header ...; real_ip_recursive on;`
+   so `$remote_addr` is the client, then send only that to the edge. Set the
+   edge `trust_proxy_cidrs` to the **nginx peer only**.
+4. **Pass the raw URI and bounded bodies.** WAF URI normalization can erase
+   traversal/injection signals; `client_max_body_size 16k` and
+   `client_body_buffer_size 16k` keep POST inspection working.
+5. **Timeouts must exceed the T3 tarpit** (~4 s): `proxy_read_timeout 30s`,
+   `proxy_buffering off`.
+6. **Harden the public default server.** Unknown `Host`/SNI should get a bare
+   `ok` with a neutral certificate, not the decoy certificate and not a
+   vendor-branded WAF/nginx page. On port 80, redirect to `https://$host/`,
+   never to a hard-coded decoy domain.
+
+If the edge is only reachable from nginx, keep its published ports off the
+public interface (`EDGE_BIND_IP=127.0.0.1` or an internal Docker network).
+The host guard is the backstop if an edge port is accidentally exposed.
 
 ---
 
@@ -218,6 +326,8 @@ Generated by `make init`; template in [.env.example](../.env.example).
 | `EDGE_BIND_IP` | `0.0.0.0` | Edge publish address; restrict to the DMZ interface |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | Host port mappings (443 when direct) |
 | `TLS_HOSTNAME` | `miragegate.invalid` | Certificate hostname and setup summary |
+| `HOST_GUARD` | `enforce` | `enforce` = only `ALLOWED_HOSTS` see the decoy; `disabled` = dev only |
+| `ALLOWED_HOSTS` | TLS host + localhost | Comma-separated exact decoy hostnames (punycode for IDN) |
 | `MGMT_BIND_IP` | `127.0.0.1` | Pull API bind address |
 | `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | generated | ACL credentials |
 | `IOC_API_BEARER_TOKEN` | generated | Pull API bearer token |
@@ -248,6 +358,7 @@ Copied from `configs/miragegate.example.yaml` on first `make init`.
 | `pivot_prefixes` | Production path prefixes that should trigger T4 |
 | `exit_url` | Human-safe exit link target (`/` = decoy root) |
 | `base_path` | `/` = dedicated hostname; clean prefix = full world under a production path |
+| `host_guard` / `allowed_hosts` | Fallback for the `.env` `HOST_GUARD`/`ALLOWED_HOSTS` (a non-empty env list wins) |
 | `allowlist_cidrs` | Clients that bypass scoring and telemetry |
 | `crawler_allowlist` | UA tokens exempted on non-probe paths (spoofable) |
 | `trust_proxy_cidrs` | Peers whose `X-Forwarded-For` is accepted |

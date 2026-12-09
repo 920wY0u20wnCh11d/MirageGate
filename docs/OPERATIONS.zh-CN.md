@@ -55,6 +55,47 @@ docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # edge heal
 `make recreate`。自签默认是剩余两个诱捕指纹之一；`make info` 在其使用时
 发出警告。
 
+### 1.4 主机名守卫：对 IP/vhost 扫描隐藏页面
+
+edge 只对你列出的主机名提供诱饵。其他 `Host`（仅按 IP 的扫描、随机 vhost、
+拼写错误）得到裸的 `200 text/plain`，主体为 `ok\n`——无 cookie、无世界、无
+评分、无遥测。在 `.env` 选择模式；compose 会把它传给 edge 的
+`MIRAGE_HOST_GUARD` / `MIRAGE_ALLOWED_HOSTS`：
+
+```sh
+HOST_GUARD=enforce
+ALLOWED_HOSTS=deception.example.com,www.deception.example.com
+```
+
+- `enforce`（默认）：精确、大小写不敏感匹配。会去掉一个末尾点和数字
+  `:port`。未知、缺失和 IP 直写的 `Host` 都得到 `ok`。
+- `disabled`：仅开发用。守卫关闭，所有 Host 都到诱饵，启动时告警。
+- `enforce` 且 `ALLOWED_HOSTS` 为空时 fail-closed：所有请求得到 `ok`，edge
+  在启动时记录错误。请加入全部公开主机名。
+- `configs/miragegate.yaml` 的 `host_guard` / `allowed_hosts` 作为后备；非空
+  的 `.env` `ALLOWED_HOSTS` 会替换该列表，`.env` 的 `HOST_GUARD` 同理覆盖
+  YAML。
+
+```sh
+make init       # 补齐缺失的 .env 键并重新渲染 edge JSON
+make recreate   # 应用
+```
+
+在 edge 主机上验证：
+
+```sh
+# 未知 Host：200，恰好 3 字节，无 Set-Cookie
+curl -si -H 'Host: not-mine.example' http://127.0.0.1:8080/ | head
+# 允许的 Host：正常诱饵
+curl -si -H 'Host: deception.example.com' http://127.0.0.1:8080/ | head
+```
+
+`localhost` / `127.0.0.1` 便于本地检查，但公开部署时应从 `ALLOWED_HOSTS`
+移除。守卫是隐蔽而非认证：已知道列表内主机名的客户端仍可发送它；它也不能
+隐藏 DNS、证书透明日志或 TLS 指纹。
+
+---
+
 **在路由与客户端 IP 验证之前，不要设置 `MIRAGE_DRY_RUN=false`。**
 
 ---
@@ -114,6 +155,62 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?lim
 ```
 
 返回的 `ip` 必须是真实客户端，而非代理或 `172.30.10.1`。
+
+### 2.1 多个域名共用一个 `base_path`
+
+所有允许主机名可以共用一个 `base_path` 与一份 edge 配置。把每个名字放进
+`ALLOWED_HOSTS`，并使用一个虚拟服务器（或按证书分组）：
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name deception.example.com deception2.example.com;
+    ssl_certificate     /etc/ssl/decoy-multisan.crt;   # SAN 或通配符
+    ssl_certificate_key /etc/ssl/decoy-multisan.key;
+
+    location = /staging { return 301 /staging/; }
+    location /staging/ {
+        proxy_pass http://miragegate_edge;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_read_timeout 30s;
+    }
+    location / { return 404; }
+}
+```
+
+edge 的 `sid` cookie 没有 `Domain` 属性，因此每个域名有独立会话；actor 层级键
+（IP + UA 家族 + 语言家族）在所有允许主机间共享。不支持每个主机使用不同的
+`base_path`：烘焙世界在预加载时只重新锚定一次。
+
+### 2.2 在 nginx 前加 WAF
+
+`客户端 -> WAF -> nginx -> edge` 可行，但需满足：
+
+1. **端到端保留原始 `Host`。** 如果 WAF 或 nginx 把 `Host` 改写成固定源站名，
+   主机名守卫会拒绝一切或接受一切。此路由绝不使用固定 origin host。
+2. **诱饵主机在 WAF 使用检测/透传模式。** 机器人挑战、JS 挑战、托管规则拦截
+   与 WAF 限速会让 edge 看不到探测，缓存也会破坏节奏与死路一致性。
+3. **传递可信客户端 IP。** WAF 必须覆盖/清洗 `X-Forwarded-For`（或专用头）。
+   在 nginx 用 `set_real_ip_from <WAF 网段>; real_ip_header ...;
+   real_ip_recursive on;` 还原 `$remote_addr`，只把真实客户端发给 edge。edge
+   的 `trust_proxy_cidrs` 只填 **nginx 对端**。
+4. **透传原始 URI 与有界请求体。** WAF 的 URI 规范化可能抹掉
+   traversal/injection 信号；`client_max_body_size 16k` 与
+   `client_body_buffer_size 16k` 保证 POST 检查可用。
+5. **超时大于 T3 泥沼**（约 4 秒）：`proxy_read_timeout 30s`，
+   `proxy_buffering off`。
+6. **加固公网默认服务器。** 未知 `Host`/SNI 应得到裸 `ok` 与中性证书，而不是
+   诱饵证书或 WAF/nginx 的品牌页。80 端口重定向到 `https://$host/`，绝不
+   硬编码诱饵域名。
+
+若 edge 只能由 nginx 访问，不要把它发布到公网接口
+（`EDGE_BIND_IP=127.0.0.1` 或内部 Docker 网络）。主机名守卫是端口被误暴露时
+的最后一道防线。
 
 ---
 
@@ -210,6 +307,8 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | `EDGE_BIND_IP` | `0.0.0.0` | edge 发布地址；限定到 DMZ 接口 |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主机端口映射（直连时用 443） |
 | `TLS_HOSTNAME` | `miragegate.invalid` | 证书主机名与安装摘要 |
+| `HOST_GUARD` | `enforce` | `enforce` = 只有 `ALLOWED_HOSTS` 能看到诱饵；`disabled` 仅开发 |
+| `ALLOWED_HOSTS` | TLS 主机名 + localhost | 逗号分隔的精确诱饵主机名（IDN 用 punycode） |
 | `MGMT_BIND_IP` | `127.0.0.1` | Pull API 绑定地址 |
 | `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 生成 | ACL 凭据 |
 | `IOC_API_BEARER_TOKEN` | 生成 | Pull API bearer 令牌 |
@@ -239,6 +338,7 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | `pivot_prefixes` | 应触发 T4 的生产路径前缀 |
 | `exit_url` | 对人类安全的退出链接目标（`/` = 诱捕根） |
 | `base_path` | `/` = 专用主机名；干净前缀 = 生产路径下的完整世界 |
+| `host_guard` / `allowed_hosts` | `.env` `HOST_GUARD`/`ALLOWED_HOSTS` 的后备（非空环境列表优先） |
 | `allowlist_cidrs` | 绕过评分与遥测的客户端 |
 | `crawler_allowlist` | 在非探测路径豁免的 UA token（可伪造） |
 | `trust_proxy_cidrs` | 其 `X-Forwarded-For` 被接受的对端 |

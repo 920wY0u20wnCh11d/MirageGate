@@ -96,6 +96,7 @@ four live containers.
 ```
 request
   -> access.lua
+       host guard (Host in allowed_hosts; otherwise bare 200 "ok")
        client IP (XFF only from trusted proxies; rightmost untrusted hop)
        allowlist CIDR bypass
        crawler UA allowlist (non-probe paths only)
@@ -177,6 +178,36 @@ repeated probes are byte-identical (verified by E2E). Dead-end wording, tarpit
 comments and the dry-run T4 reason vary **per locked seed** — deterministic
 inside a world, different across worlds — so no single body is a global
 fingerprint. Exact response bodies are deliberately not published here.
+
+### Host guard (concealment)
+
+The edge should reveal nothing to a client that does not already know the
+decoy hostname:
+
+- `allowed_hosts` — or `ALLOWED_HOSTS` in `.env`, which takes precedence when
+  non-empty — is an exact-match list. Entries and request `Host` values are
+  lowercased; one trailing dot and a numeric port are stripped.
+- A request whose `Host` is missing, an IP literal, a random vhost or a typo
+  gets `200 text/plain` with the three-byte body `ok
+`, served from an
+  internal location: no cookie, no world, no tier, no tarpit, no IOC event,
+  no decoy security headers.
+- The guard runs before `base_path`, allowlists and crawler bypass, so even an
+  allowlisted scanner cannot reach the decoy on the wrong host.
+- `HOST_GUARD=enforce` is the default. `HOST_GUARD=disabled` is a development
+  escape hatch and logs a warning. With `enforce`, an empty list fails closed
+  (every request gets `ok`) and the edge logs an error at startup.
+- Unknown-host hits are counted only on the internal `/metrics`
+  (`host_guard_hits`); they never enter the IOC stream.
+- This is concealment, not authentication: a client that knows a configured
+  hostname can still send it. It stops IP-only scans and random vhost
+  enumeration, not certificate-transparency or DNS discovery.
+
+Multiple allowed hostnames can share one `base_path`. Scoring, cookie and
+world logic are host-agnostic; the `sid` cookie is host-only because it has no
+`Domain` attribute, and the actor tier (IP + UA family + language family) is
+shared across all allowed hosts. Different `base_path` values per host are not
+supported because preload re-anchors the baked world once.
 
 ### Production path-prefix mode (`base_path`)
 

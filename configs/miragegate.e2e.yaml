@@ -19,6 +19,14 @@ thresholds:
 t4_policy: exploit_only
 pivot_prefixes: []
 
+# Host guard test hosts. compose.e2e.yaml also sets these via environment;
+# keep the config self-contained for direct edge runs.
+host_guard: enforce
+allowed_hosts:
+  - 127.0.0.1
+  - localhost
+  - edge
+
 allowlist_cidrs:
   - 127.0.0.1/32
   - ::1/128

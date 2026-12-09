@@ -254,3 +254,39 @@ evidence:
   sample multiple worlds. It does not help a single actor that sees only one
   locked seed, and it does not vary page layout, CSS or route prefixes.
 - Full design and limits: [ROUTE_RANDOMIZATION.md](ROUTE_RANDOMIZATION.md).
+---
+
+## 17. Edge host guard (vhost concealment)
+
+- **Decision**: the edge serves the decoy only to an exact hostname allowlist.
+  Every other `Host` — missing, IP literal, random vhost, typo — gets
+  `200 text/plain` with body `ok\n` from an internal location. The mode is
+  chosen in `.env` (`HOST_GUARD=enforce|disabled`), and the names in
+  `ALLOWED_HOSTS` override the YAML `host_guard`/`allowed_hosts` fallback.
+- **Why**: on a public server, an IP-only scan or vhost brute force otherwise
+  confirms that the address serves an application. A three-byte `ok` looks
+  like a minimal default/health endpoint and costs no decoy logic. The guard
+  runs before `base_path`, allowlists and crawler bypass, so it also prevents
+  an authorized scanner from seeing the world on the wrong host.
+- **Fail closed**: `enforce` with an empty list denies every request (all
+  `ok`) and logs an error at startup. `disabled` is an explicit development
+  escape hatch with a warning, not the default.
+- **No telemetry**: unknown-host hits increment only `host_guard_hits` in the
+  internal metrics endpoint. They are not decoy interactions and must not
+  pollute the IOC stream.
+- **Multiple domains**: one `base_path`, one world preload, one actor tier.
+  The `sid` cookie is host-only (no `Domain` attribute); the tier key is
+  IP + UA family + language family, shared across allowed hosts. Per-host
+  `base_path` would require per-prefix world copies and is out of scope.
+- **Alternatives rejected**:
+  - nginx-only `server_name` allowlist: needs a generated include/reload and
+    still presents the decoy TLS certificate to an unknown SNI when the edge
+    is directly exposed. The Lua guard is configuration-driven and portable;
+    a neutral default server remains a front-proxy hardening step.
+  - plain `404`: still proves an HTTP server and is less plausible than a
+    tiny `ok`; `444`/silent drop: noisy for scanners and harder to operate,
+    while the stated goal is "look unimportant", not "look broken".
+- **Limits**: `Host` is client-controlled, so this is concealment, not
+  authentication. A known hostname remains reachable; DNS, CT logs, passive
+  DNS and differential response sizes can confirm a guessed name. The guard
+  is also only as good as the front proxy's Host preservation.

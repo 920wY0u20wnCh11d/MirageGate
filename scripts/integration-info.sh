@@ -22,11 +22,14 @@ HOST="${TLS_HOSTNAME:-$(get_env TLS_HOSTNAME)}"
 HOST="${HOST:-miragegate.invalid}"
 DRY_RUN="${MIRAGE_DRY_RUN:-$(get_env MIRAGE_DRY_RUN)}"
 DRY_RUN="${DRY_RUN:-true}"
+HOST_GUARD="${HOST_GUARD:-$(get_env HOST_GUARD)}"
+HOST_GUARD="${HOST_GUARD:-enforce}"
+ALLOWED_HOSTS="${ALLOWED_HOSTS:-$(get_env ALLOWED_HOSTS)}"
 
 # Wait briefly for the edge health endpoint (setup may still be starting).
 i=0
 while [ "$i" -lt 30 ]; do
-  if curl -fsS -m 1 "http://127.0.0.1:$HTTP_PORT/" >/dev/null 2>&1; then
+  if curl -fsS -m 1 -H "Host: $HOST" "http://127.0.0.1:$HTTP_PORT/" >/dev/null 2>&1; then
     break
   fi
   i=$((i + 1))
@@ -48,6 +51,12 @@ printf '  Local HTTPS    : https://127.0.0.1:%s   (curl -k)\n' "$HTTPS_PORT"
 printf '  Local HTTP     : http://127.0.0.1%s\n' "$http_suffix"
 printf '  Management API : http://127.0.0.1:9090/healthz\n'
 printf '  Edge bind      : %s\n' "$BIND"
+printf '  Host guard     : %s' "$HOST_GUARD"
+if [ "$HOST_GUARD" != "disabled" ]; then
+  printf '  (allowed: %s)\n' "${ALLOWED_HOSTS:-<none: everything gets ok>}"
+else
+  printf '  (disabled: every Host reaches the decoy)\n'
+fi
 printf '  Dry-run        : %s' "$DRY_RUN"
 if [ "$DRY_RUN" = "true" ]; then
   printf '  (scoring/telemetry only; no tarpit or 444)\n'
@@ -56,7 +65,7 @@ else
 fi
 printf '\nNext steps:\n'
 printf '  1. Point an A/AAAA record for %s at the DMZ host IP.\n' "$HOST"
-printf '  2. Verify: curl -k https://%s%s/robots.txt\n' "$HOST" "$https_suffix"
+printf '  2. Verify: curl -k -H \"Host: %s\" https://127.0.0.1%s/robots.txt\n' "$HOST" "$https_suffix"
 printf '  3. Read docs/OPERATIONS.md for reverse-proxy and client-IP setup.\n'
 case "$HOST" in
   *.invalid)

@@ -58,6 +58,47 @@ docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # edge heal
 `make recreate`。自簽的預設憑證是剩餘兩項誘捕指紋之一；`make info` 會在其使用
 期間發出警告。
 
+### 1.4 主機名守衛：對 IP/vhost 掃描隱藏頁面
+
+edge 只對你列出的主機名提供誘餌。其他 `Host`（僅按 IP 的掃描、隨機 vhost、
+拼寫錯誤）得到裸的 `200 text/plain`，主體為 `ok\n`——無 cookie、無世界、無
+評分、無遙測。在 `.env` 選擇模式；compose 會把它傳給 edge 的
+`MIRAGE_HOST_GUARD` / `MIRAGE_ALLOWED_HOSTS`：
+
+```sh
+HOST_GUARD=enforce
+ALLOWED_HOSTS=deception.example.com,www.deception.example.com
+```
+
+- `enforce`（預設）：精確、大小寫不敏感匹配。會去掉一個結尾點與數字
+  `:port`。未知、缺失和 IP 直寫的 `Host` 都得到 `ok`。
+- `disabled`：僅開發用。守衛關閉，所有 Host 都到誘餌，啟動時告警。
+- `enforce` 且 `ALLOWED_HOSTS` 為空時 fail-closed：所有請求得到 `ok`，edge
+  在啟動時記錄錯誤。請加入全部公開主機名。
+- `configs/miragegate.yaml` 的 `host_guard` / `allowed_hosts` 作為後備；非空
+  的 `.env` `ALLOWED_HOSTS` 會替換該清單，`.env` 的 `HOST_GUARD` 同理覆寫
+  YAML。
+
+```sh
+make init       # 補齊缺失的 .env 鍵並重新渲染 edge JSON
+make recreate   # 套用
+```
+
+在 edge 主機上驗證：
+
+```sh
+# 未知 Host：200，恰好 3 bytes，無 Set-Cookie
+curl -si -H 'Host: not-mine.example' http://127.0.0.1:8080/ | head
+# 允許的 Host：正常誘餌
+curl -si -H 'Host: deception.example.com' http://127.0.0.1:8080/ | head
+```
+
+`localhost` / `127.0.0.1` 便於本機檢查，但公開部署時應從 `ALLOWED_HOSTS`
+移除。守衛是隱蔽而非認證：已知道清單內主機名的客戶端仍可送出它；它也不能
+隱藏 DNS、憑證透明日誌或 TLS 指紋。
+
+---
+
 **在路由與用戶端 IP 驗證完成之前，請勿設定 `MIRAGE_DRY_RUN=false`。**
 
 ---
@@ -117,6 +158,62 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?lim
 ```
 
 傳回的 `ip` 必須是真實用戶端，而不是代理或 `172.30.10.1`。
+
+### 2.1 多個網域共用一個 `base_path`
+
+所有允許主機名可以共用一個 `base_path` 與一份 edge 設定。把每個名字放進
+`ALLOWED_HOSTS`，並使用一個虛擬伺服器（或依憑證分組）：
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name deception.example.com deception2.example.com;
+    ssl_certificate     /etc/ssl/decoy-multisan.crt;   # SAN 或萬用字元
+    ssl_certificate_key /etc/ssl/decoy-multisan.key;
+
+    location = /staging { return 301 /staging/; }
+    location /staging/ {
+        proxy_pass http://miragegate_edge;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_read_timeout 30s;
+    }
+    location / { return 404; }
+}
+```
+
+edge 的 `sid` cookie 沒有 `Domain` 屬性，因此每個網域有獨立工作階段；actor
+層級鍵（IP + UA 家族 + 語言家族）在所有允許主機間共享。不支援每個主機使用
+不同的 `base_path`：烘焙世界在預載時只重新錨定一次。
+
+### 2.2 在 nginx 前加 WAF
+
+`用戶端 -> WAF -> nginx -> edge` 可行，但需滿足：
+
+1. **端到端保留原始 `Host`。** 如果 WAF 或 nginx 把 `Host` 改寫成固定源站名，
+   主機名守衛會拒絕一切或接受一切。此路由絕不使用固定 origin host。
+2. **誘餌主機在 WAF 使用偵測/透傳模式。** 機器人挑戰、JS 挑戰、託管規則攔截
+   與 WAF 限速會讓 edge 看不到探測，快取也會破壞節奏與死路一致性。
+3. **傳遞可信用戶端 IP。** WAF 必須覆寫/清洗 `X-Forwarded-For`（或專用標頭）。
+   在 nginx 用 `set_real_ip_from <WAF 網段>; real_ip_header ...;
+   real_ip_recursive on;` 還原 `$remote_addr`，只把真實用戶端送給 edge。edge
+   的 `trust_proxy_cidrs` 只填 **nginx 對端**。
+4. **透傳原始 URI 與有界請求主體。** WAF 的 URI 正規化可能抹掉
+   traversal/injection 訊號；`client_max_body_size 16k` 與
+   `client_body_buffer_size 16k` 保證 POST 檢查可用。
+5. **逾時大於 T3 泥沼**（約 4 秒）：`proxy_read_timeout 30s`，
+   `proxy_buffering off`。
+6. **加固公網預設伺服器。** 未知 `Host`/SNI 應得到裸 `ok` 與中性憑證，而不是
+   誘餌憑證或 WAF/nginx 的品牌頁。80 埠重新導向到 `https://$host/`，絕不
+   硬編碼誘餌網域。
+
+若 edge 只能由 nginx 存取，不要把它發佈到公網介面
+（`EDGE_BIND_IP=127.0.0.1` 或內部 Docker 網路）。主機名守衛是埠被誤暴露時
+的最後一道防線。
 
 ---
 
@@ -213,6 +310,8 @@ make bake && make recreate
 | `EDGE_BIND_IP` | `0.0.0.0` | 邊緣發布位址；限制為 DMZ 介面 |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主機連接埠對應（直連時為 443） |
 | `TLS_HOSTNAME` | `miragegate.invalid` | 憑證主機名與安裝摘要 |
+| `HOST_GUARD` | `enforce` | `enforce` = 只有 `ALLOWED_HOSTS` 能看到誘餌；`disabled` 僅開發 |
+| `ALLOWED_HOSTS` | TLS 主機名 + localhost | 逗號分隔的精確誘餌主機名（IDN 用 punycode） |
 | `MGMT_BIND_IP` | `127.0.0.1` | Pull API 綁定位址 |
 | `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 產生 | ACL 憑證 |
 | `IOC_API_BEARER_TOKEN` | 產生 | Pull API Bearer 權杖 |

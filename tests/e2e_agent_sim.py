@@ -81,6 +81,7 @@ def edge_request(
     body: str | None = None,
     cookie: str | None = None,
     lang: str = "en-US,en;q=0.9",
+    host: str | None = None,
 ) -> Response:
     start = time.monotonic()
     conn = http.client.HTTPConnection("127.0.0.1", HTTP_PORT, timeout=timeout)
@@ -89,6 +90,8 @@ def edge_request(
         "Accept-Language": lang,
         "Accept": "application/json, text/html;q=0.9, */*;q=0.1",
     }
+    if host is not None:
+        headers["Host"] = host
     if cookie is not None:
         headers["Cookie"] = cookie
     if body is not None:
@@ -275,6 +278,16 @@ def main() -> int:
         if any(ioc["ip"] == "172.30.10.200" for ioc in api_iocs()):
             raise AssertionError("allowlisted client was scored/recorded")
         checks.ok("allowlisted client produces no telemetry or escalation")
+
+        # --- Host guard -------------------------------------------------------
+        guarded = edge_request("/", PY_UA, host="scan.invalid")
+        if guarded.status != 200 or guarded.body != b"ok\n":
+            raise AssertionError(f"unknown Host must get a bare ok: {guarded.status} {guarded.body[:80]!r}")
+        if guarded.elapsed > 0.5:
+            raise AssertionError("unknown Host request was processed/scored")
+        if "set-cookie" in (guarded.headers or {}) or "server" in (guarded.headers or {}):
+            raise AssertionError(f"unknown Host leaked headers: {guarded.headers}")
+        checks.ok("unknown Host gets a bare 200 ok with no cookie or Server header")
 
         # --- T0: one weak canary ---------------------------------------------
         before = len(receiver.snapshot())

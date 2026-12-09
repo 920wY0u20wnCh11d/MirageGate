@@ -80,6 +80,10 @@ services:
       MIRAGE_DRY_RUN: ${MIRAGE_DRY_RUN:-true}
       MIRAGE_ALLOWLIST_CIDRS: ${MIRAGE_ALLOWLIST_CIDRS:-}
       MIRAGE_TRUST_PROXY_CIDRS: ${MIRAGE_TRUST_PROXY_CIDRS:-}
+      # Host guard mode and exact hostnames, chosen in .env. Empty env falls
+      # back to the rendered edge JSON; enforce + no valid host fails closed.
+      MIRAGE_HOST_GUARD: ${HOST_GUARD:-enforce}
+      MIRAGE_ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
       MIRAGE_SESSION_SALT: ${MIRAGE_SESSION_SALT}
       MIRAGE_EDGE_CONFIG: /etc/miragegate/edge.json
     ports:

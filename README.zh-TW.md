@@ -65,7 +65,7 @@ T0 只觀察；T1 需 ≥ 2 個獨立訊號，鎖定一個世界並加入抖動�
 
 ## 設定
 
-- `.env`：綁定位址、連接埠、TLS 主機名、產生的密鑰、試跑開關、允許清單/可信代理 CIDR，以及可選的逐種子路由隨機化 `WORLD_ROUTE_RANDOMIZATION`（由 `make init` 產生，見 [.env.example](.env.example)）。
+- `.env`：綁定位址、連接埠、TLS 主機名、產生的密鑰、試跑開關、主機名守衛（`HOST_GUARD`/`ALLOWED_HOSTS`）、允許清單/可信代理 CIDR，以及可選的逐種子路由隨機化 `WORLD_ROUTE_RANDOMIZATION`（由 `make init` 產生，見 [.env.example](.env.example)）。
 - `configs/miragegate.yaml`：層級閾值、T4 策略、泥沼時間、允許清單、代理信任、Webhook 目標、feed 上限。
 - `configs/world.json`：離線 baker 的世界區域、品牌與可選 `route_randomization`。
 - `configs/vector.yaml`：SIEM sink（每個目標一個磁碟緩衝 sink）。
@@ -75,6 +75,7 @@ T0 只觀察；T1 需 ≥ 2 個獨立訊號，鎖定一個世界並加入抖動�
 ## 安全預設值
 
 - `MIRAGE_DRY_RUN=true`：只評分與輸出遙測，不泥沼、不中斷。
+- `HOST_GUARD=enforce`：只有 `ALLOWED_HOSTS` 能取得誘餌；其他 `Host` 只得到裸 `ok`（無 cookie、世界、評分或遙測）。
 - Webhook 目標為空；API 需要 Token；管理 API 僅 loopback。
 - 允許清單預設僅含 loopback/範例範圍；加入授權掃描器，但**不要**加入代理位址。
 - 非 root UID、唯讀根檔案系統、`cap_drop: ALL`、no-new-privileges、內部分段網路。
@@ -84,8 +85,8 @@ T0 只觀察；T1 需 ≥ 2 個獨立訊號，鎖定一個世界並加入抖動�
 
 ```sh
 make test              # Go -race/vet、Python、Lua 語法+單元、Vector、OpenResty
-make e2e               # 29 項容器檢查（T0–T4、feed、Webhook、fail-open、指紋）
-make e2e-base-path     # 15 項正式路徑前綴完整能力檢查
+make e2e               # 30 項容器檢查（T0–T4、feed、Webhook、fail-open、指紋）
+make e2e-base-path     # 18 項正式路徑前綴 + 主機名守衛檢查
 make verify-isolation  # 25 項執行期邊界/ACL 檢查
 make benchmark         # 記憶體/延遲上限
 make loadtest          # 持續並行
@@ -117,6 +118,7 @@ make loadtest          # 持續並行
 - 預設 TLS 憑證為自簽、預設世界區域為 `.mirage.invalid`，兩者都是指紋；請設定 `TLS_HOSTNAME` 與 `configs/world.json`（見 [docs/OPERATIONS.md](docs/OPERATIONS.md)）。
 - 主機出口隔離需要 root，Docker 重啟後需重新套用。
 - IP 歸屬可能合併 NAT 對端；自動封鎖前請先評估。
+- 主機名守衛是隱蔽而非認證：已知的主機名仍可被送出；DNS、憑證透明日誌與回應差異仍可能暴露清單中的名稱。
 - 它不是 WAF：只在自己的邊緣於 T4 中斷並匯出 feed，不會修改正式防禦。
 
 ## 授權

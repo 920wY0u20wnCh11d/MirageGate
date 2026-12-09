@@ -92,6 +92,22 @@ TLS_HOSTNAME="${TLS_HOSTNAME:-$ENV_TLS_HOSTNAME}"
 TLS_HOSTNAME="${TLS_HOSTNAME:-miragegate.invalid}"
 set_kv TLS_HOSTNAME "$TLS_HOSTNAME"
 
+# Host guard (chosen in .env): add missing keys without touching operator
+# values. The TLS hostname keeps an upgraded install reachable; set
+# ALLOWED_HOSTS to every public decoy hostname before exposing it.
+grep -q '^HOST_GUARD=' "$ENV_FILE" || set_kv HOST_GUARD enforce
+grep -q '^ALLOWED_HOSTS=' "$ENV_FILE" || set_kv ALLOWED_HOSTS "$TLS_HOSTNAME"
+
+HOST_GUARD_VALUE="$(grep -m1 '^HOST_GUARD=' "$ENV_FILE" | cut -d= -f2- || true)"
+ALLOWED_HOSTS_VALUE="$(grep -m1 '^ALLOWED_HOSTS=' "$ENV_FILE" | cut -d= -f2- || true)"
+case "$HOST_GUARD_VALUE" in
+  ""|enforce|"on"|"true"|"yes")
+    if [ -z "$ALLOWED_HOSTS_VALUE" ]; then
+      echo "WARNING: HOST_GUARD=$HOST_GUARD_VALUE with empty ALLOWED_HOSTS;" >&2
+      echo "         the edge will answer 'ok' to every request until hosts are set." >&2
+    fi ;;
+esac
+
 # Render the least-privilege ACL. Only alphanumeric secrets are substituted.
 umask 077
 # Valkey ACL files do not support comments; strip comments and blank lines.

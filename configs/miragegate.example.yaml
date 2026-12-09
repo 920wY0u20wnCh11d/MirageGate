@@ -50,8 +50,17 @@ exit_url: /
 # route only that prefix to the edge at your front proxy; the edge 404s
 # everything else, scopes the sid cookie to the prefix, and re-anchors every
 # world link/chain/robots branch under it. The exit link then leads to the
-# real production root. See docs/INTEGRATION.md.
+# real production root. See docs/OPERATIONS.md.
 base_path: /
+
+# Host guard: only these exact hostnames reach the decoy. Every other Host
+# (IP-only scans, random vhosts, typos) gets a bare "ok" with no cookie,
+# scoring or telemetry. Normally chosen in .env: HOST_GUARD + ALLOWED_HOSTS
+# override these values (a non-empty .env ALLOWED_HOSTS replaces this list).
+# "disabled" disables the guard for development only. Enforce + an empty list
+# fails closed with a startup error, so the decoy is never accidentally open.
+host_guard: enforce
+allowed_hosts: []
 
 # Always receive normal service. Add authorized scanner ranges here.
 allowlist_cidrs:

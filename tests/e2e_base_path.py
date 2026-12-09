@@ -40,10 +40,12 @@ HTTP_PORT = int(env_value("EDGE_HTTP_PORT"))
 
 
 def req(path: str, ua: str = BROWSER_UA, method: str = "GET", body: str | None = None,
-        cookie: str | None = None, timeout: float = 20.0):
+        cookie: str | None = None, timeout: float = 20.0, host: str | None = None):
     start = time.monotonic()
     conn = http.client.HTTPConnection("127.0.0.1", HTTP_PORT, timeout=timeout)
     headers = {"User-Agent": ua, "Accept-Language": "en-US,en;q=0.9"}
+    if host is not None:
+        headers["Host"] = host
     if cookie:
         headers["Cookie"] = cookie
     if body is not None:
@@ -126,6 +128,33 @@ def main() -> int:
         if prod["elapsed"] > 0.5:
             raise AssertionError("outside-prefix request was processed/scored")
         checks.ok("edge owns only /staging; production paths get unscored 404")
+
+        # --- host guard -------------------------------------------------------
+        guard = req(BASE + "/", ua=PY_UA, host="scan.invalid")
+        if guard["status"] != 200 or guard["body"] != b"ok\n":
+            raise AssertionError(f"unknown Host must get a bare ok: {guard['status']} {guard['body'][:80]!r}")
+        if guard["elapsed"] > 0.5:
+            raise AssertionError("unknown Host response was processed/scored")
+        if guard["headers"].get("set-cookie") or guard["headers"].get("server"):
+            raise AssertionError(f"unknown Host leaked headers: {guard['headers']}")
+        if guard["headers"].get("x-frame-options") or guard["headers"].get("content-security-policy"):
+            raise AssertionError("unknown Host received decoy hardening headers")
+
+        guard_root = req("/", ua=PY_UA, host="scan.invalid")
+        if guard_root["status"] != 200 or guard_root["body"] != b"ok\n":
+            raise AssertionError("host guard must run before the base_path 404")
+        checks.ok("unknown Host gets a bare 200 ok before scoring and base_path")
+
+        guard_post = req(BASE + "/login", ua=PY_UA, method="POST",
+                         body="username=root&password=x", host="scan.invalid")
+        if guard_post["status"] != 200 or guard_post["body"] != b"ok\n":
+            raise AssertionError(f"unknown Host POST not handled uniformly: {guard_post['status']}")
+        checks.ok("unknown Host POST also gets ok (no credential-path leak)")
+
+        port_host = req(BASE + "/", host=f"127.0.0.1:{HTTP_PORT}")
+        if port_host["status"] != 200 or b"/staging/login" not in port_host["body"]:
+            raise AssertionError(f"allowed Host with a port was not normalized: {port_host['status']}")
+        checks.ok("allowed Host with :port is normalized and served")
 
         portal = req(BASE + "/")
         if portal["status"] != 200 or b"/staging/login" not in portal["body"]:

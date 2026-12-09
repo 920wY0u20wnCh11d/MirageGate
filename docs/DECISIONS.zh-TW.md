@@ -212,3 +212,33 @@ canary 探測達到的 T4 看起來完全相同。信賴度現在衡量證據：
 - 此功能提升可取樣多個世界的行為者的跨種子不可區分性；對只能看到一個鎖定種子的
   單一行為者沒有幫助，也不改變頁面版面、CSS 或路由前綴。
 - 完整設計與限制見 [ROUTE_RANDOMIZATION.zh-TW.md](ROUTE_RANDOMIZATION.zh-TW.md)。
+
+---
+
+## 17. 邊緣主機名守衛（vhost 遮蔽）
+
+- **決定**：edge 只對精確主機名允許清單提供誘餌。其他 `Host`——缺失、IP
+  直寫、隨機 vhost、拼寫錯誤——由內部 location 傳回
+  `200 text/plain` 與 `ok\n`。模式在 `.env` 選擇
+  （`HOST_GUARD=enforce|disabled`），`ALLOWED_HOSTS` 非空時覆寫 YAML 的
+  `host_guard`/`allowed_hosts` 後備。
+- **理由**：在公網伺服器上，僅按 IP 的掃描或 vhost 爆破會確認該位址提供應用。
+  三 bytes `ok` 看起來像極簡預設/健康端點，且不消耗誘餌邏輯。守衛在
+  `base_path`、allowlist 與爬蟲放行之前執行，因此受信任掃描器也無法在錯誤
+  主機名上看到世界。
+- **fail-closed**：`enforce` 且清單為空時拒絕所有請求（全部 `ok`），並在
+  啟動時記錄錯誤。`disabled` 是明確的開發逃生口，不是預設。
+- **無遙測**：未知主機命中只增加內部 metrics 的 `host_guard_hits`，不進入
+  IOC 流——它們不是誘餌互動。
+- **多網域**：一個 `base_path`、一次世界預載、一個 actor 層級。`sid`
+  cookie 無 `Domain` 屬性，按主機隔離；層級鍵為 IP + UA 家族 + 語言家族，
+  在允許主機間共享。每主機不同 `base_path` 需要按前綴複製世界，暫不支援。
+- **拒絕的替代方案**：
+  - 僅 nginx `server_name`：需要生成 include 並重載，且 edge 直接暴露時仍會
+    向未知 SNI 出示誘餌憑證。Lua 守衛由設定驅動且可移植；中性預設伺服器仍是
+    前置代理的加固項。
+  - 普通 `404`：仍證明存在 HTTP 服務且不如微小 `ok` 自然；`444`/靜默丟棄：
+    對掃描器雜訊大且難維運，而目標只是「看起來不重要」，不是「看起來壞了」。
+- **限制**：`Host` 由用戶端控制，這是隱蔽而非認證。已知主機名仍可存取；
+  DNS、CT 日誌、被動 DNS 與回應大小差異可確認猜測的名稱。守衛效果也取決於
+  前置代理是否保留 Host。

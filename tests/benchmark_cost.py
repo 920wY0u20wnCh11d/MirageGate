@@ -27,15 +27,35 @@ PY_UA = "python-requests/2.31.0"
 PYTHON_IMAGE = "python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
 NETWORK = "miragegate_ingress_net"
 
+
+def env_value(key: str) -> str:
+    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+        if line.startswith(key + "="):
+            return line.split("=", 1)[1]
+    raise SystemExit(f"{key} missing from .env; run make init")
+
+
+def edge_host_header() -> str:
+    hosts = ""
+    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+        if line.startswith("ALLOWED_HOSTS="):
+            hosts = line.split("=", 1)[1]
+            break
+    first = next((part.strip() for part in hosts.split(",") if part.strip()), "")
+    return first or env_value("TLS_HOSTNAME")
+
 PROBE_WORKER = r'''
 import http.client, json, sys, time
-host, port, path, count, ua = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5]
+host, port, host_header, path, count, ua = (
+    sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6])
 values, status = [], 0
 for _ in range(count):
     start = time.monotonic()
     conn = http.client.HTTPConnection(host, port, timeout=15)
     try:
-        conn.request("GET", path, headers={"User-Agent": ua})
+        # The host guard only serves the decoy to ALLOWED_HOSTS; the compose
+        # service name is not one of them. Send the configured decoy hostname.
+        conn.request("GET", path, headers={"User-Agent": ua, "Host": host_header})
         resp = conn.getresponse()
         resp.read()
         status = resp.status
@@ -55,7 +75,7 @@ def fresh_edge_probe(path: str, count: int, ua: str) -> tuple[list[float], int]:
         "docker", "run", "--rm", "--network", NETWORK,
         "--ip", f"172.30.10.{random.randint(128, 250)}",
         PYTHON_IMAGE, "python", "-c", PROBE_WORKER,
-        "edge", "8080", path, str(count), ua,
+        "edge", "8080", edge_host_header(), path, str(count), ua,
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=count * 16 + 120)
     if proc.returncode != 0:

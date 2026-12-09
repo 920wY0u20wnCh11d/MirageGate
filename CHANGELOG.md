@@ -7,6 +7,18 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Host guard / vhost concealment**: `HOST_GUARD=enforce|disabled` and
+  `ALLOWED_HOSTS` in `.env` let the edge serve the decoy only to configured
+  hostnames; every other `Host` (IP-only scans, random vhosts, typos) receives
+  a bare `200 text/plain "ok"` from an internal location with no cookie, world,
+  scoring, tarpit, decoy headers or IOC event. The guard runs before
+  `base_path`, allowlists and crawler bypass, is normalized (case, `:port`,
+  trailing dot), fails closed when enforced with an empty list, and exposes
+  only an internal `host_guard_hits` counter. Multiple domains can share one
+  `base_path` and one actor tier. Go/renderer validation, Lua unit tests,
+  renderer tests, base-path/agent E2E checks, and WAF→nginx→edge integration
+  and threat-model docs updated (multi-domain virtual server, WAF
+  pass-through/Host/client-IP rules, neutral default TLS server).
 - **Client-class identifier (`heuristic_v1`)**: IoCs now carry
   `client_class` (`agent_like`/`scanner_like`/`unknown`), `class_confidence`,
   `class_factors` and `class_method`, derived from the recent request window -

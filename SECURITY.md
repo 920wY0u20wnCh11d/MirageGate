@@ -236,6 +236,16 @@ certificate (install a matching certificate), and the human-safe exit link.
 
 ## 11. Known limitations
 
+- **Host guard is concealment, not authentication.** It makes IP-only scans
+  and random vhost enumeration see a bare `ok`, but `Host` is client-controlled:
+  an attacker who learns a listed hostname can still reach the decoy. DNS,
+  certificate-transparency logs, passive DNS and a differential response
+  (3-byte `ok` vs. the decoy HTML) can confirm a guessed hostname. Use
+  high-entropy names, explicit DNS records, and a neutral certificate for
+  unknown SNI if this matters.
+- **The guard depends on the front proxy.** If a WAF or nginx rewrites `Host`
+  to a fixed origin name, the edge either rejects every request or accepts
+  every request. Preserve the original host end to end.
 - Self-signed decoy TLS by default.
 - Optional route randomization varies only route leaves; page layout, CSS and
   scoring prefixes remain identical across seeds.

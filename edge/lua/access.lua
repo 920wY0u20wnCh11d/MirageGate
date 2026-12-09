@@ -1,4 +1,5 @@
 -- T0-T4 scoring, allowlists, session identity and seed locking.
+local hostutils = require("utils.host")
 local iputils = require("utils.ip")
 local pathutils = require("utils.path")
 local sanitize = require("utils.sanitize")
@@ -75,6 +76,21 @@ local function flatten_args(args)
   end
   table.sort(parts)
   return sanitize.clean(table.concat(parts, "&"), 512)
+end
+
+-- Host guard: serve the decoy only to configured hostnames. Everything else
+-- receives a bare "ok" before any scoring, session, world or telemetry work,
+-- so IP-only scans and random vhost enumeration cannot confirm that this
+-- address hosts a page. `HOST_GUARD=disabled` (dev only) disables the check.
+local host_guard = package.loaded["mirage_host_guard"] or { mode = "enforce", hosts = {} }
+if host_guard.mode ~= "disabled" then
+  local request_host = hostutils.normalize(ngx.var.http_host)
+  if not hostutils.allows(host_guard.hosts, request_host) then
+    -- Internal counter only: unknown-host scans stay out of the IOC stream.
+    ngx.shared.mirage_cache:incr("host_guard_hits", 1, 0)
+    -- Served by a bare internal location with no decoy headers or log phase.
+    return ngx.exec("/__mirage_host_ok")
+  end
 end
 
 local remote = sanitize.clean(ngx.var.remote_addr, 64)

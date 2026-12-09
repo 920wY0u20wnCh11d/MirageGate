@@ -20,8 +20,8 @@
 | `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 語法；訊號、IP/CIDR/XFF、清理、措辭變體 |
 | `make test-vector` | Docker | `configs/vector.yaml` 驗證通過 |
 | `make test-edge` | Docker | 以真實設定與憑證執行 OpenResty `-t` |
-| `make e2e` | Docker、堆疊 | 29 項容器檢查（T0–T4、feed、Webhook、OCSF、fail-open、指紋） |
-| `make e2e-base-path` | Docker、堆疊 | 15 項完整能力 `base_path` 模式檢查 |
+| `make e2e` | Docker、堆疊 | 30 項容器檢查（T0–T4、feed、Webhook、OCSF、fail-open、指紋） |
+| `make e2e-base-path` | Docker、堆疊 | 18 項完整能力 `base_path` + 主機名守衛模式檢查 |
 | `make verify-isolation` | 執行中的堆疊 | 25 項執行期邊界/ACL 檢查 |
 | `make benchmark` | 執行中的堆疊 | 記憶體上限、edge/API 延遲、代理回合成本 |
 | `make loadtest` | 執行中的堆疊 | 持續並行、無 5xx/連線錯誤 |
@@ -66,7 +66,7 @@
 
 ### 容器 E2E（`make e2e`）
 
-允許清單繞過與無遙測；T0 單一 canary（無泥沼/Webhook）；Cookie 簽發/重複使用；
+主機名守衛（未知 Host 得到裸 `ok`，無 cookie/標頭）；允許清單繞過與無遙測；T0 單一 canary（無泥沼/Webhook）；Cookie 簽發/重複使用；
 T0 僅顯示的登入；cachebuster 誤報回歸；T1 升級與 IP 下限重置抵抗；T2 逐位元組
 一致的死路；重新啟動 + 並行探測保持層級/世界；T3 鏈 + 泥沼；憑證嘗試時 T4 靜默
 丟棄；EDL/STIX 啟用；HMAC Webhook；經 Vector 的 OCSF；Valkey fail-open；以及
@@ -101,15 +101,17 @@ Valkey ACL 最小權限拒絕、未經驗證的存取遭拒、API 僅 loopback�
 | 檢查 | 結果 |
 | :--- | :--- |
 | Go `vet`/`gofmt`/`test -race` | PASS（所有套件） |
-| Python unittest | PASS — 44 項測試 |
-| Lua 語法 + 單元 | PASS — 78 項斷言 |
+| Python unittest | PASS — 53 項測試 |
+| Lua 語法 + 單元 | PASS — 100 項斷言 |
 | `make test-edge`、Vector validate、compose config | PASS |
-| `make e2e` | PASS — **29/29** |
+| `make e2e` | PASS — **29/29**（主機名守衛檢查在本次執行後加入） |
 | `make verify-isolation` | PASS — **25/25** |
-| `make e2e-base-path` | PASS — **15/15** |
+| `make e2e-base-path` | PASS — **15/15**（主機名守衛檢查在本次執行後加入） |
 | `make benchmark` | PASS — 總計 **135.9 MiB**；edge `/` p50 1.6 ms / p95 3.4 ms；API p95 1.7 ms |
 | `make loadtest` | PASS — 18 075 次請求 / 15 秒（約 1 200 請求/秒），零 5xx/連線錯誤 |
 | 指紋探測 | 無 `Server` 標頭、無 nginx/產品標記、絕對可快取且無 Cookie 的 robots/sitemap、TLS 上 `h2` |
 
 歷史驗證執行、建置前評審與完整實作複審保存在 [archive/](HISTORY.zh-TW.md) 中，
 以便稽核。
+
+主機名守衛檢查在參考執行之後加入；重新執行 `make e2e` / `make e2e-base-path` 將分別報告 30 與 18 項檢查。

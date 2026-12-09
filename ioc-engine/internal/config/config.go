@@ -16,6 +16,40 @@ import (
 // basePathRe mirrors the edge Lua validator (utils/path.lua) exactly.
 var basePathRe = regexp.MustCompile(`^/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$`)
 
+// Host guard validators mirror edge/lua/utils/host.lua and the Python renderer.
+var (
+	hostLabelRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	hostPortRe  = regexp.MustCompile(`^([^:]+):([0-9]{1,5})$`)
+)
+
+func normalizeAllowedHost(raw string) (string, bool) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == "" || strings.Contains(value, ",") {
+		return "", false
+	}
+	if strings.ContainsAny(value, " \t\r\n") {
+		return "", false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	if match := hostPortRe.FindStringSubmatch(value); match != nil {
+		value = match[1]
+	}
+	value = strings.TrimSuffix(value, ".")
+	if value == "" || len(value) > 253 {
+		return "", false
+	}
+	for _, label := range strings.Split(value, ".") {
+		if len(label) == 0 || len(label) > 63 || !hostLabelRe.MatchString(label) {
+			return "", false
+		}
+	}
+	return value, true
+}
+
 type Thresholds struct {
 	T1Score           int `yaml:"t1_score"`
 	T1MinSignals      int `yaml:"t1_min_signals"`
@@ -68,6 +102,8 @@ type Config struct {
 	T4Policy       string     `yaml:"t4_policy"`
 	PivotPrefixes  []string   `yaml:"pivot_prefixes"`
 	BasePath       string     `yaml:"base_path"`
+	HostGuard      string     `yaml:"host_guard"`
+	AllowedHosts   []string   `yaml:"allowed_hosts"`
 	ExitURL        string     `yaml:"exit_url"`
 	Webhooks       Webhooks   `yaml:"webhooks"`
 	Feeds          Feeds      `yaml:"feeds"`
@@ -137,6 +173,16 @@ func applyDefaults(c *Config) {
 	if c.T4Policy == "" {
 		c.T4Policy = "exploit_only"
 	}
+	if c.HostGuard == "" {
+		c.HostGuard = "enforce"
+	}
+	c.HostGuard = strings.ToLower(strings.TrimSpace(c.HostGuard))
+	switch c.HostGuard {
+	case "off", "false", "no":
+		c.HostGuard = "disabled"
+	case "on", "true", "yes":
+		c.HostGuard = "enforce"
+	}
 	if c.BasePath == "" {
 		c.BasePath = "/"
 	}
@@ -198,6 +244,22 @@ func (c Config) Validate() error {
 	case "exploit_only", "volume":
 	default:
 		return fmt.Errorf("t4_policy must be exploit_only or volume")
+	}
+	switch c.HostGuard {
+	case "enforce", "disabled":
+	default:
+		return fmt.Errorf("host_guard must be enforce or disabled (got %q)", c.HostGuard)
+	}
+	if len(c.AllowedHosts) > 64 {
+		return fmt.Errorf("allowed_hosts supports at most 64 entries")
+	}
+	for _, raw := range c.AllowedHosts {
+		if _, ok := normalizeAllowedHost(raw); !ok {
+			return fmt.Errorf(
+				"allowed_hosts entry %q must be an exact hostname (no scheme, path, wildcard or IPv6 literal)",
+				raw,
+			)
+		}
 	}
 	if c.BasePath != "/" {
 		if len(c.BasePath) > 64 || strings.Contains(c.BasePath, "..") || !basePathRe.MatchString(c.BasePath) {

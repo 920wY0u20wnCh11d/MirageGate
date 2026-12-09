@@ -94,6 +94,7 @@ Offline: baker (network_mode=none) -> worlds/seed_XX + manifest.json
 ```
 request
   -> access.lua
+       host guard（Host 在 allowed_hosts 內；否則直接回傳 200 "ok"）
        client IP (XFF only from trusted proxies; rightmost untrusted hop)
        allowlist CIDR bypass
        crawler UA allowlist (non-probe paths only)
@@ -171,6 +172,28 @@ T2 回應主體依固定欄位順序從鎖定帳本組裝，因此重複探測�
 驗證）。死路措辭、泥沼註解與試跑 T4 原因會**依鎖定種子**而異——在世界內部是
 確定的，世界之間則不同——因此沒有任何單一回應主體會成為全域指紋。此處刻意不
 公開精確的回應主體。
+
+### 主機名守衛（隱藏頁面）
+
+對於不知道誘餌主機名的客戶端，edge 不應洩露任何資訊：
+
+- `allowed_hosts` —— 或 `.env` 中的 `ALLOWED_HOSTS`（非空時優先）—— 是精確
+  匹配清單。設定項與請求 `Host` 都會轉小寫，並去掉一個結尾點與數字埠。
+- `Host` 缺失、是 IP 直寫、隨機 vhost 或拼寫錯誤時，回傳
+  `200 text/plain` 與三 bytes `ok\n`，由內部 location 提供：無 cookie、無世界、
+  無層級、無 tarpit、無 IOC 事件、無誘餌安全標頭。
+- 守衛在 `base_path`、allowlist 與爬蟲放行之前執行，因此即使掃描器在
+  allowlist 中，也無法在錯誤主機名上看到誘餌。
+- `HOST_GUARD=enforce` 為預設；`HOST_GUARD=disabled` 僅供開發，啟動時告警。
+  enforce 且清單為空時 fail-closed（所有請求得到 `ok`）並記錄錯誤。
+- 未知主機命中只計入內部 `/metrics` 的 `host_guard_hits`，絕不進入 IOC 流。
+- 這是隱蔽而非認證：已知道主機名的客戶端仍可送出該 `Host`。它能擋住僅按 IP
+  的掃描與隨機 vhost 枚舉，但擋不住憑證透明日誌或 DNS 發現。
+
+多個允許主機名可共用一個 `base_path`。評分、cookie 與世界邏輯均與主機名無關；
+`sid` cookie 沒有 `Domain` 屬性，因此按主機隔離；actor 層級鍵（IP + UA 家族 +
+語言家族）在所有允許主機間共享。不支援每個主機使用不同的 `base_path`，因為
+預載只會重新錨定一次世界內容。
 
 ### 生產路徑前綴模式（`base_path`）
 

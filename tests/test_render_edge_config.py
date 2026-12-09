@@ -96,6 +96,51 @@ class RendererTests(unittest.TestCase):
                 )
                 self.assertNotEqual(proc.returncode, 0, f"expected rejection of {bad!r}")
 
+    def test_host_guard_defaults(self) -> None:
+        view = self.render("t4_policy: exploit_only\n")
+        self.assertEqual(view["host_guard"], "enforce")
+        self.assertEqual(view["allowed_hosts"], [])
+
+    def test_host_guard_normalization(self) -> None:
+        view = self.render(
+            "host_guard: enforce\n"
+            "allowed_hosts:\n"
+            "  - Decoy.Example.COM.\n"
+            "  - decoy.example.com:443\n"
+            "  - 127.0.0.1\n"
+            "  - decoy.example.com\n"
+        )
+        self.assertEqual(view["host_guard"], "enforce")
+        self.assertEqual(view["allowed_hosts"], ["decoy.example.com", "127.0.0.1"])
+
+    def test_host_guard_disabled_aliases(self) -> None:
+        # PyYAML resolves "off" to False (YAML 1.1); both spellings and the
+        # canonical "disabled" must render identically.
+        for body in ("host_guard: off\n", "host_guard: false\n", "host_guard: disabled\n"):
+            view = self.render(body)
+            self.assertEqual(view["host_guard"], "disabled", body)
+
+    def test_host_guard_invalid_rejected(self) -> None:
+        for body in (
+            "host_guard: strict\n",
+            "host_guard: 1\n",
+            "allowed_hosts:\n  - https://example.com\n",
+            "allowed_hosts:\n  - '*.example.com'\n",
+            "allowed_hosts:\n  - exa_mple.com\n",
+            "allowed_hosts:\n  - -bad.example\n",
+            "allowed_hosts:\n  - a..b\n",
+            "allowed_hosts:\n  - '[::1]'\n",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "c.yaml"
+                out = Path(tmp) / "e.json"
+                src.write_text(body, encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / "render_edge_config.py"), str(src), str(out)],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(proc.returncode, 0, f"expected rejection of {body!r}")
+
     def test_threshold_type_mismatch_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "c.yaml"

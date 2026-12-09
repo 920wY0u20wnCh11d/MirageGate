@@ -7,6 +7,7 @@ local LUA_DIR = os.getenv("MIRAGE_LUA_DIR") or "/opt/miragegate/lua"
 package.path = LUA_DIR .. "/?.lua;" .. package.path
 
 local signals = require("utils.signals")
+local hostutils = require("utils.host")
 local iputils = require("utils.ip")
 local pathutils = require("utils.path")
 local sanitize = require("utils.sanitize")
@@ -119,6 +120,33 @@ ok(not s.trap_probe, "HEAD on lure at T0 is not a probe")
 ok(signals.is_probe("/api/v2/debug/tokens/validate", {}), "is_probe path")
 ok(not signals.is_probe("/assets/app.js", { ["_"] = "1" }), "is_probe ignores benign cachebuster")
 ok(signals.is_decoy("/internal-staging/x"), "is_decoy exported")
+
+-- ---- Host guard ------------------------------------------------------------
+eq(hostutils.normalize("Example.COM"), "example.com", "host lowercased")
+eq(hostutils.normalize("example.com."), "example.com", "trailing dot stripped")
+eq(hostutils.normalize("example.com:8443"), "example.com", "port stripped")
+eq(hostutils.normalize("  example.com  "), "example.com", "surrounding space trimmed")
+eq(hostutils.normalize("127.0.0.1"), "127.0.0.1", "IPv4 literal host accepted")
+eq(hostutils.normalize("xn--bcher-kva.example"), "xn--bcher-kva.example", "punycode accepted")
+ok(hostutils.normalize(nil) == nil, "nil host rejected")
+ok(hostutils.normalize("") == nil, "empty host rejected")
+ok(hostutils.normalize("evil.com, good.com") == nil, "duplicate/comma host rejected")
+ok(hostutils.normalize("exa mple.com") == nil, "whitespace inside host rejected")
+ok(hostutils.normalize("[::1]:8080") == nil, "IPv6 literal host rejected")
+ok(hostutils.normalize("exa_mple.com") == nil, "underscore host rejected")
+ok(hostutils.normalize("-bad.example") == nil, "leading hyphen label rejected")
+ok(hostutils.normalize("bad-.example") == nil, "trailing hyphen label rejected")
+ok(hostutils.normalize("a..b") == nil, "empty label rejected")
+ok(hostutils.normalize(string.rep("a", 64) .. ".com") == nil, "oversized label rejected")
+local host_set, host_count, host_rejected = hostutils.set({
+  "A.Example.COM", "a.example.com", "bad_host", "", "b.example.com",
+})
+eq(host_count, 2, "host set deduplicates and normalizes")
+eq(host_rejected, 1, "host set counts invalid entries")
+ok(hostutils.allows(host_set, "a.example.com"), "allowed host matches")
+ok(not hostutils.allows(host_set, "A.Example.COM"), "caller must normalize before match")
+ok(not hostutils.allows(host_set, "evil.example"), "unknown host rejected")
+ok(not hostutils.allows(nil, "a.example.com"), "missing set rejects")
 
 -- ---- Base path (production path-prefix mode) --------------------------------
 eq(pathutils.normalize(nil), "/", "nil base normalizes to root")

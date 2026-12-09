@@ -14,9 +14,23 @@ upstream miragegate_edge {
     keepalive 16;
 }
 
+# Public default server: an IP-only scan or unknown SNI must not receive the
+# decoy certificate or a branded nginx/WAF page. Use a neutral certificate
+# (or `ssl_reject_handshake on`) and a bare "ok". If this file is included in
+# an nginx that already owns a default server, merge/remove this block.
+#
+# server {
+#     listen 443 ssl default_server;
+#     server_name _;
+#     ssl_certificate     /etc/ssl/default-neutral.crt;
+#     ssl_certificate_key /etc/ssl/default-neutral.key;
+#     location / { return 200 "ok\n"; }
+# }
+
 server {
     listen 443 ssl;
     http2 on;
+    # Multiple decoy domains may share this block and one ALLOWED_HOSTS list.
     server_name deception.example.com;
 
     ssl_certificate     /etc/ssl/deception.example.com.crt;
@@ -38,8 +52,16 @@ server {
     }
 }
 
-# Single production hostname: FULL capability via base_path. Set
-# `base_path: /staging` in configs/miragegate.yaml, re-render the edge JSON
+# Behind a WAF: restore the real client first, then forward only that value.
+# set_real_ip_from <WAF egress ranges>;
+# real_ip_header X-Forwarded-For;
+# real_ip_recursive on;
+# and keep the edge trust_proxy_cidrs to this nginx peer only.
+
+
+# Single production hostname (or several sharing the prefix): FULL capability
+# via base_path. Set `base_path: /staging` in configs/miragegate.yaml, list
+# every public hostname in ALLOWED_HOSTS, re-render the edge JSON
 # and `make recreate`, then route ONLY that prefix here (do not strip it).
 # The edge serves the complete world under /staging/, scopes the sid cookie
 # to the prefix and 404s everything else. Add `Disallow: /staging/` to your

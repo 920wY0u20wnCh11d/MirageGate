@@ -18,8 +18,8 @@
 | `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 语法；信号、IP/CIDR/XFF、清洗、措辞变体 |
 | `make test-vector` | Docker | `configs/vector.yaml` 可验证 |
 | `make test-edge` | Docker | 用真实配置与证书执行 OpenResty `-t` |
-| `make e2e` | Docker、堆栈 | 29 项容器检查（T0–T4、feeds、webhook、OCSF、fail-open、指纹） |
-| `make e2e-base-path` | Docker、堆栈 | 15 项完整能力 `base_path` 模式检查 |
+| `make e2e` | Docker、堆栈 | 30 项容器检查（T0–T4、feeds、webhook、OCSF、fail-open、指纹） |
+| `make e2e-base-path` | Docker、堆栈 | 18 项完整能力 `base_path` + 主机名守卫模式检查 |
 | `make verify-isolation` | 运行中的堆栈 | 25 项运行时边界/ACL 检查 |
 | `make benchmark` | 运行中的堆栈 | 内存上限、edge/API 延迟、代理回合成本 |
 | `make loadtest` | 运行中的堆栈 | 持续并发、无 5xx/连接错误 |
@@ -53,17 +53,19 @@
 - 路由随机化：确定性路由表、唯一路径、schema/链校验、产物/链接/JSON 改写、
   旧版回退、默认关闭与环境/配置优先级。
 - 渲染器：edge JSON 匹配真实 YAML 语义（内联注释），拒绝无效
-  `base_path`/`t4_policy`/阈值类型。
+  `base_path`/`t4_policy`/阈值类型，规范化/校验 `allowed_hosts` 与
+  `host_guard` 模式（含 YAML 布尔拼写）。
 
 ### Lua
 
 语法（`lint-lua.sh`）加单元测试（`scripts/test-lua.sh`），覆盖安全关键的纯
 模块：信号提取/误报（cachebuster、主体内利用）、与 Go 一致的 IP/CIDR 解析、
-最右不可信 XFF 遍历、清洗、确定性措辞变体与路径前缀规范化/剥离。
+最右不可信 XFF 遍历、清洗、确定性措辞变体、路径前缀规范化/剥离，以及
+Host 规范化/允许列表匹配（大小写、端口、末尾点、缺失/重复/非法 Host、punycode）。
 
 ### 容器 E2E（`make e2e`）
 
-允许列表绕过与无遥测；T0 单诱饵（无泥沼/webhook）；cookie 签发/复用；T0
+主机名守卫（未知 Host 得到裸 `ok`，无 cookie/头）；允许列表绕过与无遥测；T0 单诱饵（无泥沼/webhook）；cookie 签发/复用；T0
 仅展示登录；cachebuster 误报回归；T1 升级与 IP 下限重置抵抗；T2 逐字节一致
 死路；重启 + 并发探测保持层级/世界；T3 链 + 泥沼；凭据尝试时 T4 静默丢弃；
 EDL/STIX 激活；HMAC webhook；经 Vector 的 OCSF；Valkey fail-open；以及指纹
@@ -74,7 +76,8 @@ high、T3 medium/high 且证据已累计、T4 high 且层级为自身获得、we
 
 ### 基础路径 E2E（`make e2e-base-path`，`base_path: /staging`）
 
-前缀所有权与前缀外不计分 404；重新锚定的门户/链/robots/sitemap；前缀限定
+前缀检查前的主机名守卫（未知 Host 得 `ok`、含 POST、允许的 `Host:port`
+规范化）；前缀所有权与前缀外不计分 404；重新锚定的门户/链/robots/sitemap；前缀限定
 cookie 复用；生产退出链接；前缀下 T0–T4 阶梯；完整 URI 遥测保留。
 
 ### 隔离（`make verify-isolation`）
@@ -97,15 +100,16 @@ Valkey ACL 最小权限拒绝、未认证访问被拒、API 仅 loopback、Valke
 | 检查 | 结果 |
 | :--- | :--- |
 | Go `vet`/`gofmt`/`test -race` | PASS（所有包） |
-| Python unittest | PASS — 44 项测试 |
-| Lua 语法 + 单元 | PASS — 78 条断言 |
+| Python unittest | PASS — 53 项测试 |
+| Lua 语法 + 单元 | PASS — 100 条断言 |
 | `make test-edge`、Vector validate、compose config | PASS |
-| `make e2e` | PASS — **29/29** |
+| `make e2e` | PASS — **29/29**（主机名守卫检查在本次运行后加入） |
 | `make verify-isolation` | PASS — **25/25** |
-| `make e2e-base-path` | PASS — **15/15** |
+| `make e2e-base-path` | PASS — **15/15**（主机名守卫检查在本次运行后加入） |
 | `make benchmark` | PASS — 总 **135.9 MiB**；edge `/` p50 1.6 ms / p95 3.4 ms；API p95 1.7 ms |
 | `make loadtest` | PASS — 18 075 次请求 / 15 秒（约 1 200 请求/秒），零 5xx/连接错误 |
 | 指纹探测 | 无 `Server` 头、无 nginx/产品标记、绝对可缓存无 cookie 的 robots/sitemap、TLS 上 `h2` |
 
 历史验证运行、构建前评审与完整实现复审保存在 [archive/](HISTORY.zh-CN.md) 中以便
 审计。
+主机名守卫检查在参考运行之后加入；重新运行 `make e2e` / `make e2e-base-path` 将分别报告 30 与 18 项检查。

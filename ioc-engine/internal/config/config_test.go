@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,6 +99,55 @@ func TestBasePathValidation(t *testing.T) {
 	for _, bad := range []string{"staging", "/a..b", "/staging;evil"} {
 		if _, err := Load(writeConfig(t, "base_path: "+bad+"\n")); err == nil {
 			t.Fatalf("expected base_path %q to be rejected", bad)
+		}
+	}
+}
+
+func TestHostGuardValidation(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "host_guard: enforce\nallowed_hosts:\n  - Decoy.Example.COM.\n  - 127.0.0.1\n  - decoy.example.com\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HostGuard != "enforce" {
+		t.Fatalf("host_guard should stay enforce, got %q", cfg.HostGuard)
+	}
+	if len(cfg.AllowedHosts) != 3 {
+		t.Fatalf("expected 3 configured entries, got %#v", cfg.AllowedHosts)
+	}
+
+	// "off" is the documented .env spelling; YAML parsers may resolve it as a
+	// boolean, so both spellings must normalize to the same mode.
+	for _, body := range []string{"host_guard: off\n", "host_guard: disabled\n", "host_guard: false\n"} {
+		cfg, err := Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatalf("host_guard %q rejected: %v", body, err)
+		}
+		if cfg.HostGuard != "disabled" {
+			t.Fatalf("host_guard %q should normalize to disabled, got %q", body, cfg.HostGuard)
+		}
+	}
+
+	// An enforced but empty list is valid at config time: .env can supply the
+	// hosts at runtime, and the edge fails closed when none are configured.
+	if _, err := Load(writeConfig(t, "host_guard: enforce\nallowed_hosts: []\n")); err != nil {
+		t.Fatalf("enforce with a runtime-supplied host list should load: %v", err)
+	}
+
+	if _, err := Load(writeConfig(t, "host_guard: strict\n")); err == nil {
+		t.Fatal("expected invalid host_guard mode to be rejected")
+	}
+	for _, bad := range []string{
+		"https://example.com",
+		"*.example.com",
+		"exa_mple.com",
+		"-bad.example",
+		"a..b",
+		"example.com@evil",
+		"[::1]",
+	} {
+		body := fmt.Sprintf("allowed_hosts:\n  - %q\n", bad)
+		if _, err := Load(writeConfig(t, body)); err == nil {
+			t.Fatalf("expected allowed_hosts entry %q to be rejected", bad)
 		}
 	}
 }

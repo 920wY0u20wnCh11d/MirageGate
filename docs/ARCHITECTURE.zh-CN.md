@@ -91,6 +91,7 @@ Offline: baker (network_mode=none) -> worlds/seed_XX + manifest.json
 ```
 request
   -> access.lua
+       host guard（Host 在 allowed_hosts 内；否则直接返回 200 "ok"）
        client IP (XFF only from trusted proxies; rightmost untrusted hop)
        allowlist CIDR bypass
        crawler UA allowlist (non-probe paths only)
@@ -167,6 +168,28 @@ T2/T3 需要**先前已持久化的层级**，因此阶梯每个请求至多前�
 T2 响应体按固定字段顺序从锁定账本组装，因此重复探测逐字节一致（E2E 验证）。
 死路措辞、泥沼注释与试跑 T4 原因**按锁定种子**变化——世界内部确定、世界之间
 不同——因此没有任何单一响应体是全局指纹。此处刻意不公布精确响应体。
+
+### 主机名守卫（隐藏页面）
+
+对于不知道诱饵主机名的客户端，edge 不应暴露任何信息：
+
+- `allowed_hosts` —— 或 `.env` 中的 `ALLOWED_HOSTS`（非空时优先）—— 是精确
+  匹配列表。配置项与请求 `Host` 都会转小写，并去掉一个末尾点和数字端口。
+- `Host` 缺失、是 IP 直写、随机 vhost 或拼写错误时，返回
+  `200 text/plain` 与三字节 `ok\n`，由内部 location 提供：无 cookie、无世界、
+  无层级、无 tarpit、无 IOC 事件、无诱饵安全头。
+- 守卫在 `base_path`、allowlist 与爬虫放行之前执行，因此即使扫描器在
+  allowlist 中，也无法在错误主机名上看到诱饵。
+- `HOST_GUARD=enforce` 为默认；`HOST_GUARD=disabled` 仅供开发，启动时告警。
+  enforce 且列表为空时 fail-closed（所有请求得到 `ok`）并记录错误。
+- 未知主机命中只计入内部 `/metrics` 的 `host_guard_hits`，绝不进入 IOC 流。
+- 这是隐蔽而非认证：已知道主机名的客户端仍可发送该 `Host`。它能挡住仅按 IP
+  的扫描与随机 vhost 枚举，但挡不住证书透明日志或 DNS 发现。
+
+多个允许主机名可共用一个 `base_path`。评分、cookie 与世界逻辑均与主机名无关；
+`sid` cookie 没有 `Domain` 属性，因此按主机隔离；actor 层级键（IP + UA 家族 +
+语言家族）在所有允许主机间共享。不支持每个主机使用不同的 `base_path`，因为
+预加载只会重新锚定一次世界内容。
 
 ### 生产路径前缀模式（`base_path`）
 
