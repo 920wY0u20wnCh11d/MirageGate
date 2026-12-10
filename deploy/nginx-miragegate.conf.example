@@ -52,11 +52,14 @@ server {
     }
 }
 
-# Behind a WAF: restore the real client first, then forward only that value.
-# set_real_ip_from <WAF egress ranges>;
-# real_ip_header X-Forwarded-For;
-# real_ip_recursive on;
-# and keep the edge trust_proxy_cidrs to this nginx peer only.
+# Behind Cloudflare: restore the real client first, or $remote_addr is the
+# Cloudflare edge and the XFF line above forwards that edge IP. Include
+# cloudflare-realip.conf.example inside http{} and change nothing here.
+#
+# Behind another WAF: set_real_ip_from <WAF egress ranges>;
+# real_ip_header X-Forwarded-For; real_ip_recursive on;
+#
+# Either way, keep the edge trust_proxy_cidrs to this nginx peer only.
 
 
 # Single production hostname (or several sharing the prefix): FULL capability

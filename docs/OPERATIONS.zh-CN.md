@@ -33,6 +33,16 @@ make setup
 步骤。它对现有 MirageGate 卷是破坏性的——用 `make init && make recreate`
 在保留数据的同时应用配置或密钥变更。
 
+在 1 GB 主机上，Go 构建可能耗尽内存而被终止（`go build ... exit code: 137`）。
+首次构建前请添加交换空间；`make setup` 也会逐个构建 `edge` 与
+`ioc-engine`，以降低峰值内存：
+
+```sh
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
 ### 1.2 创建 DNS 记录
 
 ```text
@@ -198,7 +208,8 @@ edge 的 `sid` cookie 没有 `Domain` 属性，因此每个域名有独立会话
 3. **传递可信客户端 IP。** WAF 必须覆盖/清洗 `X-Forwarded-For`（或专用头）。
    在 nginx 用 `set_real_ip_from <WAF 网段>; real_ip_header ...;
    real_ip_recursive on;` 还原 `$remote_addr`，只把真实客户端发给 edge。edge
-   的 `trust_proxy_cidrs` 只填 **nginx 对端**。
+   的 `trust_proxy_cidrs` 只填 **nginx 对端**。Cloudflare 的网段是公开固定的，
+   具体做法见 §2.3。
 4. **透传原始 URI 与有界请求体。** WAF 的 URI 规范化可能抹掉
    traversal/injection 信号；`client_max_body_size 16k` 与
    `client_body_buffer_size 16k` 保证 POST 检查可用。
@@ -211,6 +222,78 @@ edge 的 `sid` cookie 没有 `Domain` 属性，因此每个域名有独立会话
 若 edge 只能由 nginx 访问，不要把它发布到公网接口
 （`EDGE_BIND_IP=127.0.0.1` 或内部 Docker 网络）。主机名守卫是端口被误暴露时
 的最后一道防线。
+
+### 2.3 在 nginx 前加 Cloudflare
+
+Cloudflare 终结 TCP，因此 nginx 的 `$remote_addr` 是 **Cloudflare 边缘地址**
+（`172.64.x.x`、`104.16.x.x`、`2606:4700::...`）。配合
+`proxy_set_header X-Forwarded-For $remote_addr`，到达 edge 的就是这个边缘 IP，
+于是 actor 键、允许列表匹配与按源计数全部记在 Cloudflare 主机上，而不是客户端。
+
+§2 的代理行不需要改。要修的是 `$remote_addr` 的*含义*，用
+`ngx_http_realip_module`，在 `/etc/nginx/nginx.conf` 中只 include 一次：
+
+```nginx
+http {
+    include /etc/nginx/cloudflare-realip.conf;   # 放在 vhost include 之前
+    include /etc/nginx/conf.d/*.conf;
+    include /etc/nginx/sites-enabled/*;
+}
+```
+
+它必须位于 **`http {}` 内** 并对所有 vhost 生效：不能放在文件顶层
+（`"set_real_ip_from" directive is not allowed here`），不能放在 `events {}`，
+也不能只放进某一个 `server {}`，否则其他 vhost 仍拿到边缘 IP。`http` 内的
+先后顺序无关紧要，这些指令按请求生效。现成文件见
+[deploy/cloudflare-realip.conf.example](../deploy/cloudflare-realip.conf.example)：
+`https://www.cloudflare.com/ips-v4` 与 `.../ips-v6` 的全部网段，外加
+`real_ip_header CF-Connecting-IP;` 与 `real_ip_recursive on;`。
+
+用 `CF-Connecting-IP`，而不是 `X-Forwarded-For`。Cloudflare 总是用客户端地址
+**覆盖** `CF-Connecting-IP`，但对 `X-Forwarded-For` 是**追加**，因此 XFF 必须
+配 `real_ip_recursive on`，从右向左跳过客户端自带的链；单值头没有这个问题。
+`set_real_ip_from` 还保证对端不是 Cloudflare 时该头不被信任，所以直接打源站
+无法伪造。但仍应把源站防火墙限定为 Cloudflare 网段：源站 IP 一旦泄露，所有
+控制同时失效。
+
+然后 reload 并确认：
+
+```sh
+nginx -t && nginx -s reload
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?limit=10'
+```
+
+返回的 `ip` 必须是客户端，而不是 Cloudflare 网段。edge 仍然只信任 nginx：
+把 Cloudflare 网段写进 `trust_proxy_cidrs`，会让 edge 去信任一个 Cloudflare
+只追加、不覆盖的头。
+
+```yaml
+trust_proxy_cidrs:
+  - 10.30.0.10/32     # nginx 对端，绝不是 Cloudflare 网段
+```
+
+**保持网段更新。** Cloudflare 会增加网段，过期列表会让客户端悄悄退回边缘 IP。
+应生成该文件而不是手改（每周 cron 足够）：
+
+```sh
+# `echo` matters: both endpoints omit the final newline.
+{ curl -fsS https://www.cloudflare.com/ips-v4; echo
+  curl -fsS https://www.cloudflare.com/ips-v6; echo; } \
+  | sed 's|^|set_real_ip_from |; s|$|;|' > /tmp/cf-realip
+printf 'real_ip_header    CF-Connecting-IP;\nreal_ip_recursive on;\n' >> /tmp/cf-realip
+install -m 0644 /tmp/cf-realip /etc/nginx/cloudflare-realip.conf
+nginx -t && nginx -s reload
+```
+
+**边界情况。**
+
+| 现象 | 原因 | 处理 |
+| :--- | :--- | :--- |
+| 客户端 IP 仍是 `172.64.x.x` / `104.16.x.x` / `2606:4700::` | 未 include、放错上下文或未 reload | `nginx -T` 会打印展开后的配置；网段必须位于 `http {}` 内 |
+| 客户端 IP 是 `127.0.0.1` / `::1` | 用的是 Cloudflare **Tunnel**（`cloudflared`），不是代理 DNS | 追加 `set_real_ip_from 127.0.0.1;` 与 `set_real_ip_from ::1;` |
+| 客户端 IP 落在 `240.0.0.0/4` | zone 开启了 **Pseudo IPv4** | 关掉：源站是双栈，`CF-Connecting-IP` 会带上真实地址族 |
+| 客户端 IP 在真实值与边缘 IP 间跳动 | 网段列表过期或缺少某段 | 重新生成 include |
 
 ---
 
@@ -527,6 +610,7 @@ ok = hmac.compare_digest(expected, received_signature)
 | `make setup` | 全新安装：init + bake + up + info（重置卷） |
 | `make info` | 有效 URL、DNS 步骤、试跑状态与指纹警告 |
 | `make init` | 生成/轮换密钥、ACL、edge JSON 与 TLS 证书 |
+| `make pull` | 预拉取所有固定的公共镜像（无需登录仓库） |
 | `make recreate` | 应用新密钥/配置，保留数据卷 |
 | `make up` / `make down` | 启动 / 停止（**down 保留数据卷**） |
 | `make down-v` | 停止并删除数据卷（破坏性） |
@@ -551,11 +635,17 @@ ok = hmac.compare_digest(expected, received_signature)
 | `403 not_available` | T1 死路 | 进一步升级或重置；不是服务器错误 |
 | 浏览器证书警告 | 自签诱捕证书 | 安装真实证书，或验证时用 `-k` |
 | 客户端 IP 是代理 / `172.30.10.1` | XFF 未覆写或代理未受信任 | 设置 `proxy_set_header X-Forwarded-For $remote_addr` 与 `trust_proxy_cidrs` |
+| 客户端 IP 是 Cloudflare 网段（`172.64.x.x`、`104.16.x.x`、`2606:4700::`） | Cloudflare 终结 TCP，`$remote_addr` 未被还原 | 在 `http {}` 内 include `ngx_http_realip_module` 配置，`real_ip_header CF-Connecting-IP`（§2.3） |
 | 配置 `permission denied` | bind 挂载文件模式 | 运行 `make init`（它会 chmod 只读配置） |
 | Valkey `NOAUTH` / `WRONGPASS` | 密钥已变、容器未 recreate | `make init && make recreate` |
 | 端口 8080/8443/9090 被占用 | 主机冲突 | 更改 `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` / `MGMT_BIND_IP` |
 | Vector 接近内存上限 | 大 sink 突发 | 保持磁盘缓冲、提高 `mem_limit`，或减少 sink |
 | 世界缺失 | 未烘焙 | `make bake` |
+| 烘焙报 `Permission denied`（`/out/worlds/seed_*`）或 `chmod: ... 'worlds': Operation not permitted` | `worlds/` 或其内的种子目录属于其他 UID（曾用 root 烘焙/清理，或递归 chown 了 `worlds`） | `make bake` 会自动修复归属；否则运行 `make clean`；不要把 `worlds` 本身 chown 给 10002 |
+| `go build ... exit code: 137` | 小内存主机（1 GB）OOM | 添加交换空间（见 §1.1）后重试 `make setup` |
+| Edge 重启循环：`open() "/var/run/openresty/nginx.pid" failed (13: Permission denied)` | 某些 Docker/runc 版本会在 `docker inspect` 中列出 `tmpfs`，却没有在 `/var/run` 符号链接处真正挂载，UID 10001 无法写入 | 当前镜像把 pid 写到 `/tmp/nginx.pid`（与 nginx 临时文件同一个可写 `/tmp` tmpfs）；运行 `make build` 和 `make recreate` |
+| `! Your kernel does not support swap limit capabilities ... Memory limited without swap.` | cgroup v1 未启用 swap 记账（内核 4.x / 旧版 Ubuntu） | 无害：`mem_limit` 仍然生效，只是 swap 不受限。可在内核 cmdline 加 `swapaccount=1` 并重启启用，或忽略 |
+| `error getting credentials` / `Cannot autolaunch D-Bus` | 凭据助手（`credsStore`/`credHelpers`）需要桌面会话 | compose 包装脚本会自动回退到中性助手；修复钥匙串/助手即可永久解决 |
 | `make down` 丢数据 | 用了 `down -v` / `make down-v` | 设计上破坏性；从备份恢复 |
 
 ---
@@ -567,6 +657,7 @@ ok = hmac.compare_digest(expected, received_signature)
 - [ ] `EDGE_BIND_IP` = DMZ 接口；`MGMT_BIND_IP` loopback 或管理 VLAN。
 - [ ] 授权扫描器/监控在允许列表；绝不包含代理。
 - [ ] 代理覆写 `X-Forwarded-For`；`trust_proxy_cidrs` 仅设为代理。
+- [ ] 前面是 Cloudflare 时：realip include 放在 `http {}` 内；`$remote_addr` 是客户端而非边缘 IP（§2.3）。
 - [ ] 应用主机 `DOCKER-USER` 出口锁（Docker 重启后再次应用）。
 - [ ] 专用 SIEM sink；如需则配 EDL/webhook 封锁接收器。
 - [ ] 以试跑启动；验证 T0/T1/T2 与真实客户端 IP。

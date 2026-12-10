@@ -7,6 +7,28 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Cloudflare client-IP guidance**: new `deploy/cloudflare-realip.conf.example`
+  and `docs/OPERATIONS.md` §2.3 (all three languages) cover the deployment
+  where Cloudflare terminates TLS, so nginx's `$remote_addr` is an edge
+  address and `proxy_set_header X-Forwarded-For $remote_addr` forwards that
+  edge IP instead of the client - every actor, allowlist match and per-source
+  counter then keys on a Cloudflare host. Documents the
+  `ngx_http_realip_module` include placement (`http {}` only, never top level
+  or a single `server {}`), the published `ips-v4`/`ips-v6` ranges,
+  `real_ip_header CF-Connecting-IP` over `X-Forwarded-For` and why, the
+  `trust_proxy_cidrs` rule (nginx peer only, never Cloudflare ranges), a
+  regenerate-don't-edit snippet for stale ranges, and the Tunnel /
+  Pseudo-IPv4 / flapping edge cases. Troubleshooting table and production
+  checklist gained the matching rows; the WAF section points at §2.3.
+- **Anonymous public-image pulls**: `make pull` (`scripts/pull-images.sh`)
+  discovers every pinned public image from the Dockerfiles and compose files -
+  base stages and runtime images, all digest-pinned - and pulls them without a
+  registry login. Docker commands in the Makefile, the baker's helper
+  containers and the Lua checks now go through `scripts/docker.sh`, which
+  shares the credential-helper fallback, so public pulls and builds work on
+  headless servers instead of failing on a desktop keyring.
+  `scripts/pull-images.sh --list` prints the image set; new
+  `tests/test_pull_images.py`.
 - **Host guard / vhost concealment**: `HOST_GUARD=enforce|disabled` and
   `ALLOWED_HOSTS` in `.env` let the edge serve the decoy only to configured
   hostnames; every other `Host` (IP-only scans, random vhosts, typos) receives
@@ -99,6 +121,44 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Fixed
 
+- **Edge pid file**: nginx now writes `/tmp/nginx.pid` instead of
+  `/var/run/openresty/nginx.pid`. On some Docker/runc versions the tmpfs for
+  that path - under the image's `/var/run` -> `/run` symlink - is listed in
+  `docker inspect` but not actually applied, so the non-root edge (UID 10001)
+  crash-looped with `open() "/var/run/openresty/nginx.pid" failed
+  (13: Permission denied)` while its `/tmp/nginx_*` temp dirs were created
+  normally. `/tmp` is already a 1777 tmpfs in the edge service; the unused
+  `/var/run/openresty` mount and the image-side workaround were removed.
+  Docs/troubleshooting updated.
+- **1 GB hosts**: the `ioc-engine` build stage caps Go's GC heap
+  (`GOMEMLIMIT=512MiB`), and `make build` compiles `edge` then `ioc-engine` one
+  service at a time instead of `up --build` compiling while the edge image
+  exports. `make setup`/`make up`/`make recreate` use that sequential build,
+  which avoids the `go build ... exit code: 137` OOM kill on a 1 vCPU/1 GB
+  VPS. Docs add a 2 GB swap recipe and an exit-137 troubleshooting row.
+- **Bake after a root-run/UID change**: `make bake` no longer aborts with
+  `[Errno 13] Permission denied: /out/worlds/seed_01` when `worlds/` holds a
+  stale seed directory owned by another UID (a bake or `make clean` that ran
+  as root, or a changed container UID). `scripts/bake.sh` re-owns the staging
+  contents for the baker UID (10002) before the unprivileged `--clean` run,
+  using the same pinned busybox helper as `make clean`; when that is not
+  possible, `bake.py` names the owner/mode and the fix instead of a bare
+  EACCES. `worlds/` itself owned by the baker (as left by
+  `sudo chown -R 10002:10002 worlds`) is accepted instead of failing on
+  `chmod 0777`, and any other owner is repaired through the same helper.
+  Regression test and troubleshooting row added.
+- **Headless Docker credential helpers**: a fresh `make setup` could abort
+  during `docker compose build` with `error getting credentials ... Cannot
+  autolaunch D-Bus without X11 $DISPLAY` when `~/.docker/config.json` sets a
+  `credsStore`/`credHelpers` (Pass, Secret Service, ...) that needs a desktop
+  session. `scripts/compose.sh` now probes the configured helper; when it is
+  unusable, builds use a fallback Docker config that keeps inline `auths`,
+  points the store at a bundled no-credentials helper
+  (`scripts/docker-credential-miragegate-none`) and links `cli-plugins` /
+  `contexts` / `buildx` so compose and its cache keep working. Public base
+  images resolve anonymously instead of blocking setup. Opt out with
+  `MIRAGE_DOCKER_AUTH_FALLBACK=disabled`; new
+  `tests/test_docker_auth_fallback.py` and a troubleshooting row.
 - Review fixes (see [docs/archive/review-2026-12-07.md](docs/archive/review-2026-12-07.md)):
   - Session cookie validator: `^%x{32}$` is not a Lua pattern, so `sid` was
     re-issued on every request. Valid cookies are now reused; E2E echoes the

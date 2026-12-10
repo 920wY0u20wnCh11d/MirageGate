@@ -1,14 +1,17 @@
 SHELL := /bin/sh
 COMPOSE := ./scripts/compose.sh
+DOCKER := ./scripts/docker.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v logs test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
+.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
 
 help:
 	@echo "make setup            one-command fresh install (init + bake + up + URL)"
 	@echo "make info             print decoy URL and next integration steps"
 	@echo "make init             generate secrets, TLS cert, rendered configs"
+	@echo "make pull             pre-pull all pinned public images (no login needed)"
+	@echo "make build            build edge + ioc-engine sequentially (low memory)"
 	@echo "make bake             build and run the deterministic air-gapped baker"
 	@echo "make bake-slm         bake with llama.cpp slot filling (profile slm)"
 	@echo "make up               build and start the hardened live stack"
@@ -28,6 +31,19 @@ help:
 init:
 	./scripts/init-secrets.sh
 
+# Pull the pinned public images up front. No registry login is required; the
+# wrapper falls back to a neutral credential config when the desktop helper
+# is unusable (headless server/CI).
+pull:
+	./scripts/pull-images.sh
+
+# Build one service at a time. `up --build` builds edge and ioc-engine
+# concurrently, which can push a 1 GB host into the OOM killer during the Go
+# compile; the ioc build stage also caps GOMEMLIMIT.
+build: check-init
+	$(COMPOSE) -f compose.yaml build edge
+	$(COMPOSE) -f compose.yaml build ioc-engine
+
 # Destructive convenience path: resets containers/volumes, then creates a
 # fully working stack with the current .env (or inline env overrides).
 setup:
@@ -35,7 +51,8 @@ setup:
 	$(COMPOSE) -f compose.yaml down -v --remove-orphans >/dev/null 2>&1 || true
 	./scripts/init-secrets.sh
 	./scripts/bake.sh deterministic
-	$(COMPOSE) -f compose.yaml up -d --build
+	$(MAKE) build
+	$(COMPOSE) -f compose.yaml up -d --no-build
 	@./scripts/integration-info.sh
 
 info:
@@ -55,12 +72,14 @@ bake-slm: check-init
 	./scripts/bake.sh slm
 
 up: check-init check-worlds
-	$(COMPOSE) -f compose.yaml up -d --build
+	$(MAKE) build
+	$(COMPOSE) -f compose.yaml up -d --no-build
 
 # Recreate live containers with current config/secrets while keeping named
 # data volumes. Use this after "make init" or policy/cert changes.
 recreate: check-init
-	$(COMPOSE) -f compose.yaml up -d --force-recreate --build
+	$(MAKE) build
+	$(COMPOSE) -f compose.yaml up -d --force-recreate --no-build
 
 up-e2e: check-init check-worlds
 	MIRAGE_DRY_RUN=false $(E2E_COMPOSE) up -d --build
@@ -90,13 +109,13 @@ test-lua-unit:
 	./scripts/test-lua.sh
 
 test-vector:
-	docker run --rm -v "$(CURDIR)/configs/vector.yaml:/etc/vector/vector.yaml:ro" \
+	$(DOCKER) run --rm -v "$(CURDIR)/configs/vector.yaml:/etc/vector/vector.yaml:ro" \
 		timberio/vector:0.63.0-distroless-libc@sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904 validate /etc/vector/vector.yaml
 
 test-edge: check-init
-	docker build -t miragegate-edge:test ./edge
-	docker run --rm --user 0:0 \
-		--tmpfs /tmp --tmpfs /var/run/openresty \
+	$(DOCKER) build -t miragegate-edge:test ./edge
+	$(DOCKER) run --rm --user 0:0 \
+		--tmpfs /tmp \
 		-v "$(CURDIR)/certs:/etc/miragegate/tls:ro" \
 		-v "$(CURDIR)/worlds:/var/www/worlds:ro" \
 		-v "$(CURDIR)/configs/edge-config.json:/etc/miragegate/edge.json:ro" \
@@ -145,7 +164,7 @@ fmt:
 clean:
 	$(E2E_COMPOSE) down -v --remove-orphans || true
 	@if [ -d worlds ]; then \
-		docker run --rm -v "$(CURDIR)/worlds:/w" busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sh -c 'rm -rf /w/*' || true; \
+		$(DOCKER) run --rm -v "$(CURDIR)/worlds:/w" busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sh -c 'rm -rf /w/*' || true; \
 		rmdir worlds 2>/dev/null || true; \
 	fi
 	rm -rf certs

@@ -36,6 +36,16 @@ starts the stack and prints the URLs and DNS step. It is destructive to
 existing MirageGate volumes — use `make init && make recreate` to apply
 config or secret changes while keeping data.
 
+On a 1 GB host the Go build can exceed RAM and be killed (`go build ...
+exit code: 137`). Add swap before the first build; `make setup` also builds
+`edge` and `ioc-engine` one at a time to keep peak memory down:
+
+```sh
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
 ### 1.2 Create the DNS record
 
 ```text
@@ -212,7 +222,8 @@ supported: the baked world is re-anchored once at preload.
    `X-Forwarded-For` (or use a dedicated header). At nginx restore it with
    `set_real_ip_from <WAF ranges>; real_ip_header ...; real_ip_recursive on;`
    so `$remote_addr` is the client, then send only that to the edge. Set the
-   edge `trust_proxy_cidrs` to the **nginx peer only**.
+   edge `trust_proxy_cidrs` to the **nginx peer only**. Cloudflare has a
+   fixed, published range list — see §2.3.
 4. **Pass the raw URI and bounded bodies.** WAF URI normalization can erase
    traversal/injection signals; `client_max_body_size 16k` and
    `client_body_buffer_size 16k` keep POST inspection working.
@@ -226,6 +237,82 @@ supported: the baked world is re-anchored once at preload.
 If the edge is only reachable from nginx, keep its published ports off the
 public interface (`EDGE_BIND_IP=127.0.0.1` or an internal Docker network).
 The host guard is the backstop if an edge port is accidentally exposed.
+
+### 2.3 Cloudflare in front of nginx
+
+Cloudflare terminates TCP, so nginx sees a **Cloudflare edge address** in
+`$remote_addr` (`172.64.x.x`, `104.16.x.x`, `2606:4700::...`). With
+`proxy_set_header X-Forwarded-For $remote_addr` the edge then receives that
+edge IP, and every actor key, allowlist match and per-source counter keys on a
+Cloudflare host instead of the client.
+
+The proxy lines in §2 do not change. Fix what `$remote_addr` *means* with
+`ngx_http_realip_module`, included once in `/etc/nginx/nginx.conf`:
+
+```nginx
+http {
+    include /etc/nginx/cloudflare-realip.conf;   # before the vhost includes
+    include /etc/nginx/conf.d/*.conf;
+    include /etc/nginx/sites-enabled/*;
+}
+```
+
+It must be **inside `http {}`**, for every vhost: not at the top level of the
+file (`"set_real_ip_from" directive is not allowed here`), not in `events {}`,
+and not in one `server {}`, which leaves the other vhosts on edge IPs. Order
+inside `http` does not matter; the directives apply per request. A ready file
+is in
+[deploy/cloudflare-realip.conf.example](../deploy/cloudflare-realip.conf.example):
+every range from `https://www.cloudflare.com/ips-v4` and `.../ips-v6`, plus
+`real_ip_header CF-Connecting-IP;` and `real_ip_recursive on;`.
+
+Use `CF-Connecting-IP`, not `X-Forwarded-For`. Cloudflare always overwrites
+`CF-Connecting-IP` with the client address but *appends* to `X-Forwarded-For`,
+so XFF needs `real_ip_recursive on` to walk from the right past the
+client-supplied prefix; a single-value header has no such case.
+`set_real_ip_from` also makes the header untrusted unless the peer is
+Cloudflare, so a direct hit on the origin cannot spoof it. Firewall the origin
+to Cloudflare ranges anyway: a leaked origin IP bypasses every control at once.
+
+Then reload and confirm:
+
+```sh
+nginx -t && nginx -s reload
+TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?limit=10'
+```
+
+The returned `ip` must be the client, not a Cloudflare range. Keep the edge
+trusting nginx alone: Cloudflare ranges in `trust_proxy_cidrs` would make the
+edge trust a header Cloudflare only appends to.
+
+```yaml
+trust_proxy_cidrs:
+  - 10.30.0.10/32     # the nginx peer, never Cloudflare ranges
+```
+
+**Keeping the ranges fresh.** Cloudflare adds ranges, and a stale list silently
+reverts clients to edge IPs. Generate the file rather than editing it (weekly
+cron is enough):
+
+```sh
+# `echo` matters: both endpoints omit the final newline.
+{ curl -fsS https://www.cloudflare.com/ips-v4; echo
+  curl -fsS https://www.cloudflare.com/ips-v6; echo; } \
+  | sed 's|^|set_real_ip_from |; s|$|;|' > /tmp/cf-realip
+printf 'real_ip_header    CF-Connecting-IP;\nreal_ip_recursive on;\n' >> /tmp/cf-realip
+install -m 0644 /tmp/cf-realip /etc/nginx/cloudflare-realip.conf
+nginx -t && nginx -s reload
+```
+
+**Edge cases.**
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| Client IP is still `172.64.x.x` / `104.16.x.x` / `2606:4700::` | Include missing, in the wrong context, or not reloaded | `nginx -T` prints the expanded config; the ranges must sit inside `http {}` |
+| Client IP is `127.0.0.1` / `::1` | Cloudflare **Tunnel** (`cloudflared`), not proxy DNS | Add `set_real_ip_from 127.0.0.1;` and `set_real_ip_from ::1;` |
+| Client IP is in `240.0.0.0/4` | **Pseudo IPv4** enabled on the zone | Turn it off: the origin is dual-stack and `CF-Connecting-IP` carries the real family |
+| Clients flap between real and edge IPs | Stale range list, or one range missing | Regenerate the include |
 
 ---
 
@@ -561,6 +648,7 @@ timestamps.
 | `make setup` | Fresh install: init + bake + up + info (resets volumes) |
 | `make info` | Effective URLs, DNS step, dry-run state and fingerprint warnings |
 | `make init` | Generate/rotate secrets, ACL, edge JSON and TLS cert |
+| `make pull` | Pre-pull every pinned public image (no registry login required) |
 | `make recreate` | Apply new secrets/config, keep data volumes |
 | `make up` / `make down` | Start / stop (**down keeps data volumes**) |
 | `make down-v` | Stop and delete data volumes (destructive) |
@@ -585,11 +673,17 @@ Test details and current evidence: [TESTING.md](TESTING.md).
 | `403 not_available` | T1 dead end | Escalate further or reset; not a server error |
 | Browser certificate warning | Self-signed decoy cert | Install a real certificate or use `-k` while validating |
 | Client IP is the proxy / `172.30.10.1` | XFF not overwritten or proxy not trusted | Set `proxy_set_header X-Forwarded-For $remote_addr` and `trust_proxy_cidrs` |
+| Client IP is a Cloudflare range (`172.64.x.x`, `104.16.x.x`, `2606:4700::`) | Cloudflare terminates TCP and `$remote_addr` was never restored | `ngx_http_realip_module` include in `http {}`, `real_ip_header CF-Connecting-IP` (§2.3) |
 | `permission denied` on config | Bind-mounted file mode | Run `make init` (it chmods read-only configs) |
 | Valkey `NOAUTH` / `WRONGPASS` | Secrets changed, containers not recreated | `make init && make recreate` |
 | Port 8080/8443/9090 in use | Host conflict | Change `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` / `MGMT_BIND_IP` |
 | Vector near its memory limit | Large sink burst | Keep disk buffering, raise `mem_limit`, or reduce sinks |
 | Worlds missing | Bake not run | `make bake` |
+| Bake fails with `Permission denied` on `/out/worlds/seed_*` or `chmod: ... 'worlds': Operation not permitted` | `worlds/` or a seed directory inside it is owned by another UID (root-run bake/clean, or a recursive chown of `worlds`) | `make bake` repairs the ownership automatically; otherwise `make clean`; do not chown `worlds` itself to 10002 |
+| `go build ... exit code: 137` | OOM on a small host (1 GB) | Add swap (see §1.1) and retry `make setup` |
+| Edge restart loop: `open() "/var/run/openresty/nginx.pid" failed (13: Permission denied)` | Some Docker/runc versions list the `tmpfs` in `docker inspect` but do not apply it at the `/var/run` symlink, so UID 10001 cannot write there | Current images write the pid to `/tmp/nginx.pid`, on the same writable `/tmp` tmpfs nginx uses for its temp dirs; run `make build` and `make recreate` |
+| `! Your kernel does not support swap limit capabilities ... Memory limited without swap.` | cgroup v1 without swap accounting (4.x kernels / older Ubuntu) | Benign: `mem_limit` still applies, swap is just not capped. Add `swapaccount=1` to the kernel cmdline and reboot to enable it, or ignore |
+| `error getting credentials` / `Cannot autolaunch D-Bus` | Credential helper (`credsStore`/`credHelpers`) needs a desktop session | The compose wrapper falls back to a neutral helper automatically; repair the keyring/helper to make that permanent |
 | `make down` lost data | Used `down -v` / `make down-v` | Destructive by design; restore from backup |
 
 ---
@@ -601,6 +695,7 @@ Test details and current evidence: [TESTING.md](TESTING.md).
 - [ ] `EDGE_BIND_IP` = DMZ interface; `MGMT_BIND_IP` loopback or management VLAN.
 - [ ] Authorized scanners/monitoring in the allowlist; never the proxy.
 - [ ] Proxy overwrites `X-Forwarded-For`; `trust_proxy_cidrs` set to the proxy only.
+- [ ] Behind Cloudflare: realip include inside `http {}`; `$remote_addr` is the client, not an edge IP (§2.3).
 - [ ] Host `DOCKER-USER` egress lock applied (and after Docker restarts).
 - [ ] Dedicated SIEM sink; EDL/webhook blocking receiver if desired.
 - [ ] Start in dry-run; verify T0/T1/T2 and the real client IP.

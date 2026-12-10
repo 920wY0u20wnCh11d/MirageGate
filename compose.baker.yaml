@@ -14,8 +14,8 @@ services:
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     network_mode: none
-    mem_limit: 4g
-    cpus: 4.0
+    mem_limit: 0.5g
+    cpus: 0.5
     pids_limit: 64
     environment:
       PYTHONDONTWRITEBYTECODE: "1"

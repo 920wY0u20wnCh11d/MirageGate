@@ -95,7 +95,6 @@ services:
       - edge_tls:/etc/miragegate/tls:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=32m
-      - /var/run/openresty:rw,noexec,nosuid,nodev,size=4m,mode=1777
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/healthz || exit 1"]
       interval: 15s

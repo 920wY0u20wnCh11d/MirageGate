@@ -19,6 +19,31 @@ sys.path.insert(0, str(ROOT / "baker"))
 import bake  # noqa: E402
 
 
+class CleanupTests(unittest.TestCase):
+    """The unprivileged baker must replace stale seed_* directories."""
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses mode bits")
+    def test_unreplaceable_seed_dir_names_owner_and_fix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "worlds"
+            stale = out / "seed_01"
+            stale.mkdir(parents=True)
+            (stale / "index.html").write_text("stale", encoding="utf-8")
+            stale.chmod(0o000)
+            try:
+                with self.assertRaises(OSError) as raised:
+                    bake.generate(
+                        out, 1, "deterministic", Path("/nonexistent"), None, True
+                    )
+            finally:
+                stale.chmod(0o700)
+            message = str(raised.exception)
+            self.assertIn("seed_01", message)
+            self.assertIn("uid", message)
+            self.assertIn("baker runs as uid", message)
+            self.assertIn("make clean", message)
+
+
 class BakerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

@@ -62,6 +62,7 @@ import os
 import random
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -564,10 +565,35 @@ def world_files(world: dict) -> dict[str, str]:
     return files
 
 
+def remove_seed_dir(path: Path) -> None:
+    """Remove a generated seed directory, naming the blocker on failure.
+
+    The baker runs as UID 10002 against a host bind mount. A bake or ``make
+    clean`` that ran as root (or a changed container UID) leaves ``seed_*``
+    entries this UID cannot even list, and a bare rmtree would surface only
+    ``Permission denied: /out/worlds/seed_01``. Say who owns it and how to fix
+    it instead.
+    """
+    if not path.exists():
+        return
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        try:
+            info = path.stat()
+            owner = f"uid {info.st_uid}, mode {stat.S_IMODE(info.st_mode):04o}"
+        except OSError:
+            owner = "owner unknown"
+        raise OSError(
+            f"cannot replace {path}: {exc.strerror or exc} ({owner}; "
+            f"baker runs as uid {os.getuid()}). Re-run scripts/bake.sh to "
+            "re-own the staging tree, or run 'make clean'."
+        ) from exc
+
+
 def write_world(out: Path, world: dict) -> None:
     seed_dir = out / world["world_id"]
-    if seed_dir.exists():
-        shutil.rmtree(seed_dir)
+    remove_seed_dir(seed_dir)
     seed_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(seed_dir, 0o755)
 
@@ -696,7 +722,7 @@ def generate(out: Path, seeds: int, mode: str, models_dir: Path,
     if clean:
         for entry in out.iterdir():
             if entry.is_dir() and entry.name.startswith("seed_"):
-                shutil.rmtree(entry)
+                remove_seed_dir(entry)
 
     worlds = []
     for seed in range(1, seeds + 1):

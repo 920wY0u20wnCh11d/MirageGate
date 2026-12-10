@@ -14,7 +14,7 @@ fi
 
 for file in $(find "$LUA_DIR" -name '*.lua' -type f | sort); do
   rel="${file#"$LUA_DIR"/}"
-  docker run --rm -v "$LUA_DIR:/lua:ro" \
+  "$ROOT_DIR/scripts/docker.sh" run --rm -v "$LUA_DIR:/lua:ro" \
     --entrypoint /usr/local/openresty/luajit/bin/luajit "$IMAGE" \
     -bl "/lua/$rel" >/dev/null
 done

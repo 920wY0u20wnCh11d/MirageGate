@@ -66,7 +66,7 @@ fi
 printf '\nNext steps:\n'
 printf '  1. Point an A/AAAA record for %s at the DMZ host IP.\n' "$HOST"
 printf '  2. Verify: curl -k -H \"Host: %s\" https://127.0.0.1%s/robots.txt\n' "$HOST" "$https_suffix"
-printf '  3. Read docs/OPERATIONS.md for reverse-proxy and client-IP setup.\n'
+printf '  3. Read docs/OPERATIONS.md for reverse-proxy, Cloudflare and client-IP setup.\n'
 case "$HOST" in
   *.invalid)
     printf '\nNOTE: TLS_HOSTNAME is still %s. Set a DNS name you control and run\n' "$HOST"

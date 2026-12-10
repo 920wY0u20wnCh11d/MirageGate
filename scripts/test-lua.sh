@@ -11,7 +11,7 @@ if command -v resty >/dev/null 2>&1; then
   exit 0
 fi
 
-docker run --rm \
+"$ROOT_DIR/scripts/docker.sh" run --rm \
   -v "$ROOT_DIR/edge/lua:/opt/miragegate/lua:ro" \
   -v "$ROOT_DIR/tests/lua:/tests:ro" \
   -e MIRAGE_LUA_DIR=/opt/miragegate/lua \

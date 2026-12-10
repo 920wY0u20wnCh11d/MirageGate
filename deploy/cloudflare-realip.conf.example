@@ -1,0 +1,80 @@
+# Cloudflare real-IP restoration for the nginx in front of MirageGate.
+#
+# Problem it solves: Cloudflare terminates TCP, so without this nginx reports a
+# Cloudflare edge IP in $remote_addr. The integration snippet's
+#   proxy_set_header X-Forwarded-For $remote_addr;
+# then faithfully forwards that edge IP, and every actor, allowlist check and
+# limit_conn bucket keys on a Cloudflare address instead of the client.
+#
+# Placement: include this file ONCE inside the http{} block of
+# /etc/nginx/nginx.conf, before the vhost includes. Not at the top level of the
+# file (the directives are not allowed there) and not inside one server{}, or
+# every other vhost keeps the edge IP.
+#
+#     http {
+#         include /etc/nginx/cloudflare-realip.conf;
+#         include /etc/nginx/conf.d/*.conf;
+#         include /etc/nginx/sites-enabled/*;
+#     }
+#
+# No line of nginx-miragegate.conf.example changes: once $remote_addr is the
+# client, the existing overwrite-style XFF header carries the client. Keep the
+# edge trust_proxy_cidrs set to this nginx peer only, never to Cloudflare
+# ranges - the edge trusts the first XFF hop, and XFF is nginx's output.
+#
+# Requires ngx_http_realip_module:  nginx -V 2>&1 | grep -o with-http_realip_module
+# (present in distro nginx packages and in OpenResty).
+#
+# CF-Connecting-IP vs X-Forwarded-For: Cloudflare always overwrites
+# CF-Connecting-IP with the client address, while it appends to
+# X-Forwarded-For. Appended XFF needs `real_ip_recursive on` so the walk from
+# the right skips the client-supplied prefix; a single-value header has no such
+# edge case. set_real_ip_from also makes the header untrusted unless the peer
+# is Cloudflare, so a direct hit on the origin cannot spoof it - firewall the
+# origin to Cloudflare ranges anyway, since a leaked origin IP bypasses every
+# control at once.
+#
+# Cloudflare adds ranges. Regenerate the file instead of editing it; a stale
+# list silently reverts clients to edge IPs. Weekly cron is enough. The `echo`s
+# matter: both endpoints omit the final newline, so the last v4 range would
+# otherwise glue onto the first v6 range.
+#
+#   { curl -fsS https://www.cloudflare.com/ips-v4; echo
+#     curl -fsS https://www.cloudflare.com/ips-v6; echo; } \
+#     | sed 's|^|set_real_ip_from |; s|$|;|' > /tmp/cf-realip
+#   printf 'real_ip_header    CF-Connecting-IP;\nreal_ip_recursive on;\n' >> /tmp/cf-realip
+#   install -m 0644 /tmp/cf-realip /etc/nginx/cloudflare-realip.conf
+#   nginx -t && nginx -s reload
+#
+# Cloudflare Tunnel (cloudflared) instead of proxy DNS: the peer is 127.0.0.1,
+# which is not in the ranges below. Add `set_real_ip_from 127.0.0.1;` and
+# `set_real_ip_from ::1;` in that case.
+
+# https://www.cloudflare.com/ips-v4
+set_real_ip_from 173.245.48.0/20;
+set_real_ip_from 103.21.244.0/22;
+set_real_ip_from 103.22.200.0/22;
+set_real_ip_from 103.31.4.0/22;
+set_real_ip_from 141.101.64.0/18;
+set_real_ip_from 108.162.192.0/18;
+set_real_ip_from 190.93.240.0/20;
+set_real_ip_from 188.114.96.0/20;
+set_real_ip_from 197.234.240.0/22;
+set_real_ip_from 198.41.128.0/17;
+set_real_ip_from 162.158.0.0/15;
+set_real_ip_from 104.16.0.0/13;
+set_real_ip_from 104.24.0.0/14;
+set_real_ip_from 172.64.0.0/13;
+set_real_ip_from 131.0.72.0/22;
+
+# https://www.cloudflare.com/ips-v6
+set_real_ip_from 2400:cb00::/32;
+set_real_ip_from 2606:4700::/32;
+set_real_ip_from 2803:f800::/32;
+set_real_ip_from 2405:b500::/32;
+set_real_ip_from 2405:8100::/32;
+set_real_ip_from 2a06:98c0::/29;
+set_real_ip_from 2c0f:f248::/32;
+
+real_ip_header    CF-Connecting-IP;
+real_ip_recursive on;
