@@ -5,9 +5,9 @@
 # this hostname, so T0-T4, robots.txt, sitemap.xml and the full shadow world
 # all work unchanged.
 #
-# On the MirageGate host, set:
-#   trust_proxy_cidrs: ["10.30.0.10/32"]   # this Nginx peer only
-# and restart/re-render the edge config.
+# On the MirageGate host, set in .env:
+#   MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # this Nginx peer only
+# then `make init && make recreate`.
 
 upstream miragegate_edge {
     server 10.30.0.20:8080;   # EDGE_BIND_IP:EDGE_HTTP_PORT
@@ -37,7 +37,9 @@ server {
     ssl_certificate_key /etc/ssl/deception.example.com.key;
     ssl_protocols       TLSv1.2 TLSv1.3;
 
-    # Never cache deception responses; the edge also sends Cache-Control: no-store.
+    # Never cache deception responses (the edge also sends Cache-Control: no-store).
+    # If a global http{} block enables proxy_cache, this vhost overrides it.
+    proxy_cache off;
     proxy_buffering off;
     proxy_read_timeout 30s;
 
@@ -63,9 +65,9 @@ server {
 
 
 # Single production hostname (or several sharing the prefix): FULL capability
-# via base_path. Set `base_path: /staging` in configs/miragegate.yaml, list
-# every public hostname in ALLOWED_HOSTS, re-render the edge JSON
-# and `make recreate`, then route ONLY that prefix here (do not strip it).
+# via base_path. Set in .env: DEPLOY_MODE=base_path, BASE_PATH=/staging and
+# every public hostname in ALLOWED_HOSTS, run `make init && make recreate`,
+# then route ONLY that prefix here (do not strip it).
 # The edge serves the complete world under /staging/, scopes the sid cookie
 # to the prefix and 404s everything else. Add `Disallow: /staging/` to your
 # production robots.txt to keep the crawler canary. See docs/OPERATIONS.md.

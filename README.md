@@ -94,8 +94,8 @@ locked seed’s route map with legacy fallback. See
   `route_randomization` for the offline baker.
 - `configs/vector.yaml` — SIEM sink(s); one disk-buffered sink per destination.
 
-Full reference, deployment recipes (dedicated hostname, reverse proxy,
-production path prefix, world realism) and troubleshooting:
+Full reference, deployment modes (dedicated host, production path prefix,
+behind WAF/CDN), reverse proxy, world realism and troubleshooting:
 [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Safety defaults

@@ -9,10 +9,18 @@ It therefore uses PyYAML whenever available. The dependency-free fallback
 only supports the restricted subset used by configs/miragegate.example.yaml
 and exits non-zero on anything it cannot interpret exactly (inline comments,
 floats, nested structures, ...) instead of guessing.
+
+Deployment overrides from the environment (``MIRAGE_BASE_PATH``,
+``MIRAGE_EXIT_URL``, ``MIRAGE_HOST_GUARD``, ``MIRAGE_ALLOWED_HOSTS``,
+``MIRAGE_ALLOWLIST_CIDRS``, ``MIRAGE_TRUST_PROXY_CIDRS``) are folded into the
+view before validation. ``scripts/init-secrets.sh`` exports them from ``.env``
+so a base-path or behind-proxy deployment survives ``make setup``; empty
+values leave the YAML in charge.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 
@@ -125,6 +133,51 @@ def parse(path: str) -> dict:
     return cfg
 
 
+def _env_list(name: str) -> list[str]:
+    """Parse a comma-separated environment list (same split as the edge)."""
+    return [item.strip() for item in os.environ.get(name, "").split(",") if item.strip()]
+
+
+def apply_env_overrides(cfg: dict) -> None:
+    """Fold the .env deployment knobs into the file config.
+
+    The edge also applies these at runtime (host guard replaces, CIDR lists
+    union), but baking them into the rendered JSON keeps ``make init`` output
+    and the running policy in sync - and makes ``make setup`` reproduce a
+    base-path / proxy deployment instead of falling back to the YAML defaults.
+    Empty values leave the YAML in charge.
+    """
+    base_path = os.environ.get("MIRAGE_BASE_PATH", "").strip()
+    if base_path:
+        cfg["base_path"] = base_path
+
+    exit_url = os.environ.get("MIRAGE_EXIT_URL", "").strip()
+    if exit_url:
+        cfg["exit_url"] = exit_url
+
+    host_guard = os.environ.get("MIRAGE_HOST_GUARD", "").strip()
+    if host_guard:
+        cfg["host_guard"] = host_guard
+
+    hosts = _env_list("MIRAGE_ALLOWED_HOSTS")
+    if hosts:
+        # Matches the edge: a non-empty ALLOWED_HOSTS replaces the file list.
+        cfg["allowed_hosts"] = hosts
+
+    for key, env_name in (
+        ("allowlist_cidrs", "MIRAGE_ALLOWLIST_CIDRS"),
+        ("trust_proxy_cidrs", "MIRAGE_TRUST_PROXY_CIDRS"),
+    ):
+        extra = _env_list(env_name)
+        if not extra:
+            continue
+        merged = list(cfg.get(key) or [])
+        for item in extra:
+            if item not in merged:
+                merged.append(item)
+        cfg[key] = merged
+
+
 def _validate_types(cfg: dict) -> None:
     """Mirror the Go config loader's field types so both halves agree."""
     thresholds = cfg.get("thresholds") or {}
@@ -199,6 +252,7 @@ def main() -> int:
         print("usage: render_edge_config.py <config.yaml> <out.json>", file=sys.stderr)
         return 2
     cfg = parse(sys.argv[1])
+    apply_env_overrides(cfg)
     _validate_types(cfg)
     edge = cfg.get("edge") or {}
     view = {

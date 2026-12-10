@@ -116,6 +116,48 @@ fingerprint.
 
 **Do not set `MIRAGE_DRY_RUN=false` until routing and client IPs are verified.**
 
+### 1.5 Deployment modes
+
+Three deployment shapes are supported. The deployment switches live in
+`.env`; `make init` renders them on top of `configs/miragegate.yaml` into
+`configs/edge-config.json`, so `make setup` and `make recreate` reproduce the
+same shape instead of falling back to a YAML default.
+
+| Mode | `DEPLOY_MODE` | Required | Front proxy |
+| :--- | :--- | :--- | :--- |
+| Dedicated decoy host | `direct` | `TLS_HOSTNAME`, `ALLOWED_HOSTS` | optional |
+| Production subpath | `base_path` | `BASE_PATH=/staging`, `ALLOWED_HOSTS` | routes only the prefix (§3) |
+| Behind WAF/CDN | `behind_proxy` | `MIRAGE_TRUST_PROXY_CIDRS=<proxy peer>`, `ALLOWED_HOSTS` | real-IP restore (§2.3), cache bypass (§2.4) |
+
+`make init` rejects an unknown `DEPLOY_MODE`, and warns when `base_path` mode
+has no `BASE_PATH` (and the YAML has no prefix) or `behind_proxy` mode has no
+trust CIDRs. An empty `BASE_PATH`/`EXIT_URL` keeps the YAML value, so an
+existing YAML-only deployment is not overridden on upgrade.
+
+```sh
+# Dedicated host (default)
+DEPLOY_MODE=direct
+TLS_HOSTNAME=deception.example.com
+ALLOWED_HOSTS=deception.example.com
+BASE_PATH=
+EXIT_URL=
+
+# Production subpath: the FULL world under /staging
+DEPLOY_MODE=base_path
+BASE_PATH=/staging
+EXIT_URL=https://www.example.com/
+ALLOWED_HOSTS=www.example.com
+
+# Behind nginx/WAF/Cloudflare
+DEPLOY_MODE=behind_proxy
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32
+ALLOWED_HOSTS=deception.example.com
+```
+
+After changing `.env`, run `make init && make recreate` (or `make setup` for a
+fresh install). Editing `configs/miragegate.yaml` directly also works, but a
+non-empty `.env` value wins — the YAML value is the fallback.
+
 ---
 
 ## 2. Reverse proxy in front (Nginx / ingress)
@@ -144,26 +186,29 @@ server {
 }
 ```
 
-Then let the edge trust **only the proxy**:
+Then let the edge trust **only the proxy**, from `.env`:
 
-```yaml
-# configs/miragegate.yaml
-trust_proxy_cidrs:
-  - 10.30.0.10/32     # the Nginx peer, not client ranges
+```sh
+# .env
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # the nginx peer, not client ranges
+DEPLOY_MODE=behind_proxy
 ```
 
-The edge walks the XFF chain right-to-left and skips trusted hops, so both
-overwrite-style (`$remote_addr`) and append-style
-(`proxy_add_x_forwarded_for`) proxies are safe; overwriting is simplest.
+`make init` renders this into `configs/edge-config.json`; the edge also unions
+the environment value at runtime, so the rendered file and the live policy
+agree. The YAML `trust_proxy_cidrs` list remains a fallback. The edge walks the
+XFF chain right-to-left and skips trusted hops, so both overwrite-style
+(`$remote_addr`) and append-style (`proxy_add_x_forwarded_for`) proxies are
+safe; overwriting is simplest.
 
 Do **not** put the proxy address into `MIRAGE_ALLOWLIST_CIDRS`: the allowlist
 means "never score", the trust-proxy list means "accept XFF from".
 
-After editing policy config:
+Apply `.env` or `configs/miragegate.yaml` policy changes with:
 
 ```sh
-python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
-make recreate
+make init        # re-render configs/edge-config.json
+make recreate    # apply to running containers
 ```
 
 Verify the client IP after the first proxied request:
@@ -286,9 +331,9 @@ The returned `ip` must be the client, not a Cloudflare range. Keep the edge
 trusting nginx alone: Cloudflare ranges in `trust_proxy_cidrs` would make the
 edge trust a header Cloudflare only appends to.
 
-```yaml
-trust_proxy_cidrs:
-  - 10.30.0.10/32     # the nginx peer, never Cloudflare ranges
+```sh
+# .env
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # the nginx peer, never Cloudflare ranges
 ```
 
 **Keeping the ranges fresh.** Cloudflare adds ranges, and a stale list silently
@@ -314,6 +359,40 @@ nginx -t && nginx -s reload
 | Client IP is in `240.0.0.0/4` | **Pseudo IPv4** enabled on the zone | Turn it off: the origin is dual-stack and `CF-Connecting-IP` carries the real family |
 | Clients flap between real and edge IPs | Stale range list, or one range missing | Regenerate the include |
 
+### 2.4 Real IP and cache bypass for any WAF/CDN
+
+Cloudflare is the worked example above; the same two rules apply to any
+TLS-terminating WAF or CDN in front of nginx:
+
+1. **Restore the client IP before proxying.** nginx must resolve
+   `$remote_addr` from the WAF's overwritten header, otherwise the edge sees
+   the WAF egress address:
+
+   ```nginx
+   # http {} on the nginx that fronts MirageGate
+   set_real_ip_from 203.0.113.0/24;      # the WAF egress ranges
+   real_ip_header X-Forwarded-For;
+   real_ip_recursive on;
+   ```
+
+   Use `CF-Connecting-IP` for Cloudflare (§2.3). Keep
+   `MIRAGE_TRUST_PROXY_CIDRS` to the nginx peer only, never the WAF ranges.
+
+2. **Bypass caching for the decoy host/vhost.** A cached decoy response
+   replays one client's body, `Set-Cookie` and date to everyone, collapsing
+   scoring, actor identity and IOC telemetry onto the first request:
+
+   - Cloudflare: a Cache Rule with `Cache eligibility: Bypass cache` (or a
+     Page Rule `Cache Level: Bypass`); never "Cache Everything".
+   - nginx: keep `proxy_cache off;` on this vhost; override any global
+     `proxy_cache` here.
+   - Other WAF/CDN: disable response caching for the decoy route, and never
+     cache responses carrying `Set-Cookie`.
+
+   Verify with
+   `curl -sI https://decoy.example.com/ | grep -i cf-cache-status`: Cloudflare
+   prints `BYPASS`; other proxies expose no cache header at all.
+
 ---
 
 ## 3. Deploy under a production path (`base_path`)
@@ -323,16 +402,23 @@ MirageGate can own a subpath of a production hostname (e.g.
 robots/sitemap lures, chained staging API, dead ends, tarpits, T0–T4 scoring
 and the T4 drop. No capability downgrade.
 
-```yaml
-# configs/miragegate.yaml
-base_path: /staging     # any clean URL prefix; "/" = dedicated hostname
-exit_url: /             # exit links lead to the real production root
+```sh
+# .env
+DEPLOY_MODE=base_path
+BASE_PATH=/staging                     # clean prefix; "/" = dedicated host
+EXIT_URL=https://www.example.com/      # real production root for exit links
+ALLOWED_HOSTS=www.example.com
 ```
 
 ```sh
-python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
-make recreate
+make init        # renders configs/edge-config.json with the prefix
+make recreate    # applies it (use make setup on a fresh install)
 ```
+
+The YAML fallback is `base_path: /staging` and `exit_url: ...` in
+`configs/miragegate.yaml`; an empty `BASE_PATH` keeps it. Because the
+renderer reads `.env`, `make setup` reproduces the base-path mode instead of
+falling back to `/`.
 
 Route ONLY the prefix at the front proxy and **do not strip it**:
 
@@ -361,7 +447,7 @@ prefix-scoped versions are served under `/staging/` with re-anchored branches.
 | Telemetry | ✅ keeps the FULL request URI |
 | Domain-root robots/sitemap ownership | ⚠️ stays production's; use the `Disallow:` canary |
 
-Verify with `make e2e-base-path` (15 checks). Requests outside the prefix that
+Verify with `make e2e-base-path` (18 checks). Requests outside the prefix that
 still reach the edge get a plain, unscored 404.
 
 ---
@@ -407,22 +493,29 @@ use.
 ### 5.1 Environment (`.env`)
 
 Generated by `make init`; template in [.env.example](../.env.example).
+`make init` applies the deployment knobs below on top of
+`configs/miragegate.yaml` when rendering `configs/edge-config.json`: a
+non-empty `.env` value wins, an empty one keeps the YAML. CIDR lists are
+unioned. Run `make init && make recreate` after editing either source.
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `EDGE_BIND_IP` | `0.0.0.0` | Edge publish address; restrict to the DMZ interface |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | Host port mappings (443 when direct) |
 | `TLS_HOSTNAME` | `miragegate.invalid` | Certificate hostname and setup summary |
+| `DEPLOY_MODE` | `direct` | `direct`, `base_path` or `behind_proxy`; validated by `make init` (§1.5) |
+| `BASE_PATH` | empty | Path prefix for `base_path` mode (empty = YAML, default `/`) |
+| `EXIT_URL` | empty | Human exit-link target (empty = YAML, default `/`) |
 | `HOST_GUARD` | `enforce` | `enforce` = only `ALLOWED_HOSTS` see the decoy; `disabled` = dev only |
-| `ALLOWED_HOSTS` | TLS host + localhost | Comma-separated exact decoy hostnames (punycode for IDN) |
+| `ALLOWED_HOSTS` | TLS hostname | Comma-separated exact decoy hostnames (punycode for IDN) |
 | `MGMT_BIND_IP` | `127.0.0.1` | Pull API bind address |
 | `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | generated | ACL credentials |
 | `IOC_API_BEARER_TOKEN` | generated | Pull API bearer token |
 | `WEBHOOK_HMAC_SECRET` | generated | Webhook signing key |
 | `MIRAGE_DRY_RUN` | `true` | `true` = score/observe only; no tarpit or 444 |
-| `MIRAGE_ALLOWLIST_CIDRS` | loopback/example | Unioned with the config-file allowlist |
+| `MIRAGE_ALLOWLIST_CIDRS` | loopback/example | Rendered into the edge config and unioned with the file at runtime |
 | `MIRAGE_SESSION_SALT` | generated | Actor-key salt (preserved across `make init`) |
-| `MIRAGE_TRUST_PROXY_CIDRS` | empty | Only these peers may supply `X-Forwarded-For` |
+| `MIRAGE_TRUST_PROXY_CIDRS` | empty | Only these peers may supply `X-Forwarded-For`; rendered + unioned at runtime |
 | `MIRAGE_WORLDS` | `4` | Number of worlds baked by `make bake` |
 | `WORLD_DOMAIN` | empty | Zone for baked worlds (empty = reserved `.mirage.invalid`); set a domain you own |
 | `WORLD_ORGANIZATION` | empty | Brand in decoy pages/hostnames (empty = fictional); quote values with spaces |
@@ -437,6 +530,11 @@ map are served through the legacy fixed paths. See
 ### 5.2 Runtime policy (`configs/miragegate.yaml`)
 
 Copied from `configs/miragegate.example.yaml` on first `make init`.
+
+`.env` deployment overrides win where set: `BASE_PATH`, `EXIT_URL`,
+`HOST_GUARD`/`ALLOWED_HOSTS` and the CIDR lists are applied by the renderer
+(and again at runtime); empty values keep the YAML. Tier thresholds and other
+advanced knobs are YAML-only.
 
 | Section | Knobs |
 | :--- | :--- |
@@ -649,6 +747,7 @@ timestamps.
 | `make info` | Effective URLs, DNS step, dry-run state and fingerprint warnings |
 | `make init` | Generate/rotate secrets, ACL, edge JSON and TLS cert |
 | `make pull` | Pre-pull every pinned public image (no registry login required) |
+| `make build` | Build `edge` then `ioc-engine` one at a time (low-memory safe) |
 | `make recreate` | Apply new secrets/config, keep data volumes |
 | `make up` / `make down` | Start / stop (**down keeps data volumes**) |
 | `make down-v` | Stop and delete data volumes (destructive) |
@@ -684,6 +783,8 @@ Test details and current evidence: [TESTING.md](TESTING.md).
 | Edge restart loop: `open() "/var/run/openresty/nginx.pid" failed (13: Permission denied)` | Some Docker/runc versions list the `tmpfs` in `docker inspect` but do not apply it at the `/var/run` symlink, so UID 10001 cannot write there | Current images write the pid to `/tmp/nginx.pid`, on the same writable `/tmp` tmpfs nginx uses for its temp dirs; run `make build` and `make recreate` |
 | `! Your kernel does not support swap limit capabilities ... Memory limited without swap.` | cgroup v1 without swap accounting (4.x kernels / older Ubuntu) | Benign: `mem_limit` still applies, swap is just not capped. Add `swapaccount=1` to the kernel cmdline and reboot to enable it, or ignore |
 | `error getting credentials` / `Cannot autolaunch D-Bus` | Credential helper (`credsStore`/`credHelpers`) needs a desktop session | The compose wrapper falls back to a neutral helper automatically; repair the keyring/helper to make that permanent |
+| `base_path` reverts to `/` after `make setup` | Only `configs/miragegate.yaml` (or the e2e basepath file) was edited; `.env` `BASE_PATH`/`DEPLOY_MODE` are empty | Set `DEPLOY_MODE=base_path` and `BASE_PATH=/staging` in `.env`, then `make init && make recreate` (or `make setup`) |
+| `MIRAGE_TRUST_PROXY_CIDRS` change has no effect | `edge-config.json` was not re-rendered, or the edge container was not recreated | `make init && make recreate`; the runtime also unions the env value |
 | `make down` lost data | Used `down -v` / `make down-v` | Destructive by design; restore from backup |
 
 ---

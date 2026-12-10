@@ -70,7 +70,7 @@ T0 只观察；T1 需 ≥ 2 个独立信号，锁定一个世界并加入抖动�
 - `configs/world.json`：离线 baker 的世界区域、品牌与可选 `route_randomization`。
 - `configs/vector.yaml`：SIEM sink（每个目标一个磁盘缓冲 sink）。
 
-完整参考、部署方式（专用域名、反向代理、正式路径前缀、世界真实感）与故障排除见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
+完整参考、部署模式（专用主机、正式路径前缀、WAF/CDN 之后）、反向代理、世界真实感与故障排除见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
 ## 安全默认值
 

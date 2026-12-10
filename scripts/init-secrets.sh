@@ -2,6 +2,10 @@
 # Generate deployment secrets, render the Valkey ACL, render the edge config,
 # and create a self-signed TLS certificate for the decoy 8443 listener.
 #
+# Deployment knobs from .env (DEPLOY_MODE, BASE_PATH, EXIT_URL, HOST_GUARD,
+# ALLOWED_HOSTS, MIRAGE_ALLOWLIST_CIDRS, MIRAGE_TRUST_PROXY_CIDRS) are exported
+# before rendering, so make init/setup reproduce the selected deployment mode.
+#
 # Rotating secrets requires recreating the stack: "make down && make up".
 set -eu
 
@@ -107,6 +111,51 @@ case "$HOST_GUARD_VALUE" in
       echo "         the edge will answer 'ok' to every request until hosts are set." >&2
     fi ;;
 esac
+
+# Deployment mode and the .env knobs that feed the rendered edge config.
+# Inline environment (BASE_PATH=... make setup) wins over .env, like the
+# ports/TLS overrides above. Empty values leave configs/miragegate.yaml in
+# charge, so upgraded installs keep their YAML base_path/exit_url.
+env_get() {
+  grep -m1 "^$1=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true
+}
+
+# Add the deployment-mode keys on upgrade; empty BASE_PATH/EXIT_URL keep the
+# YAML values, so existing installs are not overridden.
+grep -q '^DEPLOY_MODE=' "$ENV_FILE" || set_kv DEPLOY_MODE direct
+grep -q '^BASE_PATH=' "$ENV_FILE" || set_kv BASE_PATH ""
+grep -q '^EXIT_URL=' "$ENV_FILE" || set_kv EXIT_URL ""
+
+DEPLOY_MODE_VALUE="${DEPLOY_MODE:-$(env_get DEPLOY_MODE)}"
+BASE_PATH_VALUE="${BASE_PATH:-$(env_get BASE_PATH)}"
+EXIT_URL_VALUE="${EXIT_URL:-$(env_get EXIT_URL)}"
+ALLOWLIST_VALUE="${MIRAGE_ALLOWLIST_CIDRS:-$(env_get MIRAGE_ALLOWLIST_CIDRS)}"
+TRUST_VALUE="${MIRAGE_TRUST_PROXY_CIDRS:-$(env_get MIRAGE_TRUST_PROXY_CIDRS)}"
+
+DEPLOY_MODE_VALUE="${DEPLOY_MODE_VALUE:-direct}"
+case "$DEPLOY_MODE_VALUE" in
+  direct) ;;
+  base_path)
+    if [ -z "$BASE_PATH_VALUE" ] || [ "$BASE_PATH_VALUE" = "/" ]; then
+      echo "WARNING: DEPLOY_MODE=base_path but BASE_PATH is empty; if" >&2
+      echo "         configs/miragegate.yaml has no base_path the edge serves /." >&2
+    fi ;;
+  behind_proxy)
+    if [ -z "$TRUST_VALUE" ]; then
+      echo "WARNING: DEPLOY_MODE=behind_proxy but MIRAGE_TRUST_PROXY_CIDRS is empty;" >&2
+      echo "         X-Forwarded-For will be ignored and every client is the proxy IP." >&2
+    fi ;;
+  *)
+    echo "ERROR: DEPLOY_MODE must be direct, base_path or behind_proxy (got '$DEPLOY_MODE_VALUE')" >&2
+    exit 1 ;;
+esac
+
+[ -n "$BASE_PATH_VALUE" ] && export MIRAGE_BASE_PATH="$BASE_PATH_VALUE"
+[ -n "$EXIT_URL_VALUE" ] && export MIRAGE_EXIT_URL="$EXIT_URL_VALUE"
+[ -n "$ALLOWLIST_VALUE" ] && export MIRAGE_ALLOWLIST_CIDRS="$ALLOWLIST_VALUE"
+[ -n "$TRUST_VALUE" ] && export MIRAGE_TRUST_PROXY_CIDRS="$TRUST_VALUE"
+export MIRAGE_HOST_GUARD="$HOST_GUARD_VALUE"
+[ -n "$ALLOWED_HOSTS_VALUE" ] && export MIRAGE_ALLOWED_HOSTS="$ALLOWED_HOSTS_VALUE"
 
 # Render the least-privilege ACL. Only alphanumeric secrets are substituted.
 umask 077

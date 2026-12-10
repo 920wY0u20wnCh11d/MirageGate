@@ -111,6 +111,47 @@ curl -si -H 'Host: deception.example.com' http://127.0.0.1:8080/ | head
 
 **在路由與用戶端 IP 驗證完成之前，請勿設定 `MIRAGE_DRY_RUN=false`。**
 
+### 1.5 部署模式
+
+支援三種部署形態。部署層級開關放在 `.env`；`make init` 會將它們疊加到
+`configs/miragegate.yaml` 之上並渲染進 `configs/edge-config.json`，因此
+`make setup` 與 `make recreate` 會重現同一形態，而不會退回 YAML 預設值。
+
+| 模式 | `DEPLOY_MODE` | 必要項 | 前置代理 |
+| :--- | :--- | :--- | :--- |
+| 專用誘捕主機 | `direct` | `TLS_HOSTNAME`、`ALLOWED_HOSTS` | 選用 |
+| 正式子路徑 | `base_path` | `BASE_PATH=/staging`、`ALLOWED_HOSTS` | 僅路由該前綴（§3） |
+| WAF/CDN 之後 | `behind_proxy` | `MIRAGE_TRUST_PROXY_CIDRS=<代理對端>`、`ALLOWED_HOSTS` | 還原真實 IP（§2.3）、略過快取（§2.4） |
+
+`make init` 會拒絕未知的 `DEPLOY_MODE`，並在 `base_path` 模式沒有
+`BASE_PATH`（且 YAML 也沒有前綴）或 `behind_proxy` 模式沒有信任 CIDR 時警告。
+`BASE_PATH`/`EXIT_URL` 為空時保留 YAML 值，因此僅用 YAML 的既有部署在升級
+時不會被覆蓋。
+
+```sh
+# 專用主機（預設）
+DEPLOY_MODE=direct
+TLS_HOSTNAME=deception.example.com
+ALLOWED_HOSTS=deception.example.com
+BASE_PATH=
+EXIT_URL=
+
+# 正式子路徑：完整影子世界位於 /staging
+DEPLOY_MODE=base_path
+BASE_PATH=/staging
+EXIT_URL=https://www.example.com/
+ALLOWED_HOSTS=www.example.com
+
+# 位於 nginx/WAF/Cloudflare 之後
+DEPLOY_MODE=behind_proxy
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32
+ALLOWED_HOSTS=deception.example.com
+```
+
+修改 `.env` 後執行 `make init && make recreate`（全新安裝用 `make setup`）。
+直接編輯 `configs/miragegate.yaml` 也可以，但非空的 `.env` 值優先，YAML 值
+只是後備。
+
 ---
 
 ## 2. 前置反向代理（Nginx / ingress）
@@ -139,25 +180,27 @@ server {
 }
 ```
 
-然後讓邊緣**只信任該代理**：
+然後讓邊緣**只信任該代理**，透過 `.env`：
 
-```yaml
-# configs/miragegate.yaml
-trust_proxy_cidrs:
-  - 10.30.0.10/32     # the Nginx peer, not client ranges
+```sh
+# .env
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # nginx 對端，不是用戶端網段
+DEPLOY_MODE=behind_proxy
 ```
 
+`make init` 會將它渲染進 `configs/edge-config.json`；邊緣在執行期也會併入環境
+值，因此渲染檔與即時策略一致。YAML 的 `trust_proxy_cidrs` 仍為後備。
 邊緣會由右至左走訪 XFF 鏈並跳過受信任的跳點，因此覆寫式（`$remote_addr`）與附加
 式（`proxy_add_x_forwarded_for`）代理都安全；覆寫是最簡單的做法。
 
 **請勿**將代理位址放入 `MIRAGE_ALLOWLIST_CIDRS`：允許清單代表「永不評分」，信任
 代理清單代表「接受其 XFF」。
 
-編輯策略設定後：
+套用 `.env` 或 `configs/miragegate.yaml` 的策略變更：
 
 ```sh
-python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
-make recreate
+make init        # 重新渲染 configs/edge-config.json
+make recreate    # 套用到執行中的容器
 ```
 
 在第一個經代理的請求之後驗證用戶端 IP：
@@ -271,9 +314,9 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?lim
 把 Cloudflare 網段寫進 `trust_proxy_cidrs`，會讓 edge 去信任一個 Cloudflare
 只附加、不覆寫的標頭。
 
-```yaml
-trust_proxy_cidrs:
-  - 10.30.0.10/32     # nginx 對端，絕不是 Cloudflare 網段
+```sh
+# .env
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # nginx 對端，絕不是 Cloudflare 網段
 ```
 
 **保持網段更新。** Cloudflare 會增加網段，過期清單會讓用戶端悄悄退回邊緣 IP。
@@ -298,6 +341,38 @@ nginx -t && nginx -s reload
 | 用戶端 IP 落在 `240.0.0.0/4` | zone 開啟了 **Pseudo IPv4** | 關掉：源站是雙棧，`CF-Connecting-IP` 會帶上真實位址族 |
 | 用戶端 IP 在真實值與邊緣 IP 間跳動 | 網段清單過期或缺少某段 | 重新產生 include |
 
+### 2.4 任意 WAF/CDN 的真實 IP 與快取略過
+
+Cloudflare 只是上面的範例；任何在 nginx 之前終結 TLS 的 WAF 或 CDN 都適用
+同樣兩條規則：
+
+1. **代理前先還原用戶端 IP。** nginx 必須從 WAF 覆寫的標頭解析出
+   `$remote_addr`，否則邊緣看到的是 WAF 出口位址：
+
+   ```nginx
+   # 位於 MirageGate 之前的 nginx 的 http {}
+   set_real_ip_from 203.0.113.0/24;      # WAF 出口網段
+   real_ip_header X-Forwarded-For;
+   real_ip_recursive on;
+   ```
+
+   Cloudflare 用 `CF-Connecting-IP`（§2.3）。`MIRAGE_TRUST_PROXY_CIDRS` 只保留
+   nginx 對端，絕不要填 WAF 網段。
+
+2. **為誘餌主機/虛擬主機略過快取。** 被快取的誘餌回應會把某個用戶端的內容、
+   `Set-Cookie` 與日期重播給所有人，評分、行為者身分與 IOC 遙測都會收斂到
+   首個請求：
+
+   - Cloudflare：為該主機建立 Cache Rule，`Cache eligibility: Bypass cache`
+     （或 Page Rule `Cache Level: Bypass`）；不要開「Cache Everything」。
+   - nginx：該 vhost 保持 `proxy_cache off;`；若全域設定了 `proxy_cache`，
+     在此覆寫。
+   - 其他 WAF/CDN：為該誘餌路由停用回應快取，且絕不快取帶有 `Set-Cookie`
+     的回應。
+
+   驗證：`curl -sI https://decoy.example.com/ | grep -i cf-cache-status`，
+   Cloudflare 應印出 `BYPASS`，其他代理則不出現任何快取標頭。
+
 ---
 
 ## 3. 部署於正式環境路徑下（`base_path`）
@@ -307,16 +382,22 @@ MirageGate 可以擁有正式主機名的一個子路徑（例如
 robots/sitemap 誘餌、串接的 staging API、死路、泥沼、T0–T4 評分與 T4 中斷。
 沒有能力降級。
 
-```yaml
-# configs/miragegate.yaml
-base_path: /staging     # any clean URL prefix; "/" = dedicated hostname
-exit_url: /             # exit links lead to the real production root
+```sh
+# .env
+DEPLOY_MODE=base_path
+BASE_PATH=/staging                     # 乾淨的路徑前綴；"/" = 專用主機
+EXIT_URL=https://www.example.com/      # 出口連結指向真實正式根
+ALLOWED_HOSTS=www.example.com
 ```
 
 ```sh
-python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
-make recreate
+make init        # 帶前綴渲染 configs/edge-config.json
+make recreate    # 套用（全新安裝用 make setup）
 ```
+
+YAML 後備是 `configs/miragegate.yaml` 中的 `base_path: /staging` 與
+`exit_url: ...`；`BASE_PATH` 為空時保留它。由於渲染器讀取 `.env`，
+`make setup` 會重現 base_path 模式，而不再退回 `/`。
 
 在前置代理**僅**路由該前綴，且**不要剝離**它：
 
@@ -345,7 +426,7 @@ robots.txt 加入 `Disallow: /staging/` 以保留爬蟲誘餌；前綴範圍的�
 | 遙測 | ✅ 保留完整請求 URI |
 | 網域根層 robots/sitemap 擁有權 | ⚠️ 仍屬正式環境；請使用 `Disallow:` 誘餌 |
 
-以 `make e2e-base-path`（15 項檢查）驗證。前綴之外但仍到達邊緣的請求，會取得
+以 `make e2e-base-path`（18 項檢查）驗證。前綴之外但仍到達邊緣的請求，會取得
 單純且不計分的 404。
 
 ---
@@ -387,22 +468,28 @@ make bake && make recreate
 ### 5.1 環境（`.env`）
 
 由 `make init` 產生；範本見 [.env.example](../.env.example)。
+`make init` 渲染 `configs/edge-config.json` 時會將下列部署開關疊加到
+`configs/miragegate.yaml` 之上：非空的 `.env` 值優先，空值保留 YAML。CIDR
+清單取聯集。編輯任一來源後執行 `make init && make recreate`。
 
 | 變數 | 預設值 | 用途 |
 | :--- | :--- | :--- |
 | `EDGE_BIND_IP` | `0.0.0.0` | 邊緣發布位址；限制為 DMZ 介面 |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主機連接埠對應（直連時為 443） |
 | `TLS_HOSTNAME` | `miragegate.invalid` | 憑證主機名與安裝摘要 |
+| `DEPLOY_MODE` | `direct` | `direct`、`base_path` 或 `behind_proxy`；由 `make init` 驗證（§1.5） |
+| `BASE_PATH` | 空 | `base_path` 模式的路徑前綴（空 = YAML，預設 `/`） |
+| `EXIT_URL` | 空 | 人類出口連結目標（空 = YAML，預設 `/`） |
 | `HOST_GUARD` | `enforce` | `enforce` = 只有 `ALLOWED_HOSTS` 能看到誘餌；`disabled` 僅開發 |
-| `ALLOWED_HOSTS` | TLS 主機名 + localhost | 逗號分隔的精確誘餌主機名（IDN 用 punycode） |
+| `ALLOWED_HOSTS` | TLS 主機名 | 逗號分隔的精確誘餌主機名（IDN 用 punycode） |
 | `MGMT_BIND_IP` | `127.0.0.1` | Pull API 綁定位址 |
 | `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 產生 | ACL 憑證 |
 | `IOC_API_BEARER_TOKEN` | 產生 | Pull API Bearer 權杖 |
 | `WEBHOOK_HMAC_SECRET` | 產生 | Webhook 簽章密鑰 |
 | `MIRAGE_DRY_RUN` | `true` | `true` = 僅評分/觀察；不啟用泥沼或 444 |
-| `MIRAGE_ALLOWLIST_CIDRS` | loopback/範例 | 與設定檔允許清單取聯集 |
+| `MIRAGE_ALLOWLIST_CIDRS` | loopback/範例 | 渲染進 edge 設定，並在執行期與檔案取聯集 |
 | `MIRAGE_SESSION_SALT` | 產生 | 行為者鍵鹽（跨 `make init` 保留） |
-| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 僅這些對端可提供 `X-Forwarded-For` |
+| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 僅這些對端可提供 `X-Forwarded-For`；渲染並在執行期取聯集 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的影子世界數量 |
 | `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.mirage.invalid`）；請設定你擁有的網域 |
 | `WORLD_ORGANIZATION` | 空 | 誘餌頁面/主機名中的品牌（空 = 虛構）；含空格的值請加引號 |
@@ -417,6 +504,10 @@ make bake && make recreate
 
 首次 `make init` 時從 `configs/miragegate.example.yaml` 複製。
 
+`.env` 的部署覆寫在設定時優先：`BASE_PATH`、`EXIT_URL`、
+`HOST_GUARD`/`ALLOWED_HOSTS` 與 CIDR 清單由渲染器套用（執行期再次生效）；
+空值保留 YAML。層級閾值等進階開關僅限 YAML。
+
 | 區段 | 可調項 |
 | :--- | :--- |
 | `thresholds` | 層級分值/訊號下限/回合預算、工作階段 TTL、節奏、泥沼時間、Webhook 冷卻 |
@@ -424,6 +515,7 @@ make bake && make recreate
 | `pivot_prefixes` | 應觸發 T4 的正式環境路徑前綴 |
 | `exit_url` | 對人類安全的退出連結目標（`/` = 誘餌根） |
 | `base_path` | `/` = 專用主機名；乾淨前綴 = 正式環境路徑下的完整影子世界 |
+| `host_guard` / `allowed_hosts` | `.env` `HOST_GUARD`/`ALLOWED_HOSTS` 的後備（非空的環境清單優先） |
 | `allowlist_cidrs` | 繞過評分與遙測的用戶端 |
 | `crawler_allowlist` | 在非探測路徑豁免的 UA token（可偽造） |
 | `trust_proxy_cidrs` | 其 `X-Forwarded-For` 被接受的對端 |
@@ -615,6 +707,7 @@ ok = hmac.compare_digest(expected, received_signature)
 | `make info` | 有效 URL、DNS 步驟、試跑狀態與指紋警告 |
 | `make init` | 產生/輪換密鑰、ACL、邊緣 JSON 與 TLS 憑證 |
 | `make pull` | 預先拉取所有固定的公開映像（無需登入倉庫） |
+| `make build` | 逐一建置 `edge` 與 `ioc-engine`（低記憶體安全） |
 | `make recreate` | 套用新密鑰/設定，保留資料卷 |
 | `make up` / `make down` | 啟動 / 停止（**down 會保留資料卷**） |
 | `make down-v` | 停止並刪除資料卷（破壞性） |
@@ -650,6 +743,8 @@ ok = hmac.compare_digest(expected, received_signature)
 | Edge 重啟迴圈：`open() "/var/run/openresty/nginx.pid" failed (13: Permission denied)` | 某些 Docker/runc 版本會在 `docker inspect` 中列出 `tmpfs`，卻沒有在 `/var/run` 符號連結處真正掛載，UID 10001 無法寫入 | 目前映像把 pid 寫到 `/tmp/nginx.pid`（與 nginx 暫存檔同一個可寫 `/tmp` tmpfs）；執行 `make build` 和 `make recreate` |
 | `! Your kernel does not support swap limit capabilities ... Memory limited without swap.` | cgroup v1 未啟用 swap 記帳（核心 4.x / 舊版 Ubuntu） | 無害：`mem_limit` 仍生效，只是 swap 不受限。可在核心 cmdline 加 `swapaccount=1` 並重啟啟用，或忽略 |
 | `error getting credentials` / `Cannot autolaunch D-Bus` | 憑證輔助程式（`credsStore`/`credHelpers`）需要桌面工作階段 | compose 包裝腳本會自動回退至中性輔助程式；修復鑰匙圈/輔助程式即可永久解決 |
+| `base_path` 在 `make setup` 後變回 `/` | 只改了 `configs/miragegate.yaml`（或 e2e basepath 檔案），`.env` 的 `BASE_PATH`/`DEPLOY_MODE` 為空 | 在 `.env` 設定 `DEPLOY_MODE=base_path` 與 `BASE_PATH=/staging`，然後 `make init && make recreate`（或 `make setup`） |
+| `MIRAGE_TRUST_PROXY_CIDRS` 修改不生效 | 未重新渲染 `edge-config.json`，或 edge 容器未重建 | `make init && make recreate`；執行期也會併入環境值 |
 | `make down` 遺失資料 | 使用了 `down -v` / `make down-v` | 設計上即具破壞性；請從備份還原 |
 
 ---

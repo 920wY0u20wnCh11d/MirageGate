@@ -371,6 +371,34 @@ OCSF/webhook 时按事件计算。分段：`< 35` low、`< 70` medium，其余 h
 
 ---
 
+### 客户端分类
+
+威胁层级只说明行为者有多危险，并不说明它是**哪一类**客户端。
+`internal/clientclass`（方法 `heuristic_v1`）在最近请求的有界窗口（默认
+最近 200 条，最少 20 条）内，把每个行为者标记为 `agent_like`、
+`scanner_like` 或 `unknown`。四个证据因子按 0–99 计分并写入
+`class_factors`，其和即 `class_confidence`（饱和时带 `clamp` 因子）：
+
+| 因子 | 证据 | Agent | Scanner |
+| :--- | :--- | :--- | :--- |
+| `revisit` | 重新请求已知路由 | 重新规划后返回 | 按列表继续前进 |
+| `think` | 超过 `think_gap_seconds`（2 秒）的间隔占比 | 停下来阅读 | 固定的约 1 秒间隔低于阈值 |
+| `write` | 写方法占比 | 提交表单 | 只用 GET |
+| `archive` | 备份/归档路径惩罚 | 少见 | 占主导 |
+
+标签持久化在 IoC 行（`client_class`、`class_confidence`、`class_factors`、
+`class_method`），并在每个事件上重算。它是归因而非访问控制，且从不使用
+User-Agent（极易伪造）。所有可调项位于 `clientclass.Thresholds`；
+`IOC_CLASS_THRESHOLDS` 接受部分 JSON 覆盖（省略字段保留默认值），因此部署
+无需重新构建即可调整窗口、权重与阈值。默认值基于同一边缘的两次记录运行
+校准——一次大规模扫描器（904 个事件）与一次自主渗透代理（246 个事件，其首个
+凭据 POST 即触发 T4 围堵）——两者都保留为回归夹具。
+
+诚实的局限：只出现一次的行为者保持 `unknown`；模仿任一画像的客户端可绕过
+启发式；秒级时间戳会抹平亚秒结构。
+
+---
+
 ## 6. 故障行为
 
 | 故障 | 行为 |

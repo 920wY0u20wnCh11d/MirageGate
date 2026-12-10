@@ -8,6 +8,7 @@ to exploit_only while the Go engine saw "volume".
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,14 +28,16 @@ except ImportError:
 
 
 class RendererTests(unittest.TestCase):
-    def render(self, body: str) -> dict:
+    def render(self, body: str, env: dict | None = None) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "config.yaml"
             out = Path(tmp) / "edge.json"
             src.write_text(body, encoding="utf-8")
+            run_env = {k: v for k, v in os.environ.items() if not k.startswith("MIRAGE_")}
+            run_env.update(env or {})
             proc = subprocess.run(
                 [sys.executable, str(ROOT / "scripts" / "render_edge_config.py"), str(src), str(out)],
-                capture_output=True, text=True,
+                capture_output=True, text=True, env=run_env,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             return json.loads(out.read_text(encoding="utf-8"))
@@ -160,6 +163,60 @@ class RendererTests(unittest.TestCase):
             proc = subprocess.run(
                 [sys.executable, str(ROOT / "scripts" / "render_edge_config.py"), str(src), str(out)],
                 capture_output=True, text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+
+    def test_env_base_path_and_exit_url_override_yaml(self) -> None:
+        view = self.render(
+            "base_path: /\nexit_url: /\n",
+            {"MIRAGE_BASE_PATH": "/staging/", "MIRAGE_EXIT_URL": "https://www.example.com/"},
+        )
+        self.assertEqual(view["base_path"], "/staging")
+        self.assertEqual(view["exit_url"], "https://www.example.com/")
+
+    def test_env_trust_proxy_is_rendered_and_unioned(self) -> None:
+        view = self.render(
+            "trust_proxy_cidrs:\n  - 10.0.0.0/8\n",
+            {"MIRAGE_TRUST_PROXY_CIDRS": "10.0.0.0/8,192.168.0.0/16"},
+        )
+        self.assertEqual(view["trust_proxy_cidrs"], ["10.0.0.0/8", "192.168.0.0/16"])
+
+    def test_env_allowlist_is_unioned(self) -> None:
+        view = self.render(
+            "allowlist_cidrs:\n  - 127.0.0.1/32\n",
+            {"MIRAGE_ALLOWLIST_CIDRS": "127.0.0.1/32,203.0.113.0/24"},
+        )
+        self.assertEqual(view["allowlist_cidrs"], ["127.0.0.1/32", "203.0.113.0/24"])
+
+    def test_env_allowed_hosts_replaces_yaml(self) -> None:
+        view = self.render(
+            "allowed_hosts:\n  - yaml.example\n",
+            {"MIRAGE_ALLOWED_HOSTS": "a.example,b.example"},
+        )
+        self.assertEqual(view["allowed_hosts"], ["a.example", "b.example"])
+
+    def test_env_host_guard_override(self) -> None:
+        view = self.render("host_guard: enforce\n", {"MIRAGE_HOST_GUARD": "disabled"})
+        self.assertEqual(view["host_guard"], "disabled")
+
+    def test_empty_env_keeps_yaml(self) -> None:
+        view = self.render(
+            "base_path: /staging\ntrust_proxy_cidrs:\n  - 10.0.0.0/8\n",
+            {"MIRAGE_BASE_PATH": "", "MIRAGE_TRUST_PROXY_CIDRS": ""},
+        )
+        self.assertEqual(view["base_path"], "/staging")
+        self.assertEqual(view["trust_proxy_cidrs"], ["10.0.0.0/8"])
+
+    def test_env_invalid_base_path_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "c.yaml"
+            out = Path(tmp) / "e.json"
+            src.write_text("base_path: /\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("MIRAGE_")}
+            env["MIRAGE_BASE_PATH"] = "/bad path"
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "render_edge_config.py"), str(src), str(out)],
+                capture_output=True, text=True, env=env,
             )
             self.assertNotEqual(proc.returncode, 0)
 

@@ -7,6 +7,18 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Deployment modes driven by `.env`**: `DEPLOY_MODE=direct|base_path|behind_proxy`
+  plus `BASE_PATH` and `EXIT_URL` are now rendered into
+  `configs/edge-config.json` by `make init`, together with the existing
+  `HOST_GUARD`/`ALLOWED_HOSTS` and CIDR overrides. A base-path deployment
+  therefore survives `make setup` instead of falling back to `/`, and editing
+  `MIRAGE_TRUST_PROXY_CIDRS` (or the allowlist) in `.env` is reflected in the
+  rendered config, not only at runtime. Empty values keep the YAML fallback,
+  so upgrading does not override an existing YAML-only install. `make init`
+  validates the mode and warns about a missing prefix or trust CIDRs;
+  `.env.example` documents all three presets. New
+  `tests/test_config_env.py`, renderer env-override tests and a docs-parity
+  test.
 - **Cloudflare client-IP guidance**: new `deploy/cloudflare-realip.conf.example`
   and `docs/OPERATIONS.md` §2.3 (all three languages) cover the deployment
   where Cloudflare terminates TLS, so nginx's `$remote_addr` is an edge
