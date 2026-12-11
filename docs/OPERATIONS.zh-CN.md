@@ -675,6 +675,14 @@ ok = hmac.compare_digest(expected, received_signature)
 
 接收方应以恒定时间比较验证并拒绝陈旧时间戳。
 
+聊天与值班渠道的投递保持在边缘之外：用
+[configs/notify.example.toml](../configs/notify.example.toml) 配置并运行
+[scripts/notify_relay.py](../scripts/notify_relay.py)，即可把同一份已签名载荷分发到
+Telegram、Discord、Slack、Microsoft Teams、Google Chat、Mattermost、
+Rocket.Chat、Matrix、飞书、钉钉、企业微信、ntfy、Gotify、Pushover、PagerDuty、
+SMTP 或任意 HTTP 端点，再把 `webhooks.targets` 指向它。各渠道报文由中继适配；上文的
+载荷与 HMAC 约定不变。
+
 ---
 
 ## 9. SIEM 与下游封锁

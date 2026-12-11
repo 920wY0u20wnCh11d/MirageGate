@@ -717,6 +717,15 @@ ok = hmac.compare_digest(expected, received_signature)
 Receivers should verify with constant-time comparison and reject stale
 timestamps.
 
+Chat and on-call delivery stays outside the edge: configure and run
+[scripts/notify_relay.py](../scripts/notify_relay.py) with
+[configs/notify.example.toml](../configs/notify.example.toml) to fan the same
+signed payload out to Telegram, Discord, Slack, Microsoft Teams, Google Chat,
+Mattermost, Rocket.Chat, Matrix, Feishu/Lark, DingTalk, WeCom, ntfy, Gotify,
+Pushover, PagerDuty, SMTP or a generic HTTP endpoint, then point
+`webhooks.targets` at it. The relay adapts each channel's body; the payload and
+HMAC contract above are unchanged.
+
 ---
 
 ## 9. SIEM and downstream blocking
