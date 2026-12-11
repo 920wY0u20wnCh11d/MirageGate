@@ -13,3 +13,6 @@ __pycache__/
 bin/
 dist/
 tmp/
+
+# Operator-owned notification relay config (contains chat credentials).
+configs/notify.toml

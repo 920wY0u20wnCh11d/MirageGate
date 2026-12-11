@@ -7,6 +7,16 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Notification relay**: `scripts/notify_relay.py` fans the HMAC-signed
+  state-transition webhook out to Telegram, Discord, Slack, Microsoft Teams,
+  Google Chat, Mattermost, Rocket.Chat, Matrix, Feishu/Lark, DingTalk, WeCom,
+  ntfy, Gotify, Pushover, PagerDuty, SMTP or a generic HTTP endpoint, with a
+  TOML/JSON config (`env:`/`file:`/`${VAR}` references, per-channel
+  `min_tier`), retry-safe dedup, optional signature verification and
+  `--check`/`--test`. It runs from the host or as the optional
+  `compose.notify.yaml` overlay (`make notify-up`); `make up` and the edge
+  payload are unchanged. New `tests/test_notify_relay.py` and a docs pointer
+  in all three languages.
 - **Deployment modes driven by `.env`**: `DEPLOY_MODE=direct|base_path|behind_proxy`
   plus `BASE_PATH` and `EXIT_URL` are now rendered into
   `configs/edge-config.json` by `make init`, together with the existing

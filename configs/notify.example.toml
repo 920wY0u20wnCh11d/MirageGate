@@ -11,6 +11,13 @@
 #     targets: ["http://172.30.40.1:9099/hook"]   # host gateway from siem_egress
 #     allow_private_targets: true                 # only because the relay is private
 #
+# To run the relay as a container instead (optional overlay; `make up` does not
+# start it), use `make notify-up` and target the service name:
+#
+#   webhooks:
+#     targets: ["http://notify-relay:9099/hook"]
+#     allow_private_targets: true
+#
 # Any string value accepts `env:NAME` or `file:/path` instead of a literal, so
 # secrets can stay out of this file (e.g. bot_token = "env:TELEGRAM_BOT_TOKEN").
 # Every channel accepts `min_tier = "T3"` (default T1: forward everything) and

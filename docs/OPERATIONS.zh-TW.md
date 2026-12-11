@@ -684,7 +684,10 @@ ok = hmac.compare_digest(expected, received_signature)
 [scripts/notify_relay.py](../scripts/notify_relay.py)，即可把同一份已簽章負載分送到
 Telegram、Discord、Slack、Microsoft Teams、Google Chat、Mattermost、
 Rocket.Chat、Matrix、飛書、釘釘、企業微信、ntfy、Gotify、Pushover、PagerDuty、
-SMTP 或任意 HTTP 端點，再把 `webhooks.targets` 指向它。各渠道報文由中繼轉換；上文的
+SMTP 或任意 HTTP 端點，再把 `webhooks.targets` 指向它。容器化部署可改用可選的
+`compose.notify.yaml` overlay（`make notify-up`，或 `docker compose -f compose.yaml
+-f compose.notify.yaml up -d --build notify-relay`），並把目標設為
+`http://notify-relay:9099/hook`；`make up` 不會啟動它。各渠道報文由中繼轉換；上文的
 負載與 HMAC 約定不變。
 
 ---

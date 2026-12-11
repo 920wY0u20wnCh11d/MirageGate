@@ -1,0 +1,82 @@
+name: miragegate
+
+# Optional notification relay. The core stack is unchanged: `make up` never
+# starts this service, and nothing here is required for detection.
+#
+#   cp configs/notify.example.toml configs/notify.toml   # edit channels
+#   make notify-up
+#
+# or directly:
+#   docker compose -f compose.yaml -f compose.notify.yaml up -d --build notify-relay
+#
+# Then route MirageGate at it in configs/miragegate.yaml and `make recreate`:
+#   webhooks:
+#     targets: ["http://notify-relay:9099/hook"]
+#     allow_private_targets: true
+#
+# The relay is the only consumer of the mounted config. Channel credentials are
+# passed through from .env individually (never the whole file), so a compromised
+# relay cannot read the API bearer token or Valkey credentials.
+services:
+  notify-relay:
+    build:
+      context: ./scripts
+      dockerfile: ../deploy/notify-relay/Dockerfile
+    image: miragegate-notify:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 32
+    restart: unless-stopped
+    stop_grace_period: 10s
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      NOTIFY_CONFIG: /etc/miragegate/notify.toml
+      # Set `secret = "env:WEBHOOK_HMAC_SECRET"` in notify.toml to verify the
+      # X-MirageGate-Signature-256 header. Empty disables verification.
+      WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:-}
+      # Channel credentials referenced as env:NAME in notify.toml.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      MATTERMOST_WEBHOOK_URL: ${MATTERMOST_WEBHOOK_URL:-}
+      ROCKETCHAT_WEBHOOK_URL: ${ROCKETCHAT_WEBHOOK_URL:-}
+      TEAMS_WORKFLOW_URL: ${TEAMS_WORKFLOW_URL:-}
+      GCHAT_WEBHOOK_URL: ${GCHAT_WEBHOOK_URL:-}
+      MATRIX_ACCESS_TOKEN: ${MATRIX_ACCESS_TOKEN:-}
+      FEISHU_WEBHOOK_URL: ${FEISHU_WEBHOOK_URL:-}
+      FEISHU_SIGN_SECRET: ${FEISHU_SIGN_SECRET:-}
+      DINGTALK_WEBHOOK_URL: ${DINGTALK_WEBHOOK_URL:-}
+      DINGTALK_SIGN_SECRET: ${DINGTALK_SIGN_SECRET:-}
+      WECOM_WEBHOOK_URL: ${WECOM_WEBHOOK_URL:-}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+      GOTIFY_TOKEN: ${GOTIFY_TOKEN:-}
+      PUSHOVER_TOKEN: ${PUSHOVER_TOKEN:-}
+      PUSHOVER_USER: ${PUSHOVER_USER:-}
+      PAGERDUTY_ROUTING_KEY: ${PAGERDUTY_ROUTING_KEY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SOAR_TOKEN: ${SOAR_TOKEN:-}
+    volumes:
+      - ./configs/notify.toml:/etc/miragegate/notify.toml:ro
+    networks:
+      - siem_egress
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9099/healthz', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

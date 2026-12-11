@@ -723,8 +723,11 @@ Chat and on-call delivery stays outside the edge: configure and run
 signed payload out to Telegram, Discord, Slack, Microsoft Teams, Google Chat,
 Mattermost, Rocket.Chat, Matrix, Feishu/Lark, DingTalk, WeCom, ntfy, Gotify,
 Pushover, PagerDuty, SMTP or a generic HTTP endpoint, then point
-`webhooks.targets` at it. The relay adapts each channel's body; the payload and
-HMAC contract above are unchanged.
+`webhooks.targets` at it. For a containerized deployment, run the optional
+`compose.notify.yaml` overlay instead (`make notify-up`, or `docker compose
+-f compose.yaml -f compose.notify.yaml up -d --build notify-relay`) and target
+`http://notify-relay:9099/hook`; `make up` never starts it. The relay adapts
+each channel's body; the payload and HMAC contract above are unchanged.
 
 ---
 

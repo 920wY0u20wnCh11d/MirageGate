@@ -4,7 +4,7 @@ DOCKER := ./scripts/docker.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
+.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v notify-up notify-down notify-logs notify-check logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
 
 help:
 	@echo "make setup            one-command fresh install (init + bake + up + URL)"
@@ -27,6 +27,10 @@ help:
 	@echo "make firewall-check   verify the host egress lock (root)"
 	@echo "make down             stop the stack (KEEPS data volumes)"
 	@echo "make down-v           stop the stack and DELETE data volumes"
+	@echo "make notify-up        build/start the optional notification relay"
+	@echo "make notify-down      stop the notification relay only"
+	@echo "make notify-logs      follow notification relay logs"
+	@echo "make notify-check     validate configs/notify.toml in the relay image"
 
 init:
 	./scripts/init-secrets.sh
@@ -94,6 +98,22 @@ down-v:
 logs:
 	$(COMPOSE) -f compose.yaml logs -f --tail=200
 
+# Optional notification relay: an overlay, so the core stack and `make up` are
+# untouched. configs/notify.toml is operator-owned and gitignored.
+notify-check:
+	@test -f configs/notify.toml || (echo "missing configs/notify.toml: copy configs/notify.example.toml" >&2; exit 1)
+	$(COMPOSE) -f compose.yaml -f compose.notify.yaml build notify-relay
+	$(COMPOSE) -f compose.yaml -f compose.notify.yaml run --rm --no-deps notify-relay --check
+
+notify-up: notify-check
+	$(COMPOSE) -f compose.yaml -f compose.notify.yaml up -d --no-build notify-relay
+
+notify-down:
+	$(COMPOSE) -f compose.yaml -f compose.notify.yaml rm -sf notify-relay
+
+notify-logs:
+	$(COMPOSE) -f compose.yaml -f compose.notify.yaml logs -f --tail=200 notify-relay
+
 test: test-go test-python test-lua test-lua-unit test-vector test-edge
 
 test-go:
@@ -154,6 +174,7 @@ loadtest:
 validate:
 	$(E2E_COMPOSE) config -q
 	$(COMPOSE) -f compose.baker.yaml config -q
+	$(COMPOSE) -f compose.notify.yaml config -q
 	$(MAKE) test
 
 fmt:
