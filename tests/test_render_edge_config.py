@@ -220,6 +220,27 @@ class RendererTests(unittest.TestCase):
             )
             self.assertNotEqual(proc.returncode, 0)
 
+    def test_env_session_ttl_override(self) -> None:
+        view = self.render(
+            "thresholds:\n  session_ttl_seconds: 3600\n",
+            {"MIRAGE_SESSION_TTL_SECONDS": "86400"},
+        )
+        self.assertEqual(view["thresholds"]["session_ttl_seconds"], 86400)
+
+    def test_env_session_ttl_invalid_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "c.yaml"
+            out = Path(tmp) / "e.json"
+            src.write_text("thresholds:\n  session_ttl_seconds: 3600\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("MIRAGE_")}
+            env["MIRAGE_SESSION_TTL_SECONDS"] = "soon"
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "render_edge_config.py"), str(src), str(out)],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+
+
 
 if __name__ == "__main__":
     unittest.main()

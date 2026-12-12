@@ -17,6 +17,54 @@ func writeConfig(t *testing.T, body string) string {
 	return path
 }
 
+func TestEnvRetentionOverrides(t *testing.T) {
+	t.Setenv("MIRAGE_IOC_TTL_HOURS", "168")
+	t.Setenv("MIRAGE_EDL_MAX_ENTRIES", "250")
+	t.Setenv("MIRAGE_IP_COOLDOWN_MINUTES", "0")
+	cfg, err := Load(writeConfig(t, "feeds:\n  ioc_ttl_hours: 24\nthresholds:\n  ip_cooldown_minutes: 30\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IOCTTL() != 168*time.Hour {
+		t.Fatalf("env ioc ttl not applied: %v", cfg.IOCTTL())
+	}
+	if cfg.Feeds.EDLMaxEntries != 250 {
+		t.Fatalf("env edl cap not applied: %d", cfg.Feeds.EDLMaxEntries)
+	}
+	if cfg.Cooldown() != 0 {
+		t.Fatalf("env cooldown not applied: %v", cfg.Cooldown())
+	}
+}
+
+func TestEnvRetentionEmptyKeepsYAML(t *testing.T) {
+	t.Setenv("MIRAGE_IOC_TTL_HOURS", "")
+	t.Setenv("MIRAGE_EDL_MAX_ENTRIES", "")
+	t.Setenv("MIRAGE_IP_COOLDOWN_MINUTES", "")
+	cfg, err := Load(writeConfig(t, "feeds:\n  ioc_ttl_hours: 72\nthresholds:\n  ip_cooldown_minutes: 15\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IOCTTL() != 72*time.Hour || cfg.Cooldown() != 15*time.Minute {
+		t.Fatalf("empty env overrode YAML: %v %v", cfg.IOCTTL(), cfg.Cooldown())
+	}
+}
+
+func TestEnvRetentionInvalidRejected(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"MIRAGE_IOC_TTL_HOURS", "0"},
+		{"MIRAGE_IOC_TTL_HOURS", "soon"},
+		{"MIRAGE_EDL_MAX_ENTRIES", "0"},
+		{"MIRAGE_IP_COOLDOWN_MINUTES", "-1"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			if _, err := Load(writeConfig(t, "")); err == nil {
+				t.Fatalf("expected %s=%q to be rejected", tc.key, tc.value)
+			}
+		})
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, "thresholds:\n  ip_cooldown_minutes: 30\n"))
 	if err != nil {

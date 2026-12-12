@@ -517,6 +517,10 @@ unioned. Run `make init && make recreate` after editing either source.
 | `MIRAGE_SESSION_SALT` | generated | Actor-key salt (preserved across `make init`) |
 | `MIRAGE_TRUST_PROXY_CIDRS` | empty | Only these peers may supply `X-Forwarded-For`; rendered + unioned at runtime |
 | `MIRAGE_WORLDS` | `4` | Number of worlds baked by `make bake` |
+| `MIRAGE_IOC_TTL_HOURS` | empty | EDL/API/STIX retention after last seen (empty = YAML, default 24; 1–8760) |
+| `MIRAGE_SESSION_TTL_SECONDS` | empty | Edge tier/seed/IP-floor memory after idle (empty = YAML, default 3600) |
+| `MIRAGE_EDL_MAX_ENTRIES` | empty | EDL size cap (empty = YAML, default 10000) |
+| `MIRAGE_IP_COOLDOWN_MINUTES` | empty | Per-IP webhook cooldown; not tier retention |
 | `WORLD_DOMAIN` | empty | Zone for baked worlds (empty = reserved `.mirage.invalid`); set a domain you own |
 | `WORLD_ORGANIZATION` | empty | Brand in decoy pages/hostnames (empty = fictional); quote values with spaces |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | Opt-in per-seed route leaf randomization; requires re-bake |
@@ -533,8 +537,11 @@ Copied from `configs/miragegate.example.yaml` on first `make init`.
 
 `.env` deployment overrides win where set: `BASE_PATH`, `EXIT_URL`,
 `HOST_GUARD`/`ALLOWED_HOSTS` and the CIDR lists are applied by the renderer
-(and again at runtime); empty values keep the YAML. Tier thresholds and other
-advanced knobs are YAML-only.
+(and again at runtime); empty values keep the YAML. `MIRAGE_IOC_TTL_HOURS`,
+`MIRAGE_EDL_MAX_ENTRIES` and `MIRAGE_IP_COOLDOWN_MINUTES` override the
+corresponding `feeds`/`thresholds` fields in the engine;
+`MIRAGE_SESSION_TTL_SECONDS` is rendered into the edge JSON. Other advanced
+thresholds are YAML-only.
 
 | Section | Knobs |
 | :--- | :--- |
@@ -594,7 +601,21 @@ docker run --rm -v miragegate_ocsf_logs:/data:ro -v "$PWD":/backup \
 
 Defaults are configurable in `configs/miragegate.example.yaml` and
 `configs/vector.yaml`; the edge session TTL is rendered into
-`configs/edge-config.json`.
+`configs/edge-config.json`. The retention knobs can also be set from `.env`
+(non-empty values win): `MIRAGE_IOC_TTL_HOURS`,
+`MIRAGE_SESSION_TTL_SECONDS`, `MIRAGE_EDL_MAX_ENTRIES` and
+`MIRAGE_IP_COOLDOWN_MINUTES`.
+
+**Why 24 h?** There is one IOC row per source IP on an internet-facing decoy.
+Unbounded retention grows SQLite and the EDL feed and keeps source IPs
+(personal data in many jurisdictions) longer than needed. 24 h covers a day of
+triage and SIEM ingestion, then lets NAT/CGNAT peers and recycled cloud
+addresses decay instead of staying blocked forever; `feeds.ioc_ttl_hours`
+accepts 1–8760 (one year). The 1 h session TTL is separate and shorter on
+purpose: it is volatile edge memory (tier, seed, IP floor), not the archive. If
+a returning actor must keep its tier, raise both
+`MIRAGE_SESSION_TTL_SECONDS` and `MIRAGE_IOC_TTL_HOURS`; for durable blocking,
+enforce the EDL in your WAF/firewall.
 
 ---
 
@@ -797,6 +818,7 @@ Test details and current evidence: [TESTING.md](TESTING.md).
 | `error getting credentials` / `Cannot autolaunch D-Bus` | Credential helper (`credsStore`/`credHelpers`) needs a desktop session | The compose wrapper falls back to a neutral helper automatically; repair the keyring/helper to make that permanent |
 | `base_path` reverts to `/` after `make setup` | Only `configs/miragegate.yaml` (or the e2e basepath file) was edited; `.env` `BASE_PATH`/`DEPLOY_MODE` are empty | Set `DEPLOY_MODE=base_path` and `BASE_PATH=/staging` in `.env`, then `make init && make recreate` (or `make setup`) |
 | `MIRAGE_TRUST_PROXY_CIDRS` change has no effect | `edge-config.json` was not re-rendered, or the edge container was not recreated | `make init && make recreate`; the runtime also unions the env value |
+| A T4 IP left the EDL / returned as T0 | IOC row retention (`feeds.ioc_ttl_hours`, 24 h) and the edge session/IP-floor TTL (`session_ttl_seconds`, 1 h) both expired | Raise `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` in `.env` and `make recreate`; enforce long blocks in the WAF (§6) |
 | `make down` lost data | Used `down -v` / `make down-v` | Destructive by design; restore from backup |
 
 ---

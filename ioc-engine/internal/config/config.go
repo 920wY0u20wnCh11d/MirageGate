@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -120,10 +121,41 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("parse config: %w", err)
 	}
 	applyDefaults(&cfg)
+	if err := applyEnvOverrides(&cfg); err != nil {
+		return cfg, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
+}
+
+// applyEnvOverrides lets a deployment tune retention from .env (passed by
+// compose) without editing the read-only YAML. Empty/unset variables keep the
+// YAML value or the built-in default, so existing installs are unchanged.
+func applyEnvOverrides(c *Config) error {
+	if raw, ok := os.LookupEnv("MIRAGE_IOC_TTL_HOURS"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_IOC_TTL_HOURS: %w", err)
+		}
+		c.Feeds.IOCTTLHours = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_EDL_MAX_ENTRIES"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_EDL_MAX_ENTRIES: %w", err)
+		}
+		c.Feeds.EDLMaxEntries = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_IP_COOLDOWN_MINUTES"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_IP_COOLDOWN_MINUTES: %w", err)
+		}
+		c.Thresholds.IPCooldownMinutes = n
+	}
+	return nil
 }
 
 func applyDefaults(c *Config) {
@@ -268,6 +300,9 @@ func (c Config) Validate() error {
 	}
 	if c.Feeds.IOCTTLHours < 1 || c.Feeds.IOCTTLHours > 8760 {
 		return fmt.Errorf("ioc_ttl_hours must be between 1 and 8760")
+	}
+	if c.Thresholds.IPCooldownMinutes < 0 {
+		return fmt.Errorf("ip_cooldown_minutes must be >= 0")
 	}
 	if c.Feeds.EDLMaxEntries < 1 || c.Feeds.EDLMaxEntries > 1000000 {
 		return fmt.Errorf("edl_max_entries must be between 1 and 1000000")

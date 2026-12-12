@@ -491,6 +491,10 @@ make bake && make recreate
 | `MIRAGE_SESSION_SALT` | 產生 | 行為者鍵鹽（跨 `make init` 保留） |
 | `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 僅這些對端可提供 `X-Forwarded-For`；渲染並在執行期取聯集 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的影子世界數量 |
+| `MIRAGE_IOC_TTL_HOURS` | 空 | 最後一次請求後 EDL/API/STIX 的保留時間（空 = YAML，預設 24；1–8760） |
+| `MIRAGE_SESSION_TTL_SECONDS` | 空 | 閒置後邊緣層級/種子/IP 下限的記憶時間（空 = YAML，預設 3600） |
+| `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 條目上限（空 = YAML，預設 10000） |
+| `MIRAGE_IP_COOLDOWN_MINUTES` | 空 | 每 IP webhook 冷卻；不是層級保留 |
 | `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.mirage.invalid`）；請設定你擁有的網域 |
 | `WORLD_ORGANIZATION` | 空 | 誘餌頁面/主機名中的品牌（空 = 虛構）；含空格的值請加引號 |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | 可選的逐種子路由葉名隨機化；需要重新烘焙 |
@@ -506,7 +510,9 @@ make bake && make recreate
 
 `.env` 的部署覆寫在設定時優先：`BASE_PATH`、`EXIT_URL`、
 `HOST_GUARD`/`ALLOWED_HOSTS` 與 CIDR 清單由渲染器套用（執行期再次生效）；
-空值保留 YAML。層級閾值等進階開關僅限 YAML。
+空值保留 YAML。`MIRAGE_IOC_TTL_HOURS`、`MIRAGE_EDL_MAX_ENTRIES` 與
+`MIRAGE_IP_COOLDOWN_MINUTES` 覆寫引擎的對應 `feeds`/`thresholds` 欄位；
+`MIRAGE_SESSION_TTL_SECONDS` 渲染進 edge JSON。其他進階閾值僅限 YAML。
 
 | 區段 | 可調項 |
 | :--- | :--- |
@@ -563,7 +569,19 @@ docker run --rm -v miragegate_ocsf_logs:/data:ro -v "$PWD":/backup \
 | 影子世界 / 憑證 | `worlds/` / `certs/` | 直到 `make clean` / 被替換 |
 
 預設值可在 `configs/miragegate.example.yaml` 與 `configs/vector.yaml` 中設定；
-邊緣工作階段 TTL 會渲染進 `configs/edge-config.json`。
+邊緣工作階段 TTL 會渲染進 `configs/edge-config.json`。保留期相關開關也可在
+`.env` 設定（非空值優先）：`MIRAGE_IOC_TTL_HOURS`、
+`MIRAGE_SESSION_TTL_SECONDS`、`MIRAGE_EDL_MAX_ENTRIES` 與
+`MIRAGE_IP_COOLDOWN_MINUTES`。
+
+**為什麼是 24 小時？** 面對網際網路的誘捕面上，每個來源 IP 只保留一列 IOC。
+無限期保留會持續成長 SQLite 與 EDL 饋送，並讓來源 IP（在許多司法管轄區屬於
+個人資料）留存超過所需。24 小時涵蓋一天的取證與 SIEM 攝取，隨後讓
+NAT/CGNAT 對端與回收的雲端位址自然衰減，而不是被永久封鎖；
+`feeds.ioc_ttl_hours` 接受 1–8760（一年）。1 小時的工作階段 TTL 是另一回事，
+且刻意更短：它是邊緣的易失記憶體（層級、種子、IP 下限），不是歸檔。若希望
+返回的行為者保留層級，請同時調高 `MIRAGE_SESSION_TTL_SECONDS` 與
+`MIRAGE_IOC_TTL_HOURS`；若要長期封鎖，請在 WAF/防火牆側執行 EDL。
 
 ---
 
@@ -756,6 +774,7 @@ SMTP 或任意 HTTP 端點，再把 `webhooks.targets` 指向它。容器化部�
 | `error getting credentials` / `Cannot autolaunch D-Bus` | 憑證輔助程式（`credsStore`/`credHelpers`）需要桌面工作階段 | compose 包裝腳本會自動回退至中性輔助程式；修復鑰匙圈/輔助程式即可永久解決 |
 | `base_path` 在 `make setup` 後變回 `/` | 只改了 `configs/miragegate.yaml`（或 e2e basepath 檔案），`.env` 的 `BASE_PATH`/`DEPLOY_MODE` 為空 | 在 `.env` 設定 `DEPLOY_MODE=base_path` 與 `BASE_PATH=/staging`，然後 `make init && make recreate`（或 `make setup`） |
 | `MIRAGE_TRUST_PROXY_CIDRS` 修改不生效 | 未重新渲染 `edge-config.json`，或 edge 容器未重建 | `make init && make recreate`；執行期也會併入環境值 |
+| T4 IP 離開 EDL / 回來變成 T0 | IOC 列保留期（`feeds.ioc_ttl_hours`，24 小時）與邊緣工作階段/IP 下限 TTL（`session_ttl_seconds`，1 小時）都已過期 | 在 `.env` 調高 `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` 並 `make recreate`；長期封鎖請在 WAF 執行（§6） |
 | `make down` 遺失資料 | 使用了 `down -v` / `make down-v` | 設計上即具破壞性；請從備份還原 |
 
 ---

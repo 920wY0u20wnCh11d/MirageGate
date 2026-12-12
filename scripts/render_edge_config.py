@@ -159,6 +159,20 @@ def apply_env_overrides(cfg: dict) -> None:
     if host_guard:
         cfg["host_guard"] = host_guard
 
+    session_ttl = os.environ.get("MIRAGE_SESSION_TTL_SECONDS", "").strip()
+    if session_ttl:
+        try:
+            ttl = int(session_ttl)
+        except ValueError as exc:
+            raise ValueError(
+                f"MIRAGE_SESSION_TTL_SECONDS must be an integer (got {session_ttl!r})"
+            ) from exc
+        if ttl < 1:
+            raise ValueError("MIRAGE_SESSION_TTL_SECONDS must be >= 1")
+        thresholds = dict(cfg.get("thresholds") or {})
+        thresholds["session_ttl_seconds"] = ttl
+        cfg["thresholds"] = thresholds
+
     hosts = _env_list("MIRAGE_ALLOWED_HOSTS")
     if hosts:
         # Matches the edge: a non-empty ALLOWED_HOSTS replaces the file list.

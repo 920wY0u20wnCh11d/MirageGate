@@ -488,6 +488,10 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | `MIRAGE_SESSION_SALT` | 生成 | 行为者键盐（跨 `make init` 保留） |
 | `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 仅这些对端可提供 `X-Forwarded-For`；渲染并在运行时取并集 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的世界数 |
+| `MIRAGE_IOC_TTL_HOURS` | 空 | 最后一次请求后 EDL/API/STIX 的保留时长（空 = YAML，默认 24；1–8760） |
+| `MIRAGE_SESSION_TTL_SECONDS` | 空 | 空闲后 edge 层级/种子/IP 下限的记忆时长（空 = YAML，默认 3600） |
+| `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 条目上限（空 = YAML，默认 10000） |
+| `MIRAGE_IP_COOLDOWN_MINUTES` | 空 | 每 IP webhook 冷却；不是层级保留 |
 | `WORLD_DOMAIN` | 空 | 烘焙世界的区域（空 = 保留 `.mirage.invalid`）；设置你拥有的域名 |
 | `WORLD_ORGANIZATION` | 空 | 诱捕页面/主机名中的品牌（空 = 虚构）；含空格的值请加引号 |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | 可选的逐种子路由叶名随机化；需要重新烘焙 |
@@ -503,7 +507,9 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 
 `.env` 的部署覆盖在设置时优先：`BASE_PATH`、`EXIT_URL`、
 `HOST_GUARD`/`ALLOWED_HOSTS` 与 CIDR 列表由渲染器应用（运行时再次生效）；
-空值保留 YAML。层级阈值等高级开关仅限 YAML。
+空值保留 YAML。`MIRAGE_IOC_TTL_HOURS`、`MIRAGE_EDL_MAX_ENTRIES` 与
+`MIRAGE_IP_COOLDOWN_MINUTES` 覆盖引擎的对应 `feeds`/`thresholds` 字段；
+`MIRAGE_SESSION_TTL_SECONDS` 渲染进 edge JSON。其他高级阈值仅限 YAML。
 
 | 节 | 可调项 |
 | :--- | :--- |
@@ -560,7 +566,19 @@ docker run --rm -v miragegate_ocsf_logs:/data:ro -v "$PWD":/backup \
 | 世界 / 证书 | `worlds/` / `certs/` | 直到 `make clean` / 被替换 |
 
 默认值可在 `configs/miragegate.example.yaml` 与 `configs/vector.yaml`
-配置；edge 会话 TTL 渲染进 `configs/edge-config.json`。
+配置；edge 会话 TTL 渲染进 `configs/edge-config.json`。保留期相关开关也可在
+`.env` 设置（非空值优先）：`MIRAGE_IOC_TTL_HOURS`、
+`MIRAGE_SESSION_TTL_SECONDS`、`MIRAGE_EDL_MAX_ENTRIES` 与
+`MIRAGE_IP_COOLDOWN_MINUTES`。
+
+**为什么是 24 小时？** 面对互联网的诱捕面上，每个来源 IP 只保留一行 IOC。
+无限期保留会持续增长 SQLite 与 EDL 馈送，并让来源 IP（在许多司法辖区属于
+个人数据）留存超过所需。24 小时覆盖一天的取证与 SIEM 摄取，随后让
+NAT/CGNAT 对端与回收的云地址自然衰减，而不是被永久封锁；
+`feeds.ioc_ttl_hours` 接受 1–8760（一年）。1 小时的会话 TTL 是另一回事，
+且故意更短：它是 edge 的易失内存（层级、种子、IP 下限），不是归档。若希望
+返回的行为者保留层级，请同时调高 `MIRAGE_SESSION_TTL_SECONDS` 与
+`MIRAGE_IOC_TTL_HOURS`；若要长期封锁，请在 WAF/防火墙侧执行 EDL。
 
 ---
 
@@ -751,6 +769,7 @@ SMTP 或任意 HTTP 端点，再把 `webhooks.targets` 指向它。容器化部�
 | `error getting credentials` / `Cannot autolaunch D-Bus` | 凭据助手（`credsStore`/`credHelpers`）需要桌面会话 | compose 包装脚本会自动回退到中性助手；修复钥匙串/助手即可永久解决 |
 | `base_path` 在 `make setup` 后变回 `/` | 只改了 `configs/miragegate.yaml`（或 e2e basepath 文件），`.env` 的 `BASE_PATH`/`DEPLOY_MODE` 为空 | 在 `.env` 设置 `DEPLOY_MODE=base_path` 与 `BASE_PATH=/staging`，然后 `make init && make recreate`（或 `make setup`） |
 | `MIRAGE_TRUST_PROXY_CIDRS` 修改不生效 | 未重新渲染 `edge-config.json`，或 edge 容器未重建 | `make init && make recreate`；运行时也会并入环境值 |
+| T4 IP 离开 EDL / 回来变成 T0 | IOC 行保留期（`feeds.ioc_ttl_hours`，24 小时）与 edge 会话/IP 下限 TTL（`session_ttl_seconds`，1 小时）都已过期 | 在 `.env` 调高 `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` 并 `make recreate`；长期封锁请在 WAF 执行（§6） |
 | `make down` 丢数据 | 用了 `down -v` / `make down-v` | 设计上破坏性；从备份恢复 |
 
 ---

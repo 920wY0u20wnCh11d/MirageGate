@@ -126,11 +126,19 @@ grep -q '^DEPLOY_MODE=' "$ENV_FILE" || set_kv DEPLOY_MODE direct
 grep -q '^BASE_PATH=' "$ENV_FILE" || set_kv BASE_PATH ""
 grep -q '^EXIT_URL=' "$ENV_FILE" || set_kv EXIT_URL ""
 
+# Retention knobs. Empty = keep the YAML/default value, so an upgraded install
+# with tuned feeds/* or thresholds/* is not overridden by a template default.
+for key in MIRAGE_IOC_TTL_HOURS MIRAGE_EDL_MAX_ENTRIES \
+           MIRAGE_IP_COOLDOWN_MINUTES MIRAGE_SESSION_TTL_SECONDS; do
+  grep -q "^$key=" "$ENV_FILE" || set_kv "$key" ""
+done
+
 DEPLOY_MODE_VALUE="${DEPLOY_MODE:-$(env_get DEPLOY_MODE)}"
 BASE_PATH_VALUE="${BASE_PATH:-$(env_get BASE_PATH)}"
 EXIT_URL_VALUE="${EXIT_URL:-$(env_get EXIT_URL)}"
 ALLOWLIST_VALUE="${MIRAGE_ALLOWLIST_CIDRS:-$(env_get MIRAGE_ALLOWLIST_CIDRS)}"
 TRUST_VALUE="${MIRAGE_TRUST_PROXY_CIDRS:-$(env_get MIRAGE_TRUST_PROXY_CIDRS)}"
+SESSION_TTL_VALUE="${MIRAGE_SESSION_TTL_SECONDS:-$(env_get MIRAGE_SESSION_TTL_SECONDS)}"
 
 DEPLOY_MODE_VALUE="${DEPLOY_MODE_VALUE:-direct}"
 case "$DEPLOY_MODE_VALUE" in
@@ -154,6 +162,7 @@ esac
 [ -n "$EXIT_URL_VALUE" ] && export MIRAGE_EXIT_URL="$EXIT_URL_VALUE"
 [ -n "$ALLOWLIST_VALUE" ] && export MIRAGE_ALLOWLIST_CIDRS="$ALLOWLIST_VALUE"
 [ -n "$TRUST_VALUE" ] && export MIRAGE_TRUST_PROXY_CIDRS="$TRUST_VALUE"
+[ -n "$SESSION_TTL_VALUE" ] && export MIRAGE_SESSION_TTL_SECONDS="$SESSION_TTL_VALUE"
 export MIRAGE_HOST_GUARD="$HOST_GUARD_VALUE"
 [ -n "$ALLOWED_HOSTS_VALUE" ] && export MIRAGE_ALLOWED_HOSTS="$ALLOWED_HOSTS_VALUE"
 

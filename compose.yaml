@@ -160,6 +160,10 @@ services:
       WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET}
       CONFIG_PATH: /etc/miragegate/config.yaml
       SQLITE_PATH: /var/lib/miragegate/iocs.db
+      # Retention knobs from .env; empty keeps configs/miragegate.yaml.
+      MIRAGE_IOC_TTL_HOURS: ${MIRAGE_IOC_TTL_HOURS:-}
+      MIRAGE_EDL_MAX_ENTRIES: ${MIRAGE_EDL_MAX_ENTRIES:-}
+      MIRAGE_IP_COOLDOWN_MINUTES: ${MIRAGE_IP_COOLDOWN_MINUTES:-}
       OCSF_PATH: /var/log/miragegate/ocsf-findings.ndjson
       IOC_HEALTH_URL: http://127.0.0.1:9090/healthz
     ports:

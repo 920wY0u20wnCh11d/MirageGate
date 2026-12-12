@@ -7,6 +7,14 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Retention configurable from `.env`**: `MIRAGE_IOC_TTL_HOURS` (EDL, Pull
+  API and STIX retention after last seen, 1–8760), `MIRAGE_SESSION_TTL_SECONDS`
+  (edge tier/seed/IP-floor memory), `MIRAGE_EDL_MAX_ENTRIES` and
+  `MIRAGE_IP_COOLDOWN_MINUTES` override the engine/edge configuration; empty
+  values keep the YAML, and compose passes them to the ioc-engine. Docs
+  explain why the 24 h default exists (bounded SQLite/EDL growth, data
+  minimization, NAT/CGNAT and recycled-IP decay) and how to keep a returning
+  T4 IP in the feed. New Go config and renderer env-override tests.
 - **Notification relay**: `scripts/notify_relay.py` fans the HMAC-signed
   state-transition webhook out to Telegram, Discord, Slack, Microsoft Teams,
   Google Chat, Mattermost, Rocket.Chat, Matrix, Feishu/Lark, DingTalk, WeCom,

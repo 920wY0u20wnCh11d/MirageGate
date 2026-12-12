@@ -75,11 +75,13 @@ class EnvRenderTests(unittest.TestCase):
             "EXIT_URL": "https://www.example.com/",
             "ALLOWED_HOSTS": "www.example.com",
             "MIRAGE_TRUST_PROXY_CIDRS": "10.30.0.10/32",
+            "MIRAGE_SESSION_TTL_SECONDS": "86400",
         })
         self.assertEqual(view["base_path"], "/staging")
         self.assertEqual(view["exit_url"], "https://www.example.com/")
         self.assertEqual(view["allowed_hosts"], ["www.example.com"])
         self.assertEqual(view["trust_proxy_cidrs"], ["10.30.0.10/32"])
+        self.assertEqual(view["thresholds"]["session_ttl_seconds"], 86400)
 
     def test_empty_base_path_keeps_yaml(self) -> None:
         yaml_text = (
