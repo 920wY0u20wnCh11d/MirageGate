@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -102,7 +103,12 @@ func main() {
 	})
 	defer redisClient.Close()
 
-	sender := webhook.NewSender(cfg.WebhookTimeout(), hmacSecret, cfg.Webhooks.AllowPrivateTargets)
+	sender := webhook.NewSenderWithOptions(webhook.Options{
+		Timeout:             cfg.WebhookTimeout(),
+		Secret:              hmacSecret,
+		AllowPrivateTargets: cfg.Webhooks.AllowPrivateTargets,
+		AllowedPrivateHosts: cfg.Webhooks.AllowedPrivateHosts,
+	})
 	service := &consumer.Service{
 		Redis:           redisClient,
 		Store:           st,
@@ -126,7 +132,7 @@ func main() {
 	defer cancel()
 	go service.Run(ctx)
 	go worker.Run(ctx)
-	go expireLoop(ctx, st, cfg.IOCTTL(), logger)
+	go expireLoop(ctx, st, cfg.IOCTTL(), cfg.EvidenceRetention(), cfg.Feeds.EvidenceMaxRows, logger)
 
 	apiServer := &api.Server{
 		Store:   st,
@@ -134,6 +140,22 @@ func main() {
 		Version: version,
 		MaxEDL:  cfg.Feeds.EDLMaxEntries,
 		IOCTTL:  cfg.IOCTTL(),
+		SessionCleaner: func(ctx context.Context, ip, actorKey string) error {
+			keys := []string{"sess:ip:" + ip}
+			if addr, err := netip.ParseAddr(ip); err == nil {
+				addr = addr.Unmap()
+				if addr.Is6() && cfg.IPv6PrefixLen > 0 && cfg.IPv6PrefixLen < 128 {
+					if prefix, err := addr.Prefix(cfg.IPv6PrefixLen); err == nil {
+						keys = append(keys, "sess:ip:"+prefix.Masked().String())
+					}
+				}
+			}
+			if actorKey != "" {
+				keys = append(keys, "sess:"+actorKey)
+			}
+			return redisClient.Del(ctx, keys...).Err()
+		},
+		StreamMetrics: service.Metrics,
 	}
 	srv := &http.Server{
 		Addr:              cfg.API.Listen,
@@ -164,7 +186,7 @@ func main() {
 	logger.Print("stopped")
 }
 
-func expireLoop(ctx context.Context, st *store.Store, ttl time.Duration, logger *log.Logger) {
+func expireLoop(ctx context.Context, st *store.Store, ttl, evidenceRetention time.Duration, evidenceMaxRows int, logger *log.Logger) {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -172,7 +194,7 @@ func expireLoop(ctx context.Context, st *store.Store, ttl time.Duration, logger 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := st.Expire(ctx, ttl); err != nil && ctx.Err() == nil {
+			if err := st.ExpireWithOptions(ctx, ttl, evidenceRetention, evidenceMaxRows); err != nil && ctx.Err() == nil {
 				logger.Printf("expire: %v", err)
 			}
 		}

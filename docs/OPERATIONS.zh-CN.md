@@ -481,22 +481,39 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | `EXIT_URL` | 空 | 人类出口链接目标（空 = YAML，默认 `/`） |
 | `HOST_GUARD` | `enforce` | `enforce` = 只有 `ALLOWED_HOSTS` 能看到诱饵；`disabled` 仅开发 |
 | `ALLOWED_HOSTS` | TLS 主机名 | 逗号分隔的精确诱饵主机名（IDN 用 punycode） |
-| `MGMT_BIND_IP` | `127.0.0.1` | Pull API 绑定地址 |
-| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 生成 | ACL 凭据 |
-| `IOC_API_BEARER_TOKEN` | 生成 | Pull API bearer 令牌 |
+| `MGMT_BIND_IP` / `MGMT_PORT` | `127.0.0.1` / `9090` | Pull API 与 `/metrics` 绑定地址及主机端口 |
+| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 生成 | ACL 凭据（`make render`/`make init` 保留现有强密钥；`make rotate-secrets` 轮换） |
+| `IOC_API_BEARER_TOKEN` | 生成 | Pull API 与 `/metrics` bearer 令牌 |
 | `WEBHOOK_HMAC_SECRET` | 生成 | Webhook 签名密钥 |
+| `MIRAGE_WEBHOOK_TARGETS` | 空 | 逗号分隔的 webhook 目标 URL（空 = YAML） |
+| `MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS` | 空 | 限定范围的私有 `host[:port]` SSRF 例外（如 `notify-relay:9099`；优于 `ALLOW_PRIVATE`） |
+| `MIRAGE_WEBHOOK_ALLOW_PRIVATE` | 空 | 全局私有目标逃生口（`true`/`false`，空 = YAML；仅测试） |
+| `IOC_CLASS_THRESHOLDS` | 空 | 客户端归因阈值的部分 JSON 覆盖 |
 | `MIRAGE_DRY_RUN` | `true` | `true` = 仅评分/观察；无泥沼或 444 |
+| `MIRAGE_T4_POLICY` | 空 | `exploit_only`（默认）或 `volume`（空 = YAML） |
+| `MIRAGE_PIVOT_PREFIXES` | 空 | 触发 T4 `pivot_attempt` 的逗号分隔生产路径前缀（空 = YAML） |
 | `MIRAGE_ALLOWLIST_CIDRS` | loopback/示例 | 渲染进 edge 配置，并在运行时与文件取并集 |
-| `MIRAGE_SESSION_SALT` | 生成 | 行为者键盐（跨 `make init` 保留） |
-| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 仅这些对端可提供 `X-Forwarded-For`；渲染并在运行时取并集 |
+| `MIRAGE_CRAWLER_ALLOWLIST` / `MIRAGE_DISABLE_CRAWLER_ALLOWLIST` | YAML 默认 | 覆盖爬虫 UA 列表（`none` 或 `DISABLE=true` 彻底禁用 UA 绕过） |
+| `MIRAGE_SESSION_SALT` | 生成 | 行为者键盐（跨 `make init`/`make rotate-secrets` 保留） |
+| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 仅这些对端可提供 `X-Forwarded-For` / JA4 头；渲染并在运行时取并集 |
+| `MIRAGE_IPV6_PREFIX_LEN` | 空 | IPv6 IP 下限聚合前缀长度（1–128；空 = YAML，默认 `64`） |
+| `MIRAGE_JA4_HEADER` | 空 | 可信代理传递的 TLS/JA4 指纹头名（如 `X-JA4`；空 = 禁用） |
+| `MIRAGE_TLS_STRICT_SNI` | 空 | `true` 在 `HOST_GUARD=enforce` 时中止 `:8443` 上未知/缺失 SNI 的 TLS 握手 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的世界数 |
 | `MIRAGE_IOC_TTL_HOURS` | 空 | 最后一次请求后 EDL/API/STIX 的保留时长（空 = YAML，默认 24；1–8760） |
-| `MIRAGE_SESSION_TTL_SECONDS` | 空 | 空闲后 edge 层级/种子/IP 下限的记忆时长（空 = YAML，默认 3600；由 `make init` 渲染） |
+| `MIRAGE_SESSION_TTL_SECONDS` | 空 | 空闲后 edge 层级/种子/IP 下限的记忆时长（空 = YAML，默认 3600；运行时读取 + 渲染） |
 | `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 条目上限（空 = YAML，默认 10000） |
 | `MIRAGE_IP_COOLDOWN_MINUTES` | 空 | 每 IP webhook 冷却；不是层级保留 |
+| `MIRAGE_EVIDENCE_RETENTION_DAYS` / `MIRAGE_EVIDENCE_MAX_ROWS` | 空 | `ioc_events` 保留天数（1–3650，默认 30）与行数上限（默认 1000000） |
 | `WORLD_DOMAIN` | 空 | 烘焙世界的区域（空 = 保留 `.mirage.invalid`）；设置你拥有的域名 |
 | `WORLD_ORGANIZATION` | 空 | 诱捕页面/主机名中的品牌（空 = 虚构）；含空格的值请加引号 |
+| `WORLD_THEME` | 空 | 世界主题/外观：`deploy_console`（默认）、`api_gateway`、`ci_runner`、`saas_admin` 或 `auto` |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | 可选的逐种子路由叶名随机化；需要重新烘焙 |
+
+细粒度评分/泥沼微调阈值留在 `configs/miragegate.yaml`，多渠道通知路由留在
+`configs/notify.toml`，Vector 流水线定义留在 `configs/vector.yaml`（SIEM sink
+密钥如 `SPLUNK_HEC_TOKEN`、`ELASTIC_*`、`AZURE_*`、`CHRONICLE_TOKEN` 从
+`.env` 透传）。
 
 可选逐种子路由随机化是**烘焙期**功能：设置
 `WORLD_ROUTE_RANDOMIZATION=true`（或 `configs/world.json` 中的
@@ -537,10 +554,13 @@ YAML 解析器；渲染器用 PyYAML 与 Go 加载器精确一致（其回退在
 
 ## 6. 密钥、TLS 与状态
 
-- `make init` 轮换所有生成的密钥，**会话盐除外**（保留以免重新初始化使
-  行为者层级/种子成为孤儿；删除 `MIRAGE_SESSION_SALT` 可显式轮换）。用
-  `make recreate`（保留卷）或 `make setup`（完全重置）应用。怀疑主机被攻陷
-  后，做完全重置并重新签发密钥。
+- `make init` / `make render` 仅生成缺失/占位密钥并重新渲染
+  `configs/valkey.acl` 与 `configs/edge-config.json`，**不会轮换已有强密钥**，
+  因此日常修改配置不会中断 SIEM 轮询器或 `notify-relay`。需要轮换凭据时显式
+  运行 `make rotate-secrets`（`./scripts/init-secrets.sh --rotate`，除非附加
+  `--rotate-salt` 仍保留 `MIRAGE_SESSION_SALT`），再以 `make recreate`（保留
+  数据卷）或 `make setup`（完全重置）生效。怀疑主机被攻陷后，做完全重置并重新
+  签发密钥。
 - TLS：`make init` 为 `TLS_HOSTNAME` 创建自签证书。在
   `certs/tls.crt|tls.key` 安装真实证书并 `make recreate`；主机名变更时重新
   运行 `make init`。主机密钥保持 0600；卷引导把它复制为 UID 10001 拥有的
@@ -609,11 +629,16 @@ SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 例外；持久化见
 | 端点 | 说明 |
 | :--- | :--- |
 | `GET /healthz` | 管理 API 存活探针（loopback） |
+| `GET /metrics` | Prometheus 指标（层级、客户端分类、事件、webhook 队列、流计数；Bearer 认证） |
 | `GET /api/v1/iocs` | JSON IoC，可过滤 |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
 | `GET /api/v1/iocs/{ip}` | 单个 IoC 及累计证据 |
+| `DELETE /api/v1/iocs/{ip}` | 解封/重置误报 IP（删除 SQLite 状态并清除 Valkey `sess:ip:`/`sess:` 键） |
 | `GET /api/v1/iocs/{ip}/events?limit=100` | 仅追加请求证据，最新优先（`limit` 1–500，默认 100） |
 | `GET /api/v1/feeds/edl.txt` | 活跃 T3/T4 IP，每行一个（上限 `edl_max_entries`） |
+
+日常主机侧排查可使用 [scripts/mgctl.py](../scripts/mgctl.py)（`make status`、
+`make unban IP=203.0.113.7` 或 `python3 scripts/mgctl.py inspect <ip>`）。
 
 `/api/v1/iocs` 查询参数：`min_tier`（T0–T4，默认全部）、`since`
 （RFC3339，默认 24 小时前）、`active`（`true`/`false`，默认 false）、
@@ -724,22 +749,27 @@ make notify-check                                    # 校验配置与 env:/file
 make notify-up                                       # 构建并启动 notify-relay
 ```
 
-然后在 `configs/miragegate.yaml` 指向它，并运行 `make recreate`：
+然后在 `.env`（`MIRAGE_WEBHOOK_TARGETS=http://notify-relay:9099/hook` 与
+`MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS=notify-relay:9099`）或
+`configs/miragegate.yaml` 指向它，并运行 `make recreate`：
 
 ```yaml
 webhooks:
   targets: ["http://notify-relay:9099/hook"]         # 主机模式改用 http://172.30.40.1:9099/hook
-  allow_private_targets: true                        # 必需：中继位于私有网络
+  allowed_private_hosts: ["notify-relay:9099"]       # 仅对该目标放行私有 IP（优于全局 allow_private_targets）
 ```
 
 **主机模式：** 运行 `python3 scripts/notify_relay.py --config configs/notify.toml`
 （可用 `--check` 校验，或 `--test` 向所有启用渠道发送一条示例 T4 告警），
-目标指向 `siem_egress` 主机网关（`http://172.30.40.1:9099/hook`）。
+目标指向 `siem_egress` 主机网关（`http://172.30.40.1:9099/hook`，配合
+`allowed_private_hosts: ["172.30.40.1:9099"]`）。
 
 请在 `configs/notify.toml` 中设置 `secret = "env:WEBHOOK_HMAC_SECRET"` 以验
-证 `X-MirageGate-Signature-256`。容器模式下 `compose.notify.yaml` 仅逐项传
-递渠道凭据，不会传入 Pull API Bearer Token 或 Valkey 密码。仅在
-`webhooks.targets` 只列出你受信任的本地中继时才开启 `allow_private_targets: true`。
+证 `X-MirageGate-Signature-256`。Webhook 载荷与中继消息现在会随置信度一并
+附带 `client_class` 与 `class_confidence`。容器模式下 `compose.notify.yaml`
+仅逐项传递渠道凭据，不会传入 Pull API Bearer Token 或 Valkey 密码。优先使用
+`allowed_private_hosts` 而非全局 `allow_private_targets: true`，以保持对其
+他目标的拨号期 SSRF 防护。
 
 ---
 
@@ -756,7 +786,11 @@ webhooks:
   （`spec_version 2.1`、族正确的 `ipv4-addr`/`ipv6-addr` 模式、毫秒时间戳）；
   过期 IOC 被排除而非重新激活。
 - 封锁与路由分离：拉取 EDL 或消费 T3/T4 webhook 并调用你的 WAF/防火墙 API。
-  MirageGate 仅在自己的 edge 丢弃（T4）。
+  MirageGate 仅在自己的 edge 丢弃（T4）。如需开箱即用的下游同步，可配置
+  [configs/waf-sync.example.toml](../configs/waf-sync.example.toml) 并运行
+  [scripts/waf_sync.py](../scripts/waf_sync.py)（`--check`、`--once --dry-run`），
+  把过滤后的活跃 IP 同步到 Cloudflare IP 列表、CrowdSec LAPI、主机
+  `nftables` 集合、原子 Nginx `deny`/CSV/纯文本文件或 SOAR webhook。
 
 ---
 
@@ -766,7 +800,9 @@ webhooks:
 | :--- | :--- |
 | `make setup` | 全新安装：init + bake + up + info（重置卷） |
 | `make info` | 有效 URL、DNS 步骤、试跑状态与指纹警告 |
-| `make init` | 生成/轮换密钥、ACL、edge JSON 与 TLS 证书 |
+| `make init` / `make render` | 初始化缺失密钥并渲染 ACL、edge JSON 与 TLS 证书（保留现有强密钥） |
+| `make rotate-secrets` | 显式轮换 Valkey、API 与 webhook HMAC 密钥（随后 `make recreate`） |
+| `make status` / `make unban IP=<ip>` | 查看实时 IoC/指标摘要 / 从 SQLite + Valkey 移除误报 IP |
 | `make pull` | 预拉取所有固定的公共镜像（无需登录仓库） |
 | `make build` | 逐个构建 `edge` 与 `ioc-engine`（低内存安全） |
 | `make recreate` | 应用新密钥/配置，保留数据卷 |

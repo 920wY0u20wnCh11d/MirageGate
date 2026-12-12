@@ -35,14 +35,15 @@ the suites CI runs; evidence from the reference host is at the bottom.
   retention/capping, webhook queue lifecycle, dedup windows.
 - Sanitization: ANSI/control/bidi stripping, HTML escaping, rune-safe
   truncation, strict IP/tier validation.
-- API: auth (constant-time), EDL, STIX (stable IDs, ms timestamps, IPv6
+- API: auth (constant-time), Prometheus `/metrics`, `DELETE /api/v1/iocs/{ip}`
+  unban + Valkey session cleanup, EDL, STIX (stable IDs, ms timestamps, IPv6
   patterns, expired exclusion), IoC detail/events.
 - Consumer: evidence accumulation, monotonic tier, webhook planning.
 - OCSF: required fields, stable finding UIDs, per-tier confidence, observables,
   rotation, bounded dedup map.
 - Webhooks: HMAC signing/verification, redirect refusal, dial-time SSRF
-  checks (incl. DNS resolving to loopback), retries/backoff/dead-letter,
-  `max_retries: 0`.
+  checks (incl. DNS resolving to loopback and scoped `allowed_private_hosts`),
+  retries/backoff/dead-letter, `max_retries: 0`.
 - Config: defaults, validation, retry/`base_path` edge cases, host-guard
   modes, allowed-hostname normalization/rejection, and `.env` retention
   overrides (`MIRAGE_IOC_TTL_HOURS`, `MIRAGE_EDL_MAX_ENTRIES`,
@@ -82,7 +83,12 @@ the suites CI runs; evidence from the reference host is at the bottom.
   digest-pinned image discovery, headless credential-helper fallback, and
   rendered HTML template placeholder/safety invariants.
 - Docs parity (`test_docs_parity.py`): heading, table and code-fence structural
-  mirroring across English, Simplified Chinese and Traditional Chinese docs.
+  mirroring, relative links, switchers and localized links across English,
+  Simplified Chinese and Traditional Chinese docs.
+- Operator CLI & WAF sync (`test_mgctl.py`, `test_waf_sync.py`): status/edl/
+  unban CLI against local HTTP mocks; Cloudflare, CrowdSec, nftables, atomic
+  file and webhook sync with confidence/client-class filtering and redirect
+  refusal.
 
 ### Lua
 
@@ -147,7 +153,7 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | Fingerprint probe | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, `h2` on TLS |
 
 The host-guard checks and subsequent test suites were added after the
-reference run above: a fresh `make test-python` runs 131 tests (covering the
+reference run above: a fresh `make test-python` runs 140 tests (covering the
 notification relay, env-driven config, image pulls, OpenUI templates and docs
 parity), and `make e2e` / `make e2e-base-path` report 30 and 18 checks
 respectively.

@@ -14,5 +14,6 @@ bin/
 dist/
 tmp/
 
-# Operator-owned notification relay config (contains chat credentials).
+# Operator-owned notification relay and WAF sync configs (may contain credentials).
 configs/notify.toml
+configs/waf-sync.toml

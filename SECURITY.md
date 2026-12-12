@@ -86,11 +86,13 @@ credentials from `.env` (never the Pull API bearer token or Valkey passwords).
 
 ## 4. Secrets and TLS
 
-- `make init` generates 48-hex-character secrets and atomically rewrites
-  `.env`, `configs/valkey.acl`, `configs/edge-config.json`, and
-  `certs/tls.{crt,key}`. The session salt is preserved across re-init so
-  actor state is not orphaned; delete the `MIRAGE_SESSION_SALT` line to
-  rotate it explicitly (e.g. after a suspected compromise).
+- `make init` / `make render` initializes missing/placeholder 48-hex secrets
+  and atomically rewrites `.env`, `configs/valkey.acl`,
+  `configs/edge-config.json`, and `certs/tls.{crt,key}` **without rotating
+  existing strong secrets**. Use `make rotate-secrets`
+  (`./scripts/init-secrets.sh --rotate`) to rotate Valkey, API and HMAC
+  secrets explicitly (the session salt stays preserved unless `--rotate-salt`
+  is passed or `MIRAGE_SESSION_SALT` is deleted).
 - `.env` and `configs/valkey.acl` are 0600 on the host.
 - The ACL and TLS key are copied by `init-volumes` into named volumes with
   ownership/modes 999:999 0440 and 10001:10001 0400 respectively. The host key
@@ -108,8 +110,10 @@ credentials from `.env` (never the Pull API bearer token or Valkey passwords).
 
 - Default user disabled; every client authenticates.
 - `edge_user`: only `sess:*` / `ioc:events` keys, `get/set/incr/expire/xadd`.
-- `ioc_user`: only `ioc:events`, consumer-group commands (including
-  `xautoclaim`/`xclaim`/`xpending`, used for pending-entry recovery).
+- `ioc_user`: `ioc:events` consumer-group commands (including
+  `xautoclaim`/`xclaim`/`xpending`, used for pending-entry recovery), plus
+  explicit `+del` on `~sess:*` strictly for authenticated operator unban
+  (`DELETE /api/v1/iocs/{ip}`; no read/write/config).
 - `health_user`: `PING` plus read-only `INFO` for eviction/memory monitoring.
 - `FLUSHALL`, `FLUSHDB`, `DEBUG`, `MODULE`, `EVAL`,
   `SCRIPT`, `CONFIG`, `SHUTDOWN`, `SLAVEOF`/`REPLICAOF` are
@@ -131,8 +135,8 @@ the API). At load time:
 - scheme must be `http`/`https`;
 - no userinfo in the URL;
 - literal private/loopback/link-local/metadata addresses are rejected unless
-  `allow_private_targets` is explicitly enabled (for E2E mock receivers or a
-  trusted local notification relay).
+  matched by `allowed_private_hosts` (scoped `host[:port]` exception for a
+  trusted local relay) or `allow_private_targets` (global test escape hatch).
 
 At dial time a custom `net.Dialer` `Control` hook re-parses the resolved
 IP and rejects loopback, RFC1918/ULA, link-local, CGNAT, metadata, multicast,
@@ -149,11 +153,12 @@ path or the API.
 
 The E2E suite uses a test-only config with `allow_private_targets: true`
 and a local mock receiver. Production configuration ships with empty targets.
-If you enable `allow_private_targets: true` to reach the local notification
-relay (`http://notify-relay:9099/hook` or `http://172.30.40.1:9099/hook`),
-keep `webhooks.targets` restricted to that trusted relay (the YAML remains
-read-only inside the container), set `secret = "env:WEBHOOK_HMAC_SECRET"` in
-`configs/notify.toml` to verify signatures, and rely on the relay's own
+To reach the local notification relay (`http://notify-relay:9099/hook` or
+`http://172.30.40.1:9099/hook`), prefer `allowed_private_hosts`
+(`MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS=notify-relay:9099`) over global
+`allow_private_targets: true` so dial-time SSRF protection stays active for
+all other targets. Set `secret = "env:WEBHOOK_HMAC_SECRET"` in
+`configs/notify.toml` to verify signatures; the relay also enforces its own
 outbound hardening (no proxy, no redirects, control-character stripping and
 per-channel escaping).
 

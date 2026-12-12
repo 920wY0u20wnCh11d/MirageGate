@@ -219,3 +219,33 @@ func TestMaxRetriesDefaultAndExplicitZero(t *testing.T) {
 		t.Fatal("expected out-of-range max_retries to be rejected")
 	}
 }
+
+func TestScopedAllowedPrivateHostsAndNewEnvOverrides(t *testing.T) {
+	t.Setenv("MIRAGE_WEBHOOK_TARGETS", "http://127.0.0.1:9099/hook")
+	t.Setenv("MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS", "127.0.0.1:9099")
+	t.Setenv("MIRAGE_EVIDENCE_RETENTION_DAYS", "14")
+	t.Setenv("MIRAGE_EVIDENCE_MAX_ROWS", "25000")
+	t.Setenv("MIRAGE_T4_POLICY", "volume")
+	t.Setenv("MIRAGE_PIVOT_PREFIXES", "/admin,/internal-api")
+	t.Setenv("MIRAGE_IPV6_PREFIX_LEN", "48")
+
+	cfg, err := Load(writeConfig(t, "webhooks:\n  timeout_seconds: 5\n"))
+	if err != nil {
+		t.Fatalf("expected scoped allowed_private_hosts to pass validation: %v", err)
+	}
+	if len(cfg.Webhooks.Targets) != 1 || cfg.Webhooks.Targets[0] != "http://127.0.0.1:9099/hook" {
+		t.Fatalf("unexpected targets: %#v", cfg.Webhooks.Targets)
+	}
+	if cfg.Feeds.EvidenceRetentionDays != 14 || cfg.Feeds.EvidenceMaxRows != 25000 {
+		t.Fatalf("unexpected evidence retention: %+v", cfg.Feeds)
+	}
+	if cfg.T4Policy != "volume" || len(cfg.PivotPrefixes) != 2 || cfg.IPv6PrefixLen != 48 {
+		t.Fatalf("unexpected policy overrides: t4=%s pivots=%v v6=%d", cfg.T4Policy, cfg.PivotPrefixes, cfg.IPv6PrefixLen)
+	}
+
+	// Private target NOT in allowed_private_hosts must still be rejected.
+	t.Setenv("MIRAGE_WEBHOOK_TARGETS", "http://127.0.0.1:8888/hook")
+	if _, err := Load(writeConfig(t, "webhooks:\n  timeout_seconds: 5\n")); err == nil {
+		t.Fatal("expected non-allowlisted private target port to be rejected")
+	}
+}

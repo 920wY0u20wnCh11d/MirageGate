@@ -24,6 +24,8 @@ services:
       # World defaults from .env (configs/world.json still wins when set).
       WORLD_DOMAIN: ${WORLD_DOMAIN:-}
       WORLD_ORGANIZATION: ${WORLD_ORGANIZATION:-}
+      WORLD_THEME: ${WORLD_THEME:-}
+      WORLD_ROUTE_RANDOMIZATION: ${WORLD_ROUTE_RANDOMIZATION:-}
     volumes:
       - ./worlds:/out/worlds:rw
       - ./configs/world.json:/etc/miragegate/world.json:ro
@@ -58,6 +60,8 @@ services:
       # World defaults from .env (configs/world.json still wins when set).
       WORLD_DOMAIN: ${WORLD_DOMAIN:-}
       WORLD_ORGANIZATION: ${WORLD_ORGANIZATION:-}
+      WORLD_THEME: ${WORLD_THEME:-}
+      WORLD_ROUTE_RANDOMIZATION: ${WORLD_ROUTE_RANDOMIZATION:-}
     volumes:
       - ./worlds:/out/worlds:rw
       - ./models:/models:ro

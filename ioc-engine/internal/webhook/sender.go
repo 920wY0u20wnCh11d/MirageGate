@@ -42,22 +42,67 @@ type Payload struct {
 	Confidence        int    `json:"confidence"`
 	ConfidenceBand    string `json:"confidence_band,omitempty"`
 	RequestConfidence int    `json:"request_confidence,omitempty"`
-	Timestamp         int64  `json:"timestamp"`
+	// Behavioral client-class attribution (agent_like / scanner_like / unknown).
+	ClientClass     string `json:"client_class,omitempty"`
+	ClassConfidence int    `json:"class_confidence,omitempty"`
+	Timestamp       int64  `json:"timestamp"`
 }
 
 type Options struct {
 	Timeout             time.Duration
 	Secret              string
 	AllowPrivateTargets bool
+	// AllowedPrivateHosts permits private IPs ONLY for these exact host[:port]
+	// targets (e.g. "notify-relay:9099"), keeping SSRF checks active for all
+	// other destinations.
+	AllowedPrivateHosts []string
 	// Control injects a dial-time address check for tests. Nil uses the
 	// production SSRF policy.
 	Control func(network, address string) error
 }
 
 type Sender struct {
-	client       *http.Client
-	secret       string
-	allowPrivate bool
+	client         *http.Client
+	secret         string
+	allowPrivate   bool
+	allowedPrivate map[string]struct{}
+}
+
+func normalizeAllowedPrivate(list []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(list))
+	for _, raw := range list {
+		norm := strings.ToLower(strings.TrimSpace(raw))
+		if norm == "" {
+			continue
+		}
+		if h, p, err := net.SplitHostPort(norm); err == nil {
+			h = strings.TrimSuffix(h, ".")
+			out[net.JoinHostPort(h, p)] = struct{}{}
+		} else {
+			norm = strings.TrimSuffix(strings.Trim(norm, "[]"), ".")
+			out[norm] = struct{}{}
+		}
+	}
+	return out
+}
+
+func (s *Sender) isAllowedPrivateHostPort(host, port string) bool {
+	if s.allowPrivate {
+		return true
+	}
+	if len(s.allowedPrivate) == 0 {
+		return false
+	}
+	h := strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if _, ok := s.allowedPrivate[h]; ok {
+		return true
+	}
+	if port != "" {
+		if _, ok := s.allowedPrivate[net.JoinHostPort(h, port)]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func NewSender(timeout time.Duration, secret string, allowPrivate bool) *Sender {
@@ -68,6 +113,7 @@ func NewSenderWithOptions(opts Options) *Sender {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Second
 	}
+	allowedSet := normalizeAllowedPrivate(opts.AllowedPrivateHosts)
 	control := opts.Control
 	if control == nil {
 		if opts.AllowPrivateTargets {
@@ -78,33 +124,47 @@ func NewSenderWithOptions(opts Options) *Sender {
 			}
 		}
 	}
-	dialer := &net.Dialer{
+	strictDialer := &net.Dialer{
 		Timeout:   opts.Timeout,
 		KeepAlive: 30 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
 			return control("tcp", address)
 		},
 	}
+	privateDialer := &net.Dialer{
+		Timeout:   opts.Timeout,
+		KeepAlive: 30 * time.Second,
+	}
+	s := &Sender{
+		allowPrivate:   opts.AllowPrivateTargets,
+		allowedPrivate: allowedSet,
+		secret:         opts.Secret,
+	}
 	transport := &http.Transport{
-		Proxy:                 nil, // never honour HTTP_PROXY for SSRF-sensitive calls
-		DialContext:           dialer.DialContext,
+		Proxy: nil, // never honour HTTP_PROXY for SSRF-sensitive calls
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if !opts.AllowPrivateTargets && len(allowedSet) > 0 {
+				host, port, err := net.SplitHostPort(addr)
+				if err == nil && s.isAllowedPrivateHostPort(host, port) {
+					return privateDialer.DialContext(ctx, network, addr)
+				}
+			}
+			return strictDialer.DialContext(ctx, network, addr)
+		},
 		TLSHandshakeTimeout:   opts.Timeout,
 		ResponseHeaderTimeout: opts.Timeout,
 		IdleConnTimeout:       30 * time.Second,
 		MaxIdleConns:          4,
 		ForceAttemptHTTP2:     true,
 	}
-	return &Sender{
-		allowPrivate: opts.AllowPrivateTargets,
-		client: &http.Client{
-			Timeout:   opts.Timeout,
-			Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return errors.New("webhook redirects are not allowed")
-			},
+	s.client = &http.Client{
+		Timeout:   opts.Timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("webhook redirects are not allowed")
 		},
-		secret: opts.Secret,
 	}
+	return s
 }
 
 func checkDialAddress(address string) error {
@@ -177,7 +237,15 @@ func (s *Sender) Send(ctx context.Context, target string, body []byte) error {
 	if u.Host == "" || u.User != nil {
 		return errors.New("webhook target must have a host and no userinfo")
 	}
-	if !s.allowPrivate {
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	if !s.isAllowedPrivateHostPort(u.Hostname(), port) {
 		if addr, err := netip.ParseAddr(u.Hostname()); err == nil && denyIP(addr) {
 			return errors.New("webhook target is a blocked address")
 		}

@@ -146,8 +146,12 @@ T2/T3 需要**先前已持久化的層級**，因此階梯每個請求至多前�
   `t4_policy: volume` 路徑使用先前層級 T3 `AND turns >= 16`。
 
 `turns` 是行為者的請求計數。只要行為者持續活躍，層級與鎖定種子絕不降級：
-狀態 TTL（3600 秒）隨每個請求滑動，且以 `sess:ip:<ip>` 持久化的 IP 層級
-下限可在 cookie/UA 重置與 edge 重啟後存活。靜默一小時即令工作階段過期。
+狀態 TTL（3600 秒，可透過 `MIRAGE_SESSION_TTL_SECONDS` 設定）隨每個請求滑動，
+且以 `sess:ip:<key>` 持久化的 IP 層級下限（IPv4 為精確位址，IPv6 預設依
+`ipv6_prefix_len` 聚合為 `/64` 前綴，防止 `/64` 輪換繞過）可在 cookie/UA 重置
+與 edge 重啟後存活。設定 `ja4_header` 且直連對端在 `trust_proxy_cidrs` 內
+時，清理後的 JA4 指紋會納入行為者身分並寫入串流遙測。靜默一小時即令工作階段
+過期。
 
 通用 cachebuster 參數（`_`、`check`）在良性瀏覽器流量中隨處可見；它們僅在
 誘餌路徑上計為陷阱探測，絕不在任意 URI 上計分。T0 登入頁僅供展示（沒有可提交
@@ -169,9 +173,11 @@ T2/T3 需要**先前已持久化的層級**，因此階梯每個請求至多前�
 | `/config/appsettings.json` | 404 JSON | 403 通用 | 403 通用 | 200 合成設定 | 丟棄 |
 
 T2 回應主體依固定欄位順序從鎖定帳本組裝，因此重複探測會逐位元組一致（由 E2E
-驗證）。死路措辭、泥沼註解與試跑 T4 原因會**依鎖定種子**而異——在世界內部是
-確定的，世界之間則不同——因此沒有任何單一回應主體會成為全域指紋。此處刻意不
-公開精確的回應主體。
+驗證）。在 T3，向驗證端點提供 Bearer 權杖或 `?token=` 會回傳確定性的狀態化
+驗證錯誤（對本世界合成 JWT 回傳 `token_expired_in_grace_window`，其他權杖回傳
+`signature_verification_failed`），同時不影響 T2 一致性。死路措辭、泥沼註解
+與試跑 T4 原因會**依鎖定種子**而異——在世界內部是確定的，世界之間則不同——因
+此沒有任何單一回應主體會成為全域指紋。此處刻意不公開精確的回應主體。
 
 ### 主機名守衛（隱藏頁面）
 
@@ -187,6 +193,9 @@ T2 回應主體依固定欄位順序從鎖定帳本組裝，因此重複探測�
 - `HOST_GUARD=enforce` 為預設；`HOST_GUARD=disabled` 僅供開發，啟動時告警。
   enforce 且清單為空時 fail-closed（所有請求得到 `ok`）並記錄錯誤。
 - 未知主機命中只計入內部 `/metrics` 的 `host_guard_hits`，絕不進入 IOC 流。
+  當 `MIRAGE_TLS_STRICT_SNI=true`（`tls_strict_sni: true`）且
+  `HOST_GUARD=enforce` 時，`ssl_certificate_by_lua_block` 還會在出示誘捕憑證
+  SAN 之前中止 `:8443` 上缺失或未列入的 SNI 交握（`tls_sni_rejects`）。
 - 這是隱蔽而非認證：已知道主機名的客戶端仍可送出該 `Host`。它能擋住僅按 IP
   的掃描與隨機 vhost 枚舉，但擋不住憑證透明日誌或 DNS 發現。
 
@@ -398,12 +407,13 @@ OCSF/webhook 時依事件計算。分段：`< 35` low、`< 70` medium，其餘 h
 | `archive` | 備份/封存路徑懲罰 | 少見 | 占主導 |
 
 標籤持久化在 IoC 列（`client_class`、`class_confidence`、`class_factors`、
-`class_method`），並在每個事件上重算。它是歸因而非存取控制，且從不使用
-User-Agent（極易偽造）。所有可調項位於 `clientclass.Thresholds`；
-`IOC_CLASS_THRESHOLDS` 接受部分 JSON 覆寫（省略欄位保留預設值），因此部署
-無需重新建置即可調整視窗、權重與門檻。預設值基於同一邊緣的兩次記錄執行
-校準——一次大規模掃描器（904 個事件）與一次自主滲透代理（246 個事件，其首個
-憑證 POST 即觸發 T4 圍堵）——兩者都保留為回歸夾具。
+`class_method`），在每個事件上重算，並輸出至 OCSF `unmapped` 發現、webhook
+負載、Prometheus `/metrics` 與 `notify_relay.py` 告警。它是歸因而非存取控制，
+且從不使用 User-Agent（極易偽造）。所有可調項位於 `clientclass.Thresholds`；
+`IOC_CLASS_THRESHOLDS`（由 Compose 從 `.env` 透傳）接受部分 JSON 覆寫（省略
+欄位保留預設值），因此部署無需重新建置即可調整視窗、權重與門檻。預設值基於同
+一邊緣的兩次記錄執行校準——一次大規模掃描器（904 個事件）與一次自主滲透代理
+（246 個事件，其首個憑證 POST 即觸發 T4 圍堵）——兩者都保留為回歸夾具。
 
 誠實的局限：只出現一次的行為者保持 `unknown`；模仿任一畫像的用戶端可繞過
 啟發式；秒級時間戳會抹平亞秒結構。

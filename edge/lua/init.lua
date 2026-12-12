@@ -68,7 +68,52 @@ for key, value in pairs(cfg.thresholds or {}) do
     thresholds[key] = num
   end
 end
+local env_session_ttl = tonumber(os.getenv("MIRAGE_SESSION_TTL_SECONDS") or "")
+if env_session_ttl and env_session_ttl >= 1 then
+  thresholds.session_ttl_seconds = math.floor(env_session_ttl)
+end
 cfg.thresholds = thresholds
+
+local env_t4 = (os.getenv("MIRAGE_T4_POLICY") or ""):match("^%s*(.-)%s*$"):lower()
+if env_t4 == "exploit_only" or env_t4 == "volume" then
+  cfg.t4_policy = env_t4
+end
+
+local env_pivots = split_csv(os.getenv("MIRAGE_PIVOT_PREFIXES") or "")
+if #env_pivots > 0 then
+  cfg.pivot_prefixes = env_pivots
+end
+
+local env_ipv6_prefix = tonumber(os.getenv("MIRAGE_IPV6_PREFIX_LEN") or "")
+if env_ipv6_prefix and env_ipv6_prefix >= 1 and env_ipv6_prefix <= 128 then
+  cfg.ipv6_prefix_len = math.floor(env_ipv6_prefix)
+else
+  local cfg_prefix = tonumber(cfg.ipv6_prefix_len)
+  if cfg_prefix and cfg_prefix >= 1 and cfg_prefix <= 128 then
+    cfg.ipv6_prefix_len = math.floor(cfg_prefix)
+  else
+    cfg.ipv6_prefix_len = 64
+  end
+end
+
+local env_ja4 = (os.getenv("MIRAGE_JA4_HEADER") or ""):match("^%s*(.-)%s*$")
+if env_ja4 ~= "" then
+  cfg.ja4_header = env_ja4
+end
+if type(cfg.ja4_header) == "string" and cfg.ja4_header:match("^[A-Za-z0-9_%-]+$") then
+  cfg.ja4_header = cfg.ja4_header:lower()
+else
+  cfg.ja4_header = ""
+end
+
+local env_strict_sni = (os.getenv("MIRAGE_TLS_STRICT_SNI") or ""):match("^%s*(.-)%s*$"):lower()
+if env_strict_sni == "true" or env_strict_sni == "1" or env_strict_sni == "yes" or env_strict_sni == "on" then
+  cfg.tls_strict_sni = true
+elseif env_strict_sni == "false" or env_strict_sni == "0" or env_strict_sni == "no" or env_strict_sni == "off" then
+  cfg.tls_strict_sni = false
+else
+  cfg.tls_strict_sni = cfg.tls_strict_sni == true
+end
 
 -- Environment-advertised allowlists are unioned with the file: operators can
 -- add runtime ranges without losing the rendered deployment policy.
@@ -88,8 +133,22 @@ end
 cfg.allowlist_cidrs = union(cfg.allowlist_cidrs, split_csv(os.getenv("MIRAGE_ALLOWLIST_CIDRS") or ""))
 cfg.trust_proxy_cidrs = union(cfg.trust_proxy_cidrs, split_csv(os.getenv("MIRAGE_TRUST_PROXY_CIDRS") or ""))
 
+local disable_crawler = (os.getenv("MIRAGE_DISABLE_CRAWLER_ALLOWLIST") or ""):match("^%s*(.-)%s*$"):lower()
+local crawler_src = cfg.crawler_allowlist or {}
+if disable_crawler == "true" or disable_crawler == "1" or disable_crawler == "yes" or disable_crawler == "on" then
+  crawler_src = {}
+else
+  local env_crawlers = (os.getenv("MIRAGE_CRAWLER_ALLOWLIST") or ""):match("^%s*(.-)%s*$")
+  if env_crawlers ~= "" then
+    if env_crawlers:lower() == "none" then
+      crawler_src = {}
+    else
+      crawler_src = split_csv(env_crawlers)
+    end
+  end
+end
 local crawler = {}
-for _, ua in ipairs(cfg.crawler_allowlist or {}) do
+for _, ua in ipairs(crawler_src) do
   crawler[#crawler + 1] = tostring(ua):lower()
 end
 cfg.crawler_allowlist = crawler

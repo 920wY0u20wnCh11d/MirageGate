@@ -283,3 +283,55 @@ func TestIOCConfidenceFields(t *testing.T) {
 		t.Fatalf("factors %v sum %d != confidence %d", ioc.ConfidenceFactors, total, ioc.Confidence)
 	}
 }
+
+func TestDeleteIOCAndMetricsEndpoints(t *testing.T) {
+	s, st := newTestServer(t)
+	var cleanedIP, cleanedActor string
+	s.SessionCleaner = func(_ context.Context, ip, actor string) error {
+		cleanedIP = ip
+		cleanedActor = actor
+		return nil
+	}
+	s.StreamMetrics = func() (uint64, uint64) { return 42, 1 }
+
+	// Unauthenticated requests must fail.
+	if rr := do(s.Routes(), http.MethodGet, "/metrics", ""); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("metrics without auth: got %d", rr.Code)
+	}
+	if rr := do(s.Routes(), http.MethodDelete, "/api/v1/iocs/8.8.8.8", ""); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("delete without auth: got %d", rr.Code)
+	}
+
+	// Metrics returns Prometheus exposition format.
+	rr := do(s.Routes(), http.MethodGet, "/metrics", "token")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("metrics status: %d %s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	for _, want := range []string{
+		"miragegate_up 1",
+		`miragegate_iocs_total{tier="T3"} 1`,
+		`miragegate_iocs_by_class{client_class="unknown"}`,
+		"miragegate_stream_events_processed_total 42",
+		"miragegate_stream_events_errors_total 1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics missing %q:\n%s", want, body)
+		}
+	}
+
+	// DELETE /api/v1/iocs/{ip} removes IoC from SQLite and invokes SessionCleaner.
+	del := do(s.Routes(), http.MethodDelete, "/api/v1/iocs/8.8.8.8", "token")
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete status: %d %s", del.Code, del.Body.String())
+	}
+	if cleanedIP != "8.8.8.8" {
+		t.Fatalf("expected SessionCleaner for 8.8.8.8, got ip=%q actor=%q", cleanedIP, cleanedActor)
+	}
+	if _, found, err := st.GetIOC(context.Background(), "8.8.8.8"); err != nil || found {
+		t.Fatalf("expected 8.8.8.8 deleted from store, found=%v err=%v", found, err)
+	}
+	if rr := do(s.Routes(), http.MethodDelete, "/api/v1/iocs/not-an-ip", "token"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid IP delete, got %d", rr.Code)
+	}
+}

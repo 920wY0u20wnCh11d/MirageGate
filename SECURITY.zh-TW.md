@@ -78,10 +78,11 @@ Valkey 密碼。
 
 ## 4. 密鑰與 TLS
 
-- `make init` 產生 48 字元十六進位密鑰，並原子性改寫 `.env`、
-  `configs/valkey.acl`、`configs/edge-config.json` 與 `certs/tls.{crt,key}`。
-  工作階段鹽跨重新初始化保留，使行為者狀態不會變成孤兒；刪除
-  `MIRAGE_SESSION_SALT` 那一行即可明確輪換它（例如懷疑遭入侵後）。
+- `make init` / `make render` 僅初始化缺失或佔位的 48 字元十六進位密鑰，並原子性
+  改寫 `.env`、`configs/valkey.acl`、`configs/edge-config.json` 與
+  `certs/tls.{crt,key}`，**不會輪換既有強密鑰**。需要明確輪換 Valkey、API 與
+  HMAC 密鑰時請執行 `make rotate-secrets`（`./scripts/init-secrets.sh --rotate`；
+  工作階段鹽預設保留，除非附加 `--rotate-salt` 或刪除 `MIRAGE_SESSION_SALT`）。
 - `.env` 與 `configs/valkey.acl` 在主機上為 0600。
 - ACL 與 TLS 密鑰由 `init-volumes` 複製進具名資料卷，擁有者/模式分別為
   999:999 0440 與 10001:10001 0400。主機密鑰無需對容器 UID 可讀。
@@ -97,8 +98,9 @@ Valkey 密碼。
 
 - 預設使用者停用；每個用戶端都需驗證。
 - `edge_user`：僅 `sess:*` / `ioc:events` 鍵，`get/set/incr/expire/xadd`。
-- `ioc_user`：僅 `ioc:events`，消費者群組命令（含用於待處理項目復原的
-  `xautoclaim`/`xclaim`/`xpending`）。
+- `ioc_user`：`ioc:events` 消費者群組命令（含用於待處理項目復原的
+  `xautoclaim`/`xclaim`/`xpending`），以及僅用於已驗證維運解封
+  （`DELETE /api/v1/iocs/{ip}`）的 `~sess:* +del`（無讀寫/設定權限）。
 - `health_user`：`PING` 加上唯讀 `INFO`，用於驅逐/記憶體監控。
 - `FLUSHALL`、`FLUSHDB`、`DEBUG`、`MODULE`、`EVAL`、`SCRIPT`、`CONFIG`、
   `SHUTDOWN`、`SLAVEOF`/`REPLICAOF` 均被重新命名移除；ACL 檔案不支援註解，
@@ -116,8 +118,9 @@ Valkey 密碼。
 
 - scheme 必須為 `http`/`https`；
 - URL 中無 userinfo；
-- 除非明確啟用 `allow_private_targets`（用於 E2E mock 接收器或受信任的本機
-  通知中繼），否則拒絕字面私有/loopback/link-local/中繼資料位址。
+- 除非命中 `allowed_private_hosts`（針對受信任本機中繼的限定 `host[:port]`
+  例外）或全域 `allow_private_targets`（測試逃生口），否則拒絕字面私有/
+  loopback/link-local/中繼資料位址。
 
 撥號期，自訂 `net.Dialer` 的 `Control` 鉤子會重新解析位址，並拒絕 loopback、
 RFC1918/ULA、link-local、CGNAT、中繼資料、多播、未指定、文件與保留範圍。這
@@ -131,12 +134,12 @@ RFC1918/ULA、link-local、CGNAT、中繼資料、多播、未指定、文件與
 失效的接收方絕不阻塞請求路徑或 API。
 
 E2E 套件使用 `allow_private_targets: true` 的僅測試用設定與本機 mock 接收器。
-正式設定出廠時目標為空。若為了對接本機通知中繼
-（`http://notify-relay:9099/hook` 或 `http://172.30.40.1:9099/hook`）而啟用
-`allow_private_targets: true`，請確保 `webhooks.targets` 僅列出該受信任中繼
-（容器內 YAML 仍為唯讀），在 `configs/notify.toml` 中設定
-`secret = "env:WEBHOOK_HMAC_SECRET"` 驗證簽章，並依托中繼自身的出站強化
-（停用代理、拒絕重新導向、去除控制字元與依管道跳脫）。
+正式設定出廠時目標為空。對接本機通知中繼（`http://notify-relay:9099/hook` 或
+`http://172.30.40.1:9099/hook`）時，請優先使用 `allowed_private_hosts`
+（`MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS=notify-relay:9099`）而非全域
+`allow_private_targets: true`，使其他目標繼續受撥號期 SSRF 防護。在
+`configs/notify.toml` 中設定 `secret = "env:WEBHOOK_HMAC_SECRET"` 驗證簽章；
+中繼自身亦執行出站強化（停用代理、拒絕重新導向、去除控制字元與依管道跳脫）。
 
 ---
 

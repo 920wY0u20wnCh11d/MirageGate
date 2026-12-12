@@ -31,7 +31,7 @@ local function emit(premature, payload)
   if not ok then
     ngx.shared.mirage_cache:incr("telemetry_errors", 1, 0, 60)
   end
-  state.save_ip(r, ctx.ip, ctx.tier, ctx.ttl or 3600)
+  state.save_ip(r, ctx.ip_floor_key or ctx.ip, ctx.tier, ctx.ttl or 3600)
   if ctx.tier >= 1 then
     state.save(r, ctx.actor_key, {
       tier = ctx.tier,
@@ -65,6 +65,7 @@ local payload = {
   rotation_hint = ctx.rotation_hint == true,
   own_tier = ctx.own_tier or 0,
   ip_floor_used = ctx.ip_floor_used == true,
+  ja4 = (ctx.ja4 and ctx.ja4 ~= "") and ctx.ja4 or nil,
   status = ngx.status,
   ts = ngx.time(),
   request_id = require("utils.sanitize").clean(ngx.var.request_id, 64),

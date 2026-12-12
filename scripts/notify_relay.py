@@ -168,6 +168,8 @@ class Event:
     session: str
     timestamp: int
     rotation_hint: bool
+    client_class: str = ""
+    class_confidence: int | None = None
 
     @classmethod
     def parse(cls, data: dict[str, Any]) -> "Event":
@@ -196,6 +198,8 @@ class Event:
             session=scrub(data.get("session_id"), 64),
             timestamp=_coerce_int(data.get("timestamp")) or int(time.time()),
             rotation_hint=bool(data.get("rotation_hint")),
+            client_class=scrub(data.get("client_class"), 24),
+            class_confidence=_coerce_int(data.get("class_confidence")),
         )
 
     def transition(self) -> str:
@@ -225,6 +229,9 @@ class Event:
         if self.confidence is not None:
             suffix = f" ({self.band})" if self.band else ""
             out.append(("Confidence", f"{self.confidence}{suffix}"))
+        if self.client_class and self.client_class != "unknown":
+            cls_suffix = f" ({self.class_confidence}%)" if self.class_confidence else ""
+            out.append(("Client class", f"{self.client_class}{cls_suffix}"))
         if self.uri:
             out.append(("URI", self.uri))
         if self.signals:

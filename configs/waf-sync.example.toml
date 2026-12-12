@@ -1,0 +1,59 @@
+# MirageGate downstream WAF / firewall EDL sync configuration.
+# Copy to configs/waf-sync.toml (gitignored) and test with:
+#
+#   python3 scripts/waf_sync.py --config configs/waf-sync.toml --check
+#   python3 scripts/waf_sync.py --config configs/waf-sync.toml --once --dry-run
+#   python3 scripts/waf_sync.py --config configs/waf-sync.toml --interval 60
+
+[source]
+url = "http://127.0.0.1:9090"
+token = "env:IOC_API_BEARER_TOKEN"
+min_tier = "T3"
+min_confidence = 50
+active_only = true
+# Optional: restrict to specific behavioral classes (e.g. ["agent_like"]).
+# Empty / omitted syncs all classes matching min_tier and min_confidence.
+# client_classes = ["agent_like"]
+timeout_seconds = 5
+
+# --- Atomic local file (plain, csv, or nginx_deny) --------------------------
+[[targets]]
+name = "nginx-denylist"
+type = "file"
+path = "/etc/nginx/miragegate-deny.conf"
+format = "nginx_deny"   # plain | csv | nginx_deny
+enabled = true
+
+# --- Cloudflare Account Custom IP List --------------------------------------
+# [[targets]]
+# name = "cloudflare-ip-list"
+# type = "cloudflare"
+# account_id = "env:CF_ACCOUNT_ID"
+# list_id = "env:CF_LIST_ID"
+# api_token = "env:CF_API_TOKEN"
+# comment = "MirageGate deception IoC"
+
+# --- CrowdSec Local API (LAPI) ----------------------------------------------
+# [[targets]]
+# name = "crowdsec-lapi"
+# type = "crowdsec"
+# url = "http://127.0.0.1:8082"
+# api_key = "env:CROWDSEC_BOUNCER_KEY"
+# duration = "24h"
+# scenario = "miragegate/deception"
+
+# --- Host nftables set ------------------------------------------------------
+# [[targets]]
+# name = "host-nft"
+# type = "nftables"
+# family = "inet"
+# table = "filter"
+# set_v4 = "miragegate_block_v4"
+# set_v6 = "miragegate_block_v6"
+
+# --- Generic SOAR / custom WAF webhook --------------------------------------
+# [[targets]]
+# name = "soar-sync"
+# type = "webhook"
+# url = "https://waf-controller.example.com/api/blocklist"
+# headers = { Authorization = "Bearer ${WAF_API_TOKEN}" }

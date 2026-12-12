@@ -151,9 +151,14 @@ step per request — except the documented exploit/pivot jump to T4:
   in T3. The legacy `t4_policy: volume` path uses prior tier T3 `AND turns >= 16`.
 
 `turns` is the actor request count. The tier and locked seed never de-escalate
-while the actor is active: state TTLs (3600 s) slide with each request, and an
-IP-level tier floor, persisted as `sess:ip:<ip>`, survives cookie/UA resets
-and edge restarts. One hour of silence expires the session.
+while the actor is active: state TTLs (3600 s, configurable via
+`MIRAGE_SESSION_TTL_SECONDS`) slide with each request, and an IP-level tier
+floor, persisted as `sess:ip:<key>` (exact IPv4 or masked IPv6 `/64` prefix
+via `ipv6_prefix_len` so `/64` rotation cannot reset the floor), survives
+cookie/UA resets and edge restarts. When `ja4_header` is set and the direct
+peer is in `trust_proxy_cidrs`, the sanitized JA4 fingerprint is folded into
+actor identity and emitted in stream telemetry. One hour of silence expires
+the session.
 
 Generic cachebuster args (`_`, `check`) are ubiquitous in benign browser
 traffic; they only score as trap probes on lure paths, never on arbitrary
@@ -176,10 +181,14 @@ humans are not funneled into a credential POST that would T4 their whole IP.
 | `/config/appsettings.json` | 404 JSON | 403 generic | 403 generic | 200 synthetic config | drop |
 
 T2 bodies are assembled in a fixed field order from the locked ledger, so
-repeated probes are byte-identical (verified by E2E). Dead-end wording, tarpit
-comments and the dry-run T4 reason vary **per locked seed** — deterministic
-inside a world, different across worlds — so no single body is a global
-fingerprint. Exact response bodies are deliberately not published here.
+repeated probes are byte-identical (verified by E2E). At T3, presenting a
+Bearer token or `?token=` to the validation endpoint returns deterministic,
+stateful validation errors (`token_expired_in_grace_window` for the world's
+synthetic JWT, `signature_verification_failed` otherwise) without breaking T2
+consistency. Dead-end wording, tarpit comments and the dry-run T4 reason vary
+**per locked seed** — deterministic inside a world, different across worlds —
+so no single body is a global fingerprint. Exact response bodies are
+deliberately not published here.
 
 ### Host guard (concealment)
 
@@ -199,7 +208,11 @@ decoy hostname:
   escape hatch and logs a warning. With `enforce`, an empty list fails closed
   (every request gets `ok`) and the edge logs an error at startup.
 - Unknown-host hits are counted only on the internal `/metrics`
-  (`host_guard_hits`); they never enter the IOC stream.
+  (`host_guard_hits`); they never enter the IOC stream. When
+  `MIRAGE_TLS_STRICT_SNI=true` (`tls_strict_sni: true`) and `HOST_GUARD=enforce`,
+  `ssl_certificate_by_lua_block` also aborts direct `:8443` TLS handshakes
+  for missing or unlisted SNI (`tls_sni_rejects`) before presenting the decoy
+  certificate SAN.
 - This is concealment, not authentication: a client that knows a configured
   hostname can still send it. It stops IP-only scans and random vhost
   enumeration, not certificate-transparency or DNS discovery.
@@ -434,15 +447,17 @@ scored 0-99 and reported in `class_factors`, which sums to `class_confidence`
 | `archive` | penalty for backup/archive paths | rare | dominant |
 
 The label is persisted on the IoC row (`client_class`, `class_confidence`,
-`class_factors`, `class_method`) and recomputed on every event. It is
-attribution, not access control, and it never uses User-Agent, which is
-trivially forged. Every knob lives in `clientclass.Thresholds`;
-`IOC_CLASS_THRESHOLDS` takes a partial JSON override (omitted fields keep
-their defaults) so a deployment can retune the window, weights and cutoffs
-without a rebuild. Defaults were calibrated on two recorded runs against the
-same edge - a mass scanner (904 events) and an autonomous penetration agent
-(246 events, which tripped T4 containment on its first credential POST) - and
-both are kept as regression fixtures.
+`class_factors`, `class_method`), recomputed on every event, and emitted in
+OCSF `unmapped` findings, webhook payloads, Prometheus `/metrics`, and
+`notify_relay.py` alerts. It is attribution, not access control, and it never
+uses User-Agent, which is trivially forged. Every knob lives in
+`clientclass.Thresholds`; `IOC_CLASS_THRESHOLDS` (passed via Compose from
+`.env`) takes a partial JSON override (omitted fields keep their defaults) so
+a deployment can retune the window, weights and cutoffs without a rebuild.
+Defaults were calibrated on two recorded runs against the same edge - a mass
+scanner (904 events) and an autonomous penetration agent (246 events, which
+tripped T4 containment on its first credential POST) - and both are kept as
+regression fixtures.
 
 Honest limits: an actor seen once stays `unknown`; a client that imitates
 either profile defeats the heuristic; and second-granularity timestamps

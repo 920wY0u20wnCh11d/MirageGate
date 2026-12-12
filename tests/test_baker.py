@@ -409,5 +409,34 @@ class EnvWorldConfigTests(unittest.TestCase):
             self.assertEqual(ledger["organization_alias"], "File Brand")
 
 
+class WorldThemeTests(unittest.TestCase):
+    def test_auto_theme_rotates_and_preserves_safety_invariants(self) -> None:
+        seen_themes = set()
+        for seed in range(1, 5):
+            w = bake.build_world(seed, world_config={"theme": "auto"})
+            bake.validate_world(w)
+            theme = w.get("world_theme") or "deploy_console"
+            seen_themes.add(theme)
+            files = bake.world_files(w)
+            portal = files["index.html"]
+            login = files["login.html"]
+            self.assertIn('href="/">Return to Main Site</a>', portal)
+            self.assertIn('method="post"', login.lower())
+            self.assertIn('action="/legacy-admin/login"', login)
+            self.assertNotIn("<script", portal.lower())
+        self.assertEqual(seen_themes, set(bake.WORLD_THEMES))
+
+    def test_theme_env_and_invalid_rejected(self) -> None:
+        cfg = bake.env_world_config({"WORLD_THEME": "api_gateway"})
+        self.assertEqual(cfg["theme"], "api_gateway")
+        w = bake.build_world(1, world_config=cfg)
+        self.assertEqual(w["world_theme"], "api_gateway")
+        files = bake.world_files(w)
+        self.assertIn("API Gateway Console", files["index.html"])
+        self.assertIn("#4f46e5", files["index.html"])
+        with self.assertRaises(ValueError):
+            bake.env_world_config({"WORLD_THEME": "nonexistent"})
+
+
 if __name__ == "__main__":
     unittest.main()

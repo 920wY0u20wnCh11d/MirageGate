@@ -4,12 +4,16 @@ DOCKER := ./scripts/docker.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help setup info init bake bake-slm up up-e2e recreate down down-v notify-up notify-down notify-logs notify-check logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
+.PHONY: help setup info init render rotate-secrets status unban bake bake-slm up up-e2e recreate down down-v notify-up notify-down notify-logs notify-check logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
 
 help:
 	@echo "make setup            one-command fresh install (init + bake + up + URL)"
 	@echo "make info             print decoy URL and next integration steps"
-	@echo "make init             generate secrets, TLS cert, rendered configs"
+	@echo "make init             initialize missing secrets, TLS cert, rendered configs (preserves strong secrets)"
+	@echo "make render           re-render ACL + edge-config.json from .env/YAML without rotating secrets"
+	@echo "make rotate-secrets   explicitly rotate Valkey, API and webhook HMAC secrets (then run make recreate)"
+	@echo "make status           show live IoC counts, tier/class breakdown and top active actors"
+	@echo "make unban IP=<ip>    remove a false-positive IP from SQLite and Valkey session state"
 	@echo "make pull             pre-pull all pinned public images (no login needed)"
 	@echo "make build            build edge + ioc-engine sequentially (low memory)"
 	@echo "make bake             build and run the deterministic air-gapped baker"
@@ -34,6 +38,19 @@ help:
 
 init:
 	./scripts/init-secrets.sh
+
+render:
+	./scripts/init-secrets.sh
+
+rotate-secrets:
+	./scripts/init-secrets.sh --rotate
+
+status:
+	python3 scripts/mgctl.py status
+
+unban:
+	@test -n "$(IP)" || (echo "usage: make unban IP=203.0.113.7" >&2; exit 2)
+	python3 scripts/mgctl.py unban "$(IP)"
 
 # Pull the pinned public images up front. No registry login is required; the
 # wrapper falls back to a neutral credential config when the desktop helper
@@ -174,7 +191,7 @@ loadtest:
 validate:
 	$(E2E_COMPOSE) config -q
 	$(COMPOSE) -f compose.baker.yaml config -q
-	$(COMPOSE) -f compose.notify.yaml config -q
+	$(COMPOSE) -f compose.yaml -f compose.notify.yaml config -q
 	$(MAKE) test
 
 fmt:

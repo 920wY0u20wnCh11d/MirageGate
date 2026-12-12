@@ -203,6 +203,15 @@ end
 ok(in_pool, "selected seed is a pool member")
 eq(world.select_seed("actor", {}), "seed_00", "empty pool falls back")
 
+-- ---- IPv6 prefix floor key (matches Go netip.Prefix.Masked().String()) ------
+eq(iputils.floor_key("203.0.113.7", 64), "203.0.113.7", "IPv4 floor_key unchanged")
+eq(iputils.floor_key("::ffff:203.0.113.7", 64), "203.0.113.7", "IPv4-mapped IPv6 floor_key normalizes to IPv4")
+eq(iputils.floor_key("2001:db8:abcd:1234::1", 64), "2001:db8:abcd:1234::/64", "IPv6 /64 floor_key")
+eq(iputils.floor_key("2001:db8:abcd:1234:dead:beef:cafe:1", 64), "2001:db8:abcd:1234::/64",
+  "IPv6 address rotation inside /64 maps to same floor_key")
+eq(iputils.floor_key("2001:db8:abcd:1234::1", 48), "2001:db8:abcd::/48", "IPv6 /48 floor_key")
+eq(iputils.floor_key("2001:db8:0000:0000::5", 128), "2001:db8::5", "IPv6 /128 floor_key keeps exact canonical address")
+
 print(string.format("Lua unit tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
   os.exit(1)

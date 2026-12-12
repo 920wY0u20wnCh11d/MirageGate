@@ -7,6 +7,42 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Operational hardening, observability, deception depth & `.env` parity**:
+  - **Safe render vs. explicit secret rotation**: `make render` / `make init`
+    preserve existing strong Valkey/API/HMAC secrets so day-2 config edits do
+    not break SIEM pollers or `notify-relay`; `make rotate-secrets`
+    (`./scripts/init-secrets.sh --rotate`) rotates credentials explicitly.
+  - **`.env` control & Compose wiring**: wired `IOC_CLASS_THRESHOLDS`,
+    `MGMT_PORT`, runtime `MIRAGE_SESSION_TTL_SECONDS` on `edge`, Vector SIEM
+    sink tokens (`SPLUNK_HEC_TOKEN`, `ELASTIC_*`, `AZURE_*`, `CHRONICLE_TOKEN`),
+    and policy overrides (`MIRAGE_T4_POLICY`, `MIRAGE_PIVOT_PREFIXES`,
+    `MIRAGE_CRAWLER_ALLOWLIST` / `MIRAGE_DISABLE_CRAWLER_ALLOWLIST`,
+    `MIRAGE_IPV6_PREFIX_LEN`, `MIRAGE_JA4_HEADER`, `MIRAGE_TLS_STRICT_SNI`,
+    `MIRAGE_WEBHOOK_TARGETS`, `MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS`,
+    `MIRAGE_EVIDENCE_RETENTION_DAYS`, `MIRAGE_EVIDENCE_MAX_ROWS`, `WORLD_THEME`).
+  - **Scoped SSRF private-host allowlist**: `webhooks.allowed_private_hosts`
+    permits private IPs only for exact `host[:port]` entries (e.g.
+    `notify-relay:9099`) while keeping dial-time SSRF blocking active for all
+    other webhook targets.
+  - **Observability & operator unban**: Bearer-authenticated Prometheus
+    `GET /metrics` and `DELETE /api/v1/iocs/{ip}` (deletes SQLite state and
+    clears Valkey `sess:ip:`/`sess:` keys via least-privilege `ioc_user`
+    `+del`), plus `scripts/mgctl.py` (`make status`, `make unban IP=<ip>`).
+  - **`client_class` in OCSF & webhooks**: OCSF `unmapped` blocks, webhook
+    payloads, and `notify_relay.py` alerts now include `client_class` and
+    `class_confidence`.
+  - **Edge deception & attribution depth**: IPv6 `/64` prefix floor
+    aggregation (`ipv6_prefix_len`, matching Go's RFC 5952 canonical prefix),
+    optional trusted-proxy JA4 fingerprint correlation (`ja4_header`),
+    interactive deterministic T3 JWT validation responses, and opt-in direct
+    TLS strict-SNI handshake rejection (`tls_strict_sni`).
+  - **Pluggable world themes**: `WORLD_THEME` / `world.json` `"theme"`
+    supports `deploy_console`, `api_gateway`, `ci_runner`, `saas_admin`, and
+    `auto` (rotates themes across seeds while preserving all safety invariants).
+  - **Downstream WAF/firewall EDL sync**: `scripts/waf_sync.py` +
+    `configs/waf-sync.example.toml` syncs filtered active IoCs to Cloudflare
+    IP Lists, CrowdSec LAPI, host `nftables` sets, atomic Nginx `deny`/CSV/
+    plain files, or a SOAR webhook.
 - **Retention configurable from `.env`**: `MIRAGE_IOC_TTL_HOURS` (EDL, Pull
   API and STIX retention after last seen, 1–8760), `MIRAGE_SESSION_TTL_SECONDS`
   (edge tier/seed/IP-floor memory), `MIRAGE_EDL_MAX_ENTRIES` and

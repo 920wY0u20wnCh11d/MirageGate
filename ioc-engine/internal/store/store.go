@@ -576,6 +576,16 @@ func (s *Store) ActiveIPs(ctx context.Context, limit int) ([]string, error) {
 }
 
 func (s *Store) Expire(ctx context.Context, ttl time.Duration) error {
+	return s.ExpireWithOptions(ctx, ttl, EventRetention, MaxEventRows)
+}
+
+func (s *Store) ExpireWithOptions(ctx context.Context, ttl, eventRetention time.Duration, maxEventRows int) error {
+	if eventRetention <= 0 {
+		eventRetention = EventRetention
+	}
+	if maxEventRows <= 0 {
+		maxEventRows = MaxEventRows
+	}
 	cutoff := time.Now().Add(-ttl).Unix()
 	// Delete, not just deactivate: the documented IOC retention is "ttl after
 	// last seen", and one row per unique source IP must not accumulate forever
@@ -589,17 +599,17 @@ func (s *Store) Expire(ctx context.Context, ttl time.Duration) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM ocsf_dedup WHERE emitted_at < ?", time.Now().Add(-48*time.Hour).Unix()); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM ioc_events WHERE ts < ?", time.Now().Add(-EventRetention).Unix()); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM ioc_events WHERE ts < ?", time.Now().Add(-eventRetention).Unix()); err != nil {
 		return err
 	}
 	var rows int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ioc_events").Scan(&rows); err != nil {
 		return err
 	}
-	if rows > MaxEventRows {
+	if rows > maxEventRows {
 		if _, err := s.db.ExecContext(ctx,
 			"DELETE FROM ioc_events WHERE id IN (SELECT id FROM ioc_events ORDER BY id LIMIT ?)",
-			rows-MaxEventRows); err != nil {
+			rows-maxEventRows); err != nil {
 			return err
 		}
 	}
@@ -610,6 +620,98 @@ func (s *Store) Expire(ctx context.Context, ttl time.Duration) error {
 		return err
 	}
 	return nil
+}
+
+// DeleteIOC removes an IP's IoC row, evidence history, webhook cooldowns and
+// OCSF dedup entries (operator false-positive reset / unban). Returns the
+// stored actor_key (if any) so callers can also clear Valkey session keys.
+func (s *Store) DeleteIOC(ctx context.Context, ip string) (string, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback()
+
+	var actorKey string
+	found := true
+	err = tx.QueryRowContext(ctx, "SELECT actor_key FROM iocs WHERE ip=?", ip).Scan(&actorKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		found = false
+	} else if err != nil {
+		return "", false, err
+	}
+
+	if _, err := tx.ExecContext(ctx, "DELETE FROM iocs WHERE ip=?", ip); err != nil {
+		return "", false, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM ioc_events WHERE ip=?", ip); err != nil {
+		return "", false, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM webhook_events WHERE ip=?", ip); err != nil {
+		return "", false, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM ocsf_dedup WHERE dedupe_key LIKE ?", ip+"|%"); err != nil {
+		return "", false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", false, err
+	}
+	return actorKey, found, nil
+}
+
+type StoreStats struct {
+	IOCsByTier    map[string]int
+	ActiveByTier  map[string]int
+	IOCsByClass   map[string]int
+	EventCount    int
+	WebhookStatus map[string]int
+}
+
+// Stats returns aggregate counts for Prometheus /metrics and operator status.
+func (s *Store) Stats(ctx context.Context) (StoreStats, error) {
+	st := StoreStats{
+		IOCsByTier:    map[string]int{"T0": 0, "T1": 0, "T2": 0, "T3": 0, "T4": 0},
+		ActiveByTier:  map[string]int{"T0": 0, "T1": 0, "T2": 0, "T3": 0, "T4": 0},
+		IOCsByClass:   map[string]int{"agent_like": 0, "scanner_like": 0, "unknown": 0},
+		WebhookStatus: map[string]int{"pending": 0, "sending": 0, "sent": 0, "dead": 0},
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT tier, active, client_class, COUNT(*) FROM iocs GROUP BY tier, active, client_class")
+	if err != nil {
+		return st, err
+	}
+	for rows.Next() {
+		var tier, class string
+		var active, count int
+		if err := rows.Scan(&tier, &active, &class, &count); err != nil {
+			rows.Close()
+			return st, err
+		}
+		st.IOCsByTier[tier] += count
+		if active == 1 {
+			st.ActiveByTier[tier] += count
+		}
+		if class == "" {
+			class = "unknown"
+		}
+		st.IOCsByClass[class] += count
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return st, err
+	}
+	rows.Close()
+
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ioc_events").Scan(&st.EventCount); err != nil {
+		return st, err
+	}
+	q, err := s.QueueDepth(ctx)
+	if err != nil {
+		return st, err
+	}
+	for k, v := range q {
+		st.WebhookStatus[k] = v
+	}
+	return st, nil
 }
 
 func (s *Store) RecordWebhook(ctx context.Context, ip, tier string, at time.Time) error {

@@ -1,13 +1,38 @@
 #!/bin/sh
-# Generate deployment secrets, render the Valkey ACL, render the edge config,
-# and create a self-signed TLS certificate for the decoy 8443 listener.
+# Generate deployment secrets (preserving existing strong secrets unless
+# --rotate is passed), render the Valkey ACL, render the edge config, and
+# create a self-signed TLS certificate for the decoy 8443 listener.
 #
 # Deployment knobs from .env (DEPLOY_MODE, BASE_PATH, EXIT_URL, HOST_GUARD,
-# ALLOWED_HOSTS, MIRAGE_ALLOWLIST_CIDRS, MIRAGE_TRUST_PROXY_CIDRS) are exported
-# before rendering, so make init/setup reproduce the selected deployment mode.
+# ALLOWED_HOSTS, MIRAGE_ALLOWLIST_CIDRS, MIRAGE_TRUST_PROXY_CIDRS,
+# MIRAGE_SESSION_TTL_SECONDS, MIRAGE_T4_POLICY, MIRAGE_PIVOT_PREFIXES,
+# MIRAGE_CRAWLER_ALLOWLIST, MIRAGE_DISABLE_CRAWLER_ALLOWLIST,
+# MIRAGE_IPV6_PREFIX_LEN, MIRAGE_JA4_HEADER, MIRAGE_TLS_STRICT_SNI) are
+# exported before rendering, so make render/init/setup reproduce the selected
+# deployment mode.
 #
-# Rotating secrets requires recreating the stack: "make down && make up".
+# Use `--rotate` (or `make rotate-secrets`) to rotate Valkey/API/HMAC secrets;
+# day-2 config renders (`make render` / `make init`) keep existing strong
+# secrets so SIEM pollers and notify-relay keep working.
 set -eu
+
+ROTATE_SECRETS=0
+ROTATE_SALT=0
+if [ "${MIRAGE_ROTATE_SECRETS:-false}" = "true" ]; then
+  ROTATE_SECRETS=1
+fi
+for arg in "$@"; do
+  case "$arg" in
+    --rotate) ROTATE_SECRETS=1 ;;
+    --rotate-salt) ROTATE_SECRETS=1; ROTATE_SALT=1 ;;
+    -h|--help)
+      echo "usage: $0 [--rotate] [--rotate-salt]" >&2
+      exit 0 ;;
+    *)
+      echo "ERROR: unknown argument '$arg' (expected --rotate or --rotate-salt)" >&2
+      exit 2 ;;
+  esac
+done
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
@@ -39,25 +64,35 @@ set_kv() {
   fi
 }
 
-EDGE_PASS="$(gen_secret)"
-IOC_PASS="$(gen_secret)"
-HEALTH_PASS="$(gen_secret)"
-API_TOKEN="$(gen_secret)"
-HMAC_SECRET="$(gen_secret)"
+keep_or_gen() {
+  key="$1"
+  force="$2"
+  existing="$(grep -m1 "^$key=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+  if [ "$force" -eq 1 ]; then
+    gen_secret
+    return
+  fi
+  case "$existing" in
+    ""|change-me|miragegate-dev-salt|miragegate-insecure-dev-salt)
+      gen_secret ;;
+    *)
+      if [ "${#existing}" -ge 16 ]; then
+        printf '%s\n' "$existing"
+      else
+        gen_secret
+      fi ;;
+  esac
+}
+
+EDGE_PASS="$(keep_or_gen VALKEY_PASS "$ROTATE_SECRETS")"
+IOC_PASS="$(keep_or_gen IOC_VALKEY_PASS "$ROTATE_SECRETS")"
+HEALTH_PASS="$(keep_or_gen VALKEY_HEALTH_PASS "$ROTATE_SECRETS")"
+API_TOKEN="$(keep_or_gen IOC_API_BEARER_TOKEN "$ROTATE_SECRETS")"
+HMAC_SECRET="$(keep_or_gen WEBHOOK_HMAC_SECRET "$ROTATE_SECRETS")"
 # Rotating the session salt orphans every actor's tier/seed (they are keyed by
-# a salted hash). Keep an existing strong salt; rotate it explicitly by
-# deleting the MIRAGE_SESSION_SALT line after a suspected compromise.
-EXISTING_SALT="$(grep -m1 '^MIRAGE_SESSION_SALT=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
-case "$EXISTING_SALT" in
-  ""|change-me|miragegate-dev-salt|miragegate-insecure-dev-salt)
-    SESSION_SALT="$(gen_secret)" ;;
-  *)
-    if [ "${#EXISTING_SALT}" -ge 16 ]; then
-      SESSION_SALT="$EXISTING_SALT"
-    else
-      SESSION_SALT="$(gen_secret)"
-    fi ;;
-esac
+# a salted hash). Keep an existing strong salt unless --rotate-salt is passed
+# or the MIRAGE_SESSION_SALT line is deleted.
+SESSION_SALT="$(keep_or_gen MIRAGE_SESSION_SALT "$ROTATE_SALT")"
 
 set_kv VALKEY_PASS "$EDGE_PASS"
 set_kv IOC_VALKEY_PASS "$IOC_PASS"
@@ -66,9 +101,9 @@ set_kv IOC_API_BEARER_TOKEN "$API_TOKEN"
 set_kv WEBHOOK_HMAC_SECRET "$HMAC_SECRET"
 set_kv MIRAGE_SESSION_SALT "$SESSION_SALT"
 
-# World zone/branding defaults for the baker. Add missing keys without
-# touching operator values (empty = reserved .mirage.invalid zone).
-for key in WORLD_DOMAIN WORLD_ORGANIZATION; do
+# World zone/branding/theme defaults for the baker. Add missing keys without
+# touching operator values (empty = reserved .mirage.invalid zone / default theme).
+for key in WORLD_DOMAIN WORLD_ORGANIZATION WORLD_THEME; do
   grep -q "^$key=" "$ENV_FILE" || printf '%s=\n' "$key" >>"$ENV_FILE"
 done
 
@@ -79,6 +114,11 @@ if [ -n "${EDGE_BIND_IP:-}" ]; then
 fi
 if [ -n "${MGMT_BIND_IP:-}" ]; then
   set_kv MGMT_BIND_IP "$MGMT_BIND_IP"
+fi
+if [ -n "${MGMT_PORT:-}" ]; then
+  set_kv MGMT_PORT "$MGMT_PORT"
+elif ! grep -q '^MGMT_PORT=' "$ENV_FILE"; then
+  set_kv MGMT_PORT 9090
 fi
 if [ -n "${EDGE_HTTP_PORT:-}" ]; then
   set_kv EDGE_HTTP_PORT "$EDGE_HTTP_PORT"
@@ -126,10 +166,16 @@ grep -q '^DEPLOY_MODE=' "$ENV_FILE" || set_kv DEPLOY_MODE direct
 grep -q '^BASE_PATH=' "$ENV_FILE" || set_kv BASE_PATH ""
 grep -q '^EXIT_URL=' "$ENV_FILE" || set_kv EXIT_URL ""
 
-# Retention knobs. Empty = keep the YAML/default value, so an upgraded install
-# with tuned feeds/* or thresholds/* is not overridden by a template default.
+# Retention and policy knobs. Empty = keep the YAML/default value, so an
+# upgraded install with tuned feeds/* or thresholds/* is not overridden.
 for key in MIRAGE_IOC_TTL_HOURS MIRAGE_EDL_MAX_ENTRIES \
-           MIRAGE_IP_COOLDOWN_MINUTES MIRAGE_SESSION_TTL_SECONDS; do
+           MIRAGE_IP_COOLDOWN_MINUTES MIRAGE_SESSION_TTL_SECONDS \
+           MIRAGE_EVIDENCE_RETENTION_DAYS MIRAGE_EVIDENCE_MAX_ROWS \
+           MIRAGE_T4_POLICY MIRAGE_PIVOT_PREFIXES \
+           MIRAGE_CRAWLER_ALLOWLIST MIRAGE_DISABLE_CRAWLER_ALLOWLIST \
+           MIRAGE_IPV6_PREFIX_LEN MIRAGE_JA4_HEADER MIRAGE_TLS_STRICT_SNI \
+           MIRAGE_WEBHOOK_TARGETS MIRAGE_WEBHOOK_ALLOW_PRIVATE \
+           MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS IOC_CLASS_THRESHOLDS; do
   grep -q "^$key=" "$ENV_FILE" || set_kv "$key" ""
 done
 
@@ -139,6 +185,13 @@ EXIT_URL_VALUE="${EXIT_URL:-$(env_get EXIT_URL)}"
 ALLOWLIST_VALUE="${MIRAGE_ALLOWLIST_CIDRS:-$(env_get MIRAGE_ALLOWLIST_CIDRS)}"
 TRUST_VALUE="${MIRAGE_TRUST_PROXY_CIDRS:-$(env_get MIRAGE_TRUST_PROXY_CIDRS)}"
 SESSION_TTL_VALUE="${MIRAGE_SESSION_TTL_SECONDS:-$(env_get MIRAGE_SESSION_TTL_SECONDS)}"
+T4_POLICY_VALUE="${MIRAGE_T4_POLICY:-$(env_get MIRAGE_T4_POLICY)}"
+PIVOT_PREFIXES_VALUE="${MIRAGE_PIVOT_PREFIXES:-$(env_get MIRAGE_PIVOT_PREFIXES)}"
+CRAWLER_ALLOWLIST_VALUE="${MIRAGE_CRAWLER_ALLOWLIST:-$(env_get MIRAGE_CRAWLER_ALLOWLIST)}"
+DISABLE_CRAWLER_VALUE="${MIRAGE_DISABLE_CRAWLER_ALLOWLIST:-$(env_get MIRAGE_DISABLE_CRAWLER_ALLOWLIST)}"
+IPV6_PREFIX_VALUE="${MIRAGE_IPV6_PREFIX_LEN:-$(env_get MIRAGE_IPV6_PREFIX_LEN)}"
+JA4_HEADER_VALUE="${MIRAGE_JA4_HEADER:-$(env_get MIRAGE_JA4_HEADER)}"
+TLS_STRICT_SNI_VALUE="${MIRAGE_TLS_STRICT_SNI:-$(env_get MIRAGE_TLS_STRICT_SNI)}"
 
 DEPLOY_MODE_VALUE="${DEPLOY_MODE_VALUE:-direct}"
 case "$DEPLOY_MODE_VALUE" in
@@ -163,6 +216,13 @@ esac
 [ -n "$ALLOWLIST_VALUE" ] && export MIRAGE_ALLOWLIST_CIDRS="$ALLOWLIST_VALUE"
 [ -n "$TRUST_VALUE" ] && export MIRAGE_TRUST_PROXY_CIDRS="$TRUST_VALUE"
 [ -n "$SESSION_TTL_VALUE" ] && export MIRAGE_SESSION_TTL_SECONDS="$SESSION_TTL_VALUE"
+[ -n "$T4_POLICY_VALUE" ] && export MIRAGE_T4_POLICY="$T4_POLICY_VALUE"
+[ -n "$PIVOT_PREFIXES_VALUE" ] && export MIRAGE_PIVOT_PREFIXES="$PIVOT_PREFIXES_VALUE"
+[ -n "$CRAWLER_ALLOWLIST_VALUE" ] && export MIRAGE_CRAWLER_ALLOWLIST="$CRAWLER_ALLOWLIST_VALUE"
+[ -n "$DISABLE_CRAWLER_VALUE" ] && export MIRAGE_DISABLE_CRAWLER_ALLOWLIST="$DISABLE_CRAWLER_VALUE"
+[ -n "$IPV6_PREFIX_VALUE" ] && export MIRAGE_IPV6_PREFIX_LEN="$IPV6_PREFIX_VALUE"
+[ -n "$JA4_HEADER_VALUE" ] && export MIRAGE_JA4_HEADER="$JA4_HEADER_VALUE"
+[ -n "$TLS_STRICT_SNI_VALUE" ] && export MIRAGE_TLS_STRICT_SNI="$TLS_STRICT_SNI_VALUE"
 export MIRAGE_HOST_GUARD="$HOST_GUARD_VALUE"
 [ -n "$ALLOWED_HOSTS_VALUE" ] && export MIRAGE_ALLOWED_HOSTS="$ALLOWED_HOSTS_VALUE"
 

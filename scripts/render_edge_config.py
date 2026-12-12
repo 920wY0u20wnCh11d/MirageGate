@@ -178,6 +178,54 @@ def apply_env_overrides(cfg: dict) -> None:
         # Matches the edge: a non-empty ALLOWED_HOSTS replaces the file list.
         cfg["allowed_hosts"] = hosts
 
+    t4_policy = os.environ.get("MIRAGE_T4_POLICY", "").strip()
+    if t4_policy:
+        cfg["t4_policy"] = t4_policy
+
+    pivots = _env_list("MIRAGE_PIVOT_PREFIXES")
+    if pivots:
+        cfg["pivot_prefixes"] = pivots
+
+    disable_crawler = os.environ.get("MIRAGE_DISABLE_CRAWLER_ALLOWLIST", "").strip().lower()
+    if disable_crawler in ("1", "true", "yes", "on"):
+        cfg["crawler_allowlist"] = []
+    elif disable_crawler in ("0", "false", "no", "off", ""):
+        raw_crawlers = os.environ.get("MIRAGE_CRAWLER_ALLOWLIST", "").strip()
+        if raw_crawlers:
+            if raw_crawlers.lower() == "none":
+                cfg["crawler_allowlist"] = []
+            else:
+                cfg["crawler_allowlist"] = _env_list("MIRAGE_CRAWLER_ALLOWLIST")
+    else:
+        raise ValueError(
+            f"MIRAGE_DISABLE_CRAWLER_ALLOWLIST must be true or false (got {disable_crawler!r})"
+        )
+
+    ipv6_prefix = os.environ.get("MIRAGE_IPV6_PREFIX_LEN", "").strip()
+    if ipv6_prefix:
+        try:
+            plen = int(ipv6_prefix)
+        except ValueError as exc:
+            raise ValueError(
+                f"MIRAGE_IPV6_PREFIX_LEN must be an integer (got {ipv6_prefix!r})"
+            ) from exc
+        cfg["ipv6_prefix_len"] = plen
+
+    ja4_header = os.environ.get("MIRAGE_JA4_HEADER", "").strip()
+    if ja4_header:
+        cfg["ja4_header"] = ja4_header
+
+    strict_sni = os.environ.get("MIRAGE_TLS_STRICT_SNI", "").strip().lower()
+    if strict_sni:
+        if strict_sni in ("1", "true", "yes", "on"):
+            cfg["tls_strict_sni"] = True
+        elif strict_sni in ("0", "false", "no", "off"):
+            cfg["tls_strict_sni"] = False
+        else:
+            raise ValueError(
+                f"MIRAGE_TLS_STRICT_SNI must be true or false (got {strict_sni!r})"
+            )
+
     for key, env_name in (
         ("allowlist_cidrs", "MIRAGE_ALLOWLIST_CIDRS"),
         ("trust_proxy_cidrs", "MIRAGE_TRUST_PROXY_CIDRS"),
@@ -260,6 +308,30 @@ def _validate_types(cfg: dict) -> None:
     # runtime, and an enforced empty list fails closed with a startup error.
     cfg["allowed_hosts"] = hosts
 
+    ipv6_prefix = cfg.get("ipv6_prefix_len")
+    if ipv6_prefix is None:
+        ipv6_prefix = 64
+    if isinstance(ipv6_prefix, bool) or not isinstance(ipv6_prefix, int) or not (1 <= ipv6_prefix <= 128):
+        raise ValueError(f"ipv6_prefix_len must be an integer in 1..128 (got {ipv6_prefix!r})")
+    cfg["ipv6_prefix_len"] = ipv6_prefix
+
+    ja4_header = cfg.get("ja4_header")
+    if ja4_header is None:
+        ja4_header = ""
+    if not isinstance(ja4_header, str):
+        raise ValueError("ja4_header must be a string")
+    ja4_header = ja4_header.strip()
+    if ja4_header and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ja4_header):
+        raise ValueError(f"ja4_header must be a valid HTTP header name (got {ja4_header!r})")
+    cfg["ja4_header"] = ja4_header
+
+    tls_strict_sni = cfg.get("tls_strict_sni")
+    if tls_strict_sni is None:
+        tls_strict_sni = False
+    if not isinstance(tls_strict_sni, bool):
+        raise ValueError(f"tls_strict_sni must be a boolean (got {tls_strict_sni!r})")
+    cfg["tls_strict_sni"] = tls_strict_sni
+
 
 def main() -> int:
     if len(sys.argv) != 3:
@@ -280,6 +352,9 @@ def main() -> int:
         "base_path": cfg.get("base_path") or "/",
         "host_guard": cfg.get("host_guard") or "enforce",
         "allowed_hosts": cfg.get("allowed_hosts") or [],
+        "ipv6_prefix_len": cfg.get("ipv6_prefix_len", 64),
+        "ja4_header": cfg.get("ja4_header") or "",
+        "tls_strict_sni": bool(cfg.get("tls_strict_sni", False)),
         "webhook_configured": bool((cfg.get("webhooks") or {}).get("targets")),
         "dry_run_default": True,
     }

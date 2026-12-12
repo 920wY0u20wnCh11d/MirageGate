@@ -157,6 +157,88 @@ NOUNS = [
 SERVICES = ["gateway", "portal-api", "release-api", "orders-api"]
 REGIONS = ["eu-west-1", "us-east-1", "us-west-2", "ap-southeast-1"]
 
+WORLD_THEMES = ("deploy_console", "api_gateway", "ci_runner", "saas_admin")
+THEME_SPECS: dict[str, dict[str, object]] = {
+    "deploy_console": {},
+    "api_gateway": {
+        "css": {
+            "--canvas": "#f5f3ff",
+            "--navy": "#1e1b4b",
+            "--brand": "#4f46e5",
+            "--brand-strong": "#4338ca",
+        },
+        "replacements": (
+            ("Staging Portal", "API Gateway Console"),
+            ("Staging environment", "Edge gateway"),
+            ("Deployment overview", "Gateway routing overview"),
+            ("Release Portal", "Gateway Admin"),
+        ),
+    },
+    "ci_runner": {
+        "css": {
+            "--canvas": "#f4f4f5",
+            "--navy": "#064e3b",
+            "--brand": "#059669",
+            "--brand-strong": "#047857",
+        },
+        "replacements": (
+            ("Staging Portal", "Build & Runner Control"),
+            ("Staging environment", "CI runner cluster"),
+            ("Deployment overview", "Pipeline runner status"),
+            ("Release Portal", "Runner Control"),
+        ),
+    },
+    "saas_admin": {
+        "css": {
+            "--canvas": "#fafaf9",
+            "--navy": "#292524",
+            "--brand": "#b45309",
+            "--brand-strong": "#92400e",
+        },
+        "replacements": (
+            ("Staging Portal", "Operations Admin Console"),
+            ("Staging environment", "Tenant operations"),
+            ("Deployment overview", "Workspace operations"),
+            ("Release Portal", "Admin Console"),
+        ),
+    },
+}
+
+
+def validate_theme(theme: object) -> str:
+    if not isinstance(theme, str):
+        raise ValueError("world theme must be a string")
+    value = theme.strip().lower()
+    if value not in WORLD_THEMES and value != "auto":
+        allowed = ", ".join((*WORLD_THEMES, "auto"))
+        raise ValueError(f"world theme must be one of {allowed} (got {theme!r})")
+    return value
+
+
+def resolve_theme(configured: str | None, seed: int) -> str:
+    if not configured:
+        return "deploy_console"
+    if configured == "auto":
+        return WORLD_THEMES[(seed - 1) % len(WORLD_THEMES)]
+    return configured
+
+
+def apply_theme(html_text: str, theme: str) -> str:
+    """Apply a theme palette and persona copy without altering safety links."""
+    spec = THEME_SPECS.get(theme)
+    if not spec:
+        return html_text
+    css_map: dict[str, str] = spec.get("css", {})  # type: ignore[assignment]
+    for var, color in css_map.items():
+        html_text = re.sub(
+            rf"({re.escape(var)}\s*:\s*)#[0-9a-fA-F]{{3,6}}",
+            rf"\g<1>{color}",
+            html_text,
+        )
+    for src, dst in spec.get("replacements", ()):  # type: ignore[union-attr]
+        html_text = html_text.replace(src, dst)
+    return html_text
+
 
 def base_date() -> datetime:
     """Anchor worlds to the bake day (12:00 UTC).
@@ -252,6 +334,8 @@ def load_world_config(path: str | Path | None) -> dict:
         if not isinstance(value, bool):
             raise ValueError("world route_randomization must be a boolean")
         cfg["route_randomization"] = value
+    if raw.get("theme") not in (None, ""):
+        cfg["theme"] = validate_theme(raw["theme"])
     return cfg
 
 
@@ -260,11 +344,12 @@ WORLD_ENV_KEYS = {
     "WORLD_DOMAIN": "domain",
     "WORLD_ORGANIZATION": "organization",
     "WORLD_ROUTE_RANDOMIZATION": "route_randomization",
+    "WORLD_THEME": "theme",
 }
 
 
 def env_world_config(environ=None) -> dict:
-    """World config from the environment (WORLD_DOMAIN/WORLD_ORGANIZATION)."""
+    """World config from the environment (WORLD_DOMAIN/WORLD_ORGANIZATION/WORLD_THEME)."""
     env = os.environ if environ is None else environ
     cfg: dict = {}
     domain = str(env.get("WORLD_DOMAIN") or "").strip()
@@ -278,6 +363,9 @@ def env_world_config(environ=None) -> dict:
         if raw_route not in ("true", "false", "1", "0"):
             raise ValueError("WORLD_ROUTE_RANDOMIZATION must be true or false")
         cfg["route_randomization"] = raw_route in ("true", "1")
+    raw_theme = str(env.get("WORLD_THEME") or "").strip()
+    if raw_theme:
+        cfg["theme"] = validate_theme(raw_theme)
     return cfg
 
 
@@ -411,6 +499,9 @@ def build_world(seed: int, slot_override: dict | None = None,
     if routes:
         world["routes"] = routes
         world["route_files"] = route_files
+    theme = resolve_theme(cfg.get("theme"), seed)
+    if theme != "deploy_console":
+        world["world_theme"] = theme
     return world
 
 
@@ -508,16 +599,17 @@ def world_files(world: dict) -> dict[str, str]:
     db_host = f"db-{seed}.staging.{zone}"
     cache_host = f"cache-{seed}.staging.{zone}"
 
+    theme = world.get("world_theme") or "deploy_console"
     files = {
         "ledger.json": json.dumps(world, indent=2, sort_keys=True) + "\n",
-        "index.html": render(
+        "index.html": apply_theme(render(
             "portal.html.tpl", ORG=org, HOST=host, VERSION=version,
             ISSUE=issue, WINDOW=window,
-        ),
-        "login.html": render(
+        ), theme),
+        "login.html": apply_theme(render(
             "login.html.tpl", ORG=org, HOST=host, VERSION=version, ISSUE=issue,
-        ),
-        "404.html": render("404.html.tpl", ORG=org),
+        ), theme),
+        "404.html": apply_theme(render("404.html.tpl", ORG=org), theme),
         "robots.txt": render("robots.txt.tpl"),
         "api/v2/debug/config.json": render(
             "config.json.tpl", ORG=org, HOST=host, VERSION=version,

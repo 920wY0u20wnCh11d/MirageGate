@@ -34,12 +34,14 @@
 - SQLite store：IOC upsert 語意、層級過濾、TTL 刪除、證據保留/上限、Webhook
   佇列生命週期、去重視窗。
 - 清理：ANSI/控制/雙向字元清除、HTML 轉義、rune 安全截斷、嚴格 IP/層級驗證。
-- API：驗證（恆定時間）、EDL、STIX（穩定 ID、毫秒時間戳記、IPv6 模式、過期
-  排除）、IoC 詳細資料/事件。
+- API：驗證（恆定時間）、Prometheus `/metrics`、`DELETE /api/v1/iocs/{ip}`
+  解封與 Valkey 工作階段清理、EDL、STIX（穩定 ID、毫秒時間戳記、IPv6 模式、
+  過期排除）、IoC 詳細資料/事件。
 - 消費者：證據累積、單調層級、Webhook 規劃。
 - OCSF：必要欄位、穩定發現 UID、依層級的信心度、可觀測項、輪換、有界去重映射。
 - Webhook：HMAC 簽章/驗證、拒絕重新導向、撥號期 SSRF 檢查（含 DNS 解析到
-  loopback）、重試/退避/死信、`max_retries: 0`。
+  loopback 及限定範圍的 `allowed_private_hosts`）、重試/退避/死信、
+  `max_retries: 0`。
 - 設定：預設值、驗證、重試/`base_path` 邊界情況、主機名守衛模式與允許主機名
   正規化/拒絕，以及 `.env` 保留期覆寫（`MIRAGE_IOC_TTL_HOURS`、
   `MIRAGE_EDL_MAX_ENTRIES`、`MIRAGE_IP_COOLDOWN_MINUTES`）。
@@ -73,7 +75,10 @@
   依摘要固定的映像發現、無頭憑證輔助程式回退，以及渲染後 HTML 範本的佔位符與
   安全不變量。
 - 文件一致性（`test_docs_parity.py`）：英文、簡體中文與繁體中文文件的標題、
-  表格與程式碼區塊結構鏡像檢查。
+  表格、程式碼區塊、相對連結、語系切換欄與在地化連結檢查。
+- 維運 CLI 與 WAF 同步（`test_mgctl.py`、`test_waf_sync.py`）：本機 HTTP
+  mock 下的 status/edl/unban CLI；Cloudflare、CrowdSec、nftables、原子檔案
+  與 webhook 同步及信賴度/用戶端分類篩選與拒絕重新導向驗證。
 
 ### Lua
 
@@ -132,7 +137,7 @@ Valkey ACL 最小權限拒絕、未經驗證的存取遭拒、API 僅 loopback�
 | 指紋探測 | 無 `Server` 標頭、無 nginx/產品標記、絕對可快取且無 Cookie 的 robots/sitemap、TLS 上 `h2` |
 
 主機名守衛檢查及後續測試套件在參考執行之後加入：重新執行 `make test-python`
-會執行 131 項測試（涵蓋通知中繼、env 驅動設定、映像拉取、OpenUI 範本與文件
+會執行 140 項測試（涵蓋通知中繼、env 驅動設定、映像拉取、OpenUI 範本與文件
 一致性），`make e2e` / `make e2e-base-path` 將分別報告 30 與 18 項檢查。
 
 歷史驗證執行、建置前評審與完整實作複審保存在 [HISTORY.zh-TW.md](HISTORY.zh-TW.md) 中，

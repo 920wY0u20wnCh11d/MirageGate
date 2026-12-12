@@ -9,10 +9,11 @@ name: miragegate
 # or directly:
 #   docker compose -f compose.yaml -f compose.notify.yaml up -d --build notify-relay
 #
-# Then route MirageGate at it in configs/miragegate.yaml and `make recreate`:
+# Then route MirageGate at it in .env (MIRAGE_WEBHOOK_TARGETS +
+# MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS) or configs/miragegate.yaml and `make recreate`:
 #   webhooks:
 #     targets: ["http://notify-relay:9099/hook"]
-#     allow_private_targets: true
+#     allowed_private_hosts: ["notify-relay:9099"]
 #
 # The relay is the only consumer of the mounted config. Channel credentials are
 # passed through from .env individually (never the whole file), so a compromised

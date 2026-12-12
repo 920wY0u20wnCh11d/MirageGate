@@ -5,8 +5,9 @@ user default off
 # Edge: session snapshots (sess:*), rate/telemetry hints, and the event stream.
 user edge_user on >{{EDGE_PASS}} ~sess:* ~ioc:events -@all +get +set +incr +expire +xadd
 
-# IoC engine: consumer group operations on the event stream only.
-user ioc_user on >{{IOC_PASS}} ~ioc:events -@all +xgroup +xreadgroup +xack +xinfo +xpending +xclaim +xautoclaim
+# IoC engine: consumer group operations on the event stream, plus explicit
+# key deletion on sess:* for operator unban (DELETE /api/v1/iocs/{ip}).
+user ioc_user on >{{IOC_PASS}} ~ioc:events ~sess:* -@all +xgroup +xreadgroup +xack +xinfo +xpending +xclaim +xautoclaim +del
 
 # Health probe: PING plus read-only INFO for eviction/memory monitoring.
 user health_user on >{{HEALTH_PASS}} -@all +ping +info

@@ -510,22 +510,40 @@ unioned. Run `make init && make recreate` after editing either source.
 | `EXIT_URL` | empty | Human exit-link target (empty = YAML, default `/`) |
 | `HOST_GUARD` | `enforce` | `enforce` = only `ALLOWED_HOSTS` see the decoy; `disabled` = dev only |
 | `ALLOWED_HOSTS` | TLS hostname | Comma-separated exact decoy hostnames (punycode for IDN) |
-| `MGMT_BIND_IP` | `127.0.0.1` | Pull API bind address |
-| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | generated | ACL credentials |
-| `IOC_API_BEARER_TOKEN` | generated | Pull API bearer token |
+| `MGMT_BIND_IP` / `MGMT_PORT` | `127.0.0.1` / `9090` | Pull API & `/metrics` bind address and host port |
+| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | generated | ACL credentials (preserved by `make render`/`make init`; rotated by `make rotate-secrets`) |
+| `IOC_API_BEARER_TOKEN` | generated | Pull API & `/metrics` bearer token |
 | `WEBHOOK_HMAC_SECRET` | generated | Webhook signing key |
+| `MIRAGE_WEBHOOK_TARGETS` | empty | Comma-separated webhook URLs (empty = YAML) |
+| `MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS` | empty | Scoped private `host[:port]` SSRF allowlist (e.g. `notify-relay:9099`; preferred over `ALLOW_PRIVATE`) |
+| `MIRAGE_WEBHOOK_ALLOW_PRIVATE` | empty | Global private-target escape hatch (`true`/`false`, empty = YAML; test-only) |
+| `IOC_CLASS_THRESHOLDS` | empty | Partial JSON override for client-class attribution thresholds |
 | `MIRAGE_DRY_RUN` | `true` | `true` = score/observe only; no tarpit or 444 |
+| `MIRAGE_T4_POLICY` | empty | `exploit_only` (default) or `volume` (empty = YAML) |
+| `MIRAGE_PIVOT_PREFIXES` | empty | Comma-separated production prefixes triggering T4 `pivot_attempt` (empty = YAML) |
 | `MIRAGE_ALLOWLIST_CIDRS` | loopback/example | Rendered into the edge config and unioned with the file at runtime |
-| `MIRAGE_SESSION_SALT` | generated | Actor-key salt (preserved across `make init`) |
-| `MIRAGE_TRUST_PROXY_CIDRS` | empty | Only these peers may supply `X-Forwarded-For`; rendered + unioned at runtime |
+| `MIRAGE_CRAWLER_ALLOWLIST` / `MIRAGE_DISABLE_CRAWLER_ALLOWLIST` | YAML default | Override crawler UA tokens (`none` or `DISABLE=true` clears UA bypass) |
+| `MIRAGE_SESSION_SALT` | generated | Actor-key salt (preserved across `make init`/`make rotate-secrets`) |
+| `MIRAGE_TRUST_PROXY_CIDRS` | empty | Only these peers may supply `X-Forwarded-For` / JA4 headers; rendered + unioned at runtime |
+| `MIRAGE_IPV6_PREFIX_LEN` | empty | IPv6 prefix length for IP floor aggregation (1–128; empty = YAML, default `64`) |
+| `MIRAGE_JA4_HEADER` | empty | Trusted-proxy header carrying a TLS/JA4 fingerprint (e.g. `X-JA4`; empty = disabled) |
+| `MIRAGE_TLS_STRICT_SNI` | empty | `true` aborts direct `:8443` TLS handshakes for unknown/missing SNI when `HOST_GUARD=enforce` |
 | `MIRAGE_WORLDS` | `4` | Number of worlds baked by `make bake` |
 | `MIRAGE_IOC_TTL_HOURS` | empty | EDL/API/STIX retention after last seen (empty = YAML, default 24; 1–8760) |
-| `MIRAGE_SESSION_TTL_SECONDS` | empty | Edge tier/seed/IP-floor memory after idle (empty = YAML, default 3600; rendered by `make init`) |
+| `MIRAGE_SESSION_TTL_SECONDS` | empty | Edge tier/seed/IP-floor memory after idle (empty = YAML, default 3600; read at runtime + rendered) |
 | `MIRAGE_EDL_MAX_ENTRIES` | empty | EDL size cap (empty = YAML, default 10000) |
 | `MIRAGE_IP_COOLDOWN_MINUTES` | empty | Per-IP webhook cooldown; not tier retention |
+| `MIRAGE_EVIDENCE_RETENTION_DAYS` / `MIRAGE_EVIDENCE_MAX_ROWS` | empty | `ioc_events` retention days (1–3650, default 30) and row cap (default 1000000) |
 | `WORLD_DOMAIN` | empty | Zone for baked worlds (empty = reserved `.mirage.invalid`); set a domain you own |
 | `WORLD_ORGANIZATION` | empty | Brand in decoy pages/hostnames (empty = fictional); quote values with spaces |
+| `WORLD_THEME` | empty | World persona/palette: `deploy_console` (default), `api_gateway`, `ci_runner`, `saas_admin`, or `auto` |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | Opt-in per-seed route leaf randomization; requires re-bake |
+
+Fine-grained scoring/tarpit micro-thresholds stay in `configs/miragegate.yaml`,
+multi-channel routing stays in `configs/notify.toml`, and Vector pipeline
+definitions stay in `configs/vector.yaml` (SIEM sink tokens such as
+`SPLUNK_HEC_TOKEN`, `ELASTIC_*`, `AZURE_*` and `CHRONICLE_TOKEN` are passed
+through from `.env`).
 
 Optional per-seed route randomization is a **bake-time** feature: set
 `WORLD_ROUTE_RANDOMIZATION=true` (or `route_randomization: true` in
@@ -570,10 +588,14 @@ outside a strict subset), so both halves always enforce the same policy.
 
 ## 6. Secrets, TLS and state
 
-- `make init` rotates all generated secrets **except the session salt** (kept
-  so re-init does not orphan actor tiers/seeds; delete `MIRAGE_SESSION_SALT`
-  to rotate it explicitly). Apply with `make recreate` (volumes kept) or
-  `make setup` (full reset). After a suspected host compromise, do a full
+- `make init` / `make render` generates any missing/placeholder secrets and
+  re-renders `configs/valkey.acl` and `configs/edge-config.json` **without
+  rotating existing strong secrets**, so day-2 config edits do not break SIEM
+  pollers or `notify-relay`. Use `make rotate-secrets`
+  (`./scripts/init-secrets.sh --rotate`) to rotate Valkey, API and webhook
+  HMAC credentials explicitly (keeping `MIRAGE_SESSION_SALT` unless
+  `--rotate-salt` is passed), then apply with `make recreate` (volumes kept)
+  or `make setup` (full reset). After a suspected host compromise, do a full
   reset and re-issue secrets.
 - TLS: `make init` creates a self-signed certificate for `TLS_HOSTNAME`.
   Install a real certificate at `certs/tls.crt|tls.key` and `make recreate`;
@@ -649,11 +671,16 @@ its loopback bind; the edge has no public health endpoint.
 | Endpoint | Description |
 | :--- | :--- |
 | `GET /healthz` | Management API liveness probe (loopback) |
+| `GET /metrics` | Prometheus metrics (tiers, client class, events, webhook queue, stream counters; Bearer auth) |
 | `GET /api/v1/iocs` | JSON IoCs, filterable |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
 | `GET /api/v1/iocs/{ip}` | One IoC with cumulative evidence |
+| `DELETE /api/v1/iocs/{ip}` | Unban/reset an IP (deletes SQLite state + Valkey `sess:ip:`/`sess:` keys) |
 | `GET /api/v1/iocs/{ip}/events?limit=100` | Append-only request evidence, newest first (`limit` 1–500, default 100) |
 | `GET /api/v1/feeds/edl.txt` | Active T3/T4 IPs, one per line (up to `edl_max_entries`) |
+
+For day-2 triage from the host, use [scripts/mgctl.py](../scripts/mgctl.py)
+(`make status`, `make unban IP=203.0.113.7`, or `python3 scripts/mgctl.py inspect <ip>`).
 
 `/api/v1/iocs` query parameters: `min_tier` (T0–T4, default all),
 `since` (RFC3339, default 24 h ago), `active` (`true`/`false`, default false),
@@ -771,24 +798,28 @@ make notify-check                                    # validate config and env:/
 make notify-up                                       # build and start notify-relay
 ```
 
-Then point `configs/miragegate.yaml` at it and apply with `make recreate`:
+Then point `.env` (`MIRAGE_WEBHOOK_TARGETS=http://notify-relay:9099/hook` and
+`MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS=notify-relay:9099`) or
+`configs/miragegate.yaml` at it and apply with `make recreate`:
 
 ```yaml
 webhooks:
   targets: ["http://notify-relay:9099/hook"]         # or http://172.30.40.1:9099/hook in host mode
-  allow_private_targets: true                        # required because the relay is on a private network
+  allowed_private_hosts: ["notify-relay:9099"]       # scoped SSRF exception (preferred over allow_private_targets)
 ```
 
 **Host mode:** run `python3 scripts/notify_relay.py --config configs/notify.toml`
 (use `--check` to validate or `--test` to send a sample T4 alert to every
 enabled channel) and target the `siem_egress` host gateway
-(`http://172.30.40.1:9099/hook`).
+(`http://172.30.40.1:9099/hook`, with `allowed_private_hosts: ["172.30.40.1:9099"]`).
 
 Set `secret = "env:WEBHOOK_HMAC_SECRET"` in `configs/notify.toml` so the relay
-verifies `X-MirageGate-Signature-256`. In container mode, `compose.notify.yaml`
-passes only individual channel credentials from `.env`, never the Pull API
-bearer token or Valkey passwords. Only enable `allow_private_targets: true`
-when `webhooks.targets` lists your own trusted local relay.
+verifies `X-MirageGate-Signature-256`. Webhook payloads and relay messages now
+include `client_class` and `class_confidence` alongside confidence bands. In
+container mode, `compose.notify.yaml` passes only individual channel
+credentials from `.env`, never the Pull API bearer token or Valkey passwords.
+Prefer `allowed_private_hosts` over the global `allow_private_targets: true`
+flag so SSRF dial-time checks remain enforced for all other targets.
 
 ---
 
@@ -809,6 +840,11 @@ when `webhooks.targets` lists your own trusted local relay.
   millisecond timestamps); expired IOCs are excluded rather than re-animated.
 - Blocking is separate from routing: pull the EDL or consume the T3/T4 webhook
   and call your WAF/firewall API. MirageGate only drops at its own edge (T4).
+  For turnkey enforcement sync, configure
+  [configs/waf-sync.example.toml](../configs/waf-sync.example.toml) and run
+  [scripts/waf_sync.py](../scripts/waf_sync.py) (`--check`, `--once --dry-run`)
+  to push active filtered IPs to Cloudflare IP Lists, CrowdSec LAPI, host
+  `nftables` sets, atomic Nginx `deny`/CSV/plain files, or a SOAR webhook.
 
 ---
 
@@ -818,7 +854,9 @@ when `webhooks.targets` lists your own trusted local relay.
 | :--- | :--- |
 | `make setup` | Fresh install: init + bake + up + info (resets volumes) |
 | `make info` | Effective URLs, DNS step, dry-run state and fingerprint warnings |
-| `make init` | Generate/rotate secrets, ACL, edge JSON and TLS cert |
+| `make init` / `make render` | Initialize missing secrets and render ACL, edge JSON and TLS cert (preserves strong secrets) |
+| `make rotate-secrets` | Explicitly rotate Valkey, API and webhook HMAC secrets (then `make recreate`) |
+| `make status` / `make unban IP=<ip>` | Inspect live IoC/metrics summary / remove a false-positive IP from SQLite + Valkey |
 | `make pull` | Pre-pull every pinned public image (no registry login required) |
 | `make build` | Build `edge` then `ioc-engine` one at a time (low-memory safe) |
 | `make recreate` | Apply new secrets/config, keep data volumes |

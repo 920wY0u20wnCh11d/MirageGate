@@ -33,6 +33,10 @@ SCRUB = {
     "DEPLOY_MODE", "BASE_PATH", "EXIT_URL", "HOST_GUARD", "ALLOWED_HOSTS",
     "MIRAGE_BASE_PATH", "MIRAGE_EXIT_URL", "MIRAGE_HOST_GUARD",
     "MIRAGE_ALLOWED_HOSTS", "MIRAGE_ALLOWLIST_CIDRS", "MIRAGE_TRUST_PROXY_CIDRS",
+    "MIRAGE_SESSION_TTL_SECONDS", "MIRAGE_T4_POLICY", "MIRAGE_PIVOT_PREFIXES",
+    "MIRAGE_CRAWLER_ALLOWLIST", "MIRAGE_DISABLE_CRAWLER_ALLOWLIST",
+    "MIRAGE_IPV6_PREFIX_LEN", "MIRAGE_JA4_HEADER", "MIRAGE_TLS_STRICT_SNI",
+    "MIRAGE_ROTATE_SECRETS", "MGMT_PORT",
 }
 
 
@@ -96,6 +100,51 @@ class EnvRenderTests(unittest.TestCase):
         with self.assertRaises(AssertionError) as raised:
             self.render({"DEPLOY_MODE": "sideways"})
         self.assertIn("DEPLOY_MODE", str(raised.exception))
+
+    def test_new_policy_env_knobs_rendered(self) -> None:
+        view = self.render({
+            "MIRAGE_T4_POLICY": "volume",
+            "MIRAGE_PIVOT_PREFIXES": "/admin,/internal-api",
+            "MIRAGE_DISABLE_CRAWLER_ALLOWLIST": "true",
+            "MIRAGE_IPV6_PREFIX_LEN": "48",
+            "MIRAGE_JA4_HEADER": "X-JA4",
+            "MIRAGE_TLS_STRICT_SNI": "true",
+        })
+        self.assertEqual(view["t4_policy"], "volume")
+        self.assertEqual(view["pivot_prefixes"], ["/admin", "/internal-api"])
+        self.assertEqual(view["crawler_allowlist"], [])
+        self.assertEqual(view["ipv6_prefix_len"], 48)
+        self.assertEqual(view["ja4_header"], "X-JA4")
+        self.assertTrue(view["tls_strict_sni"])
+
+    def test_render_preserves_strong_secrets_and_rotate_changes_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for sub in ("scripts", "configs", "certs"):
+                (root / sub).mkdir()
+            for sub, name in WANTED:
+                shutil.copy2(ROOT / sub / name, root / sub / name)
+            shutil.copy2(ROOT / ".env.example", root / ".env")
+            run_env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+
+            p1 = subprocess.run(["sh", str(root / "scripts" / "init-secrets.sh")], capture_output=True, text=True, env=run_env)
+            self.assertEqual(p1.returncode, 0, p1.stderr)
+            env1 = dict(line.split("=", 1) for line in (root / ".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
+
+            # Re-running init/render preserves existing strong secrets.
+            p2 = subprocess.run(["sh", str(root / "scripts" / "init-secrets.sh")], capture_output=True, text=True, env=run_env)
+            self.assertEqual(p2.returncode, 0, p2.stderr)
+            env2 = dict(line.split("=", 1) for line in (root / ".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
+            for key in ("VALKEY_PASS", "IOC_VALKEY_PASS", "IOC_API_BEARER_TOKEN", "WEBHOOK_HMAC_SECRET", "MIRAGE_SESSION_SALT"):
+                self.assertEqual(env1[key], env2[key], f"{key} should be preserved on render")
+
+            # --rotate explicitly rotates credentials while keeping salt.
+            p3 = subprocess.run(["sh", str(root / "scripts" / "init-secrets.sh"), "--rotate"], capture_output=True, text=True, env=run_env)
+            self.assertEqual(p3.returncode, 0, p3.stderr)
+            env3 = dict(line.split("=", 1) for line in (root / ".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
+            for key in ("VALKEY_PASS", "IOC_VALKEY_PASS", "IOC_API_BEARER_TOKEN", "WEBHOOK_HMAC_SECRET"):
+                self.assertNotEqual(env1[key], env3[key], f"{key} should rotate with --rotate")
+            self.assertEqual(env1["MIRAGE_SESSION_SALT"], env3["MIRAGE_SESSION_SALT"])
 
 
 if __name__ == "__main__":

@@ -146,6 +146,36 @@ func TestFindingUIDStableAndConfidencePerTier(t *testing.T) {
 	}
 }
 
+func TestClientClassIncludedInOCSFUnmapped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ocsf.ndjson")
+	wr, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = wr.Emit(Finding{
+		IP: "203.0.113.7", Tier: "T3", URI: "/api/v2/debug/config",
+		ClientClass:     "agent_like",
+		ClassConfidence: 74,
+		ClassFactors:    map[string]int{"revisit": 30, "think": 32, "write": 12},
+		ClassMethod:     "heuristic_v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wr.Close()
+	records := readFindings(t, path)
+	unmapped := records[0]["unmapped"].(map[string]any)
+	if unmapped["client_class"] != "agent_like" {
+		t.Fatalf("expected client_class=agent_like, got %#v", unmapped["client_class"])
+	}
+	if unmapped["class_confidence"].(float64) != 74 {
+		t.Fatalf("expected class_confidence=74, got %#v", unmapped["class_confidence"])
+	}
+	if unmapped["class_method"] != "heuristic_v1" {
+		t.Fatalf("expected class_method=heuristic_v1, got %#v", unmapped["class_method"])
+	}
+}
+
 func TestSeenMapIsPruned(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ocsf.ndjson")
 	now := time.Unix(1700000000, 0)
