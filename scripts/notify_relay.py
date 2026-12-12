@@ -105,6 +105,16 @@ TIER_NTFY_TAG = {"T1": "information_source", "T2": "warning",
                  "T3": "rotating_light", "T4": "rotating_light"}
 TIER_GOTIFY_PRIORITY = {"T1": 3, "T2": 5, "T3": 8, "T4": 10}
 
+EVENT_KINDS = ("state_transition", "waf_sync", "system_status")
+EVENT_ALIASES = {
+    "state_transition": "state_transition",
+    "miragegate.state_transition": "state_transition",
+    "waf_sync": "waf_sync",
+    "miragegate.waf_sync": "waf_sync",
+    "system_status": "system_status",
+    "miragegate.system_status": "system_status",
+}
+
 
 class ConfigError(ValueError):
     """Invalid relay or channel configuration."""
@@ -152,9 +162,30 @@ def _coerce_int(value: Any) -> int | None:
         return None
 
 
+def _scrub_list(value: Any, item_limit: int = 64, max_items: int = 20) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    out: list[str] = []
+    for item in value[:max_items]:
+        cleaned = scrub(item, item_limit)
+        if cleaned:
+            out.append(cleaned)
+    return tuple(out)
+
+
+def _format_ip_sample(items: tuple[str, ...], total: int | None = None, limit: int = 5) -> str:
+    shown = list(items[:limit])
+    count = total if total is not None else len(items)
+    if not shown:
+        return str(count)
+    extra = count - len(shown)
+    suffix = f" (+{extra} more)" if extra > 0 else ""
+    return f"{count} ({', '.join(shown)}{suffix})"
+
+
 @dataclass(frozen=True)
 class Event:
-    """Normalized view of a MirageGate state-transition payload."""
+    """Normalized view of a MirageGate webhook, WAF sync, or system-status alert."""
 
     event: str
     ip: str
@@ -170,11 +201,121 @@ class Event:
     rotation_hint: bool
     client_class: str = ""
     class_confidence: int | None = None
+    # Operational event fields (miragegate.waf_sync / miragegate.system_status).
+    status: str = ""
+    component: str = ""
+    message: str = ""
+    error: str = ""
+    added: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+    added_count: int | None = None
+    removed_count: int | None = None
+    active_count: int | None = None
+    details: tuple[tuple[str, str], ...] = ()
+
+    def kind(self) -> str:
+        return EVENT_ALIASES.get(self.event.lower(), "state_transition")
 
     @classmethod
     def parse(cls, data: dict[str, Any]) -> "Event":
         if not isinstance(data, dict):
             raise ValueError("payload is not a JSON object")
+
+        event_name = scrub(data.get("event"), 64) or "miragegate.state_transition"
+        kind = EVENT_ALIASES.get(event_name.lower(), "state_transition")
+        ts = _coerce_int(data.get("timestamp")) or int(time.time())
+
+        if kind == "waf_sync":
+            status = scrub(data.get("status"), 24).lower() or "ok"
+            target = scrub(data.get("target") or data.get("component"), 64) or "waf"
+            added = _scrub_list(data.get("added"), 64, 20)
+            removed = _scrub_list(data.get("removed"), 64, 20)
+            added_count = _coerce_int(data.get("added_count"))
+            if added_count is None:
+                added_count = len(data.get("added") or ()) if isinstance(data.get("added"), list) else len(added)
+            removed_count = _coerce_int(data.get("removed_count"))
+            if removed_count is None:
+                removed_count = len(data.get("removed") or ()) if isinstance(data.get("removed"), list) else len(removed)
+            active_count = _coerce_int(data.get("active_count"))
+            if active_count is None:
+                active_count = _coerce_int(data.get("count"))
+            err = scrub(data.get("error"), 240)
+            msg = scrub(data.get("summary") or data.get("message"), 240)
+            if status == "error":
+                tier = "T4"
+            elif status == "recovered":
+                tier = "T1"
+            else:
+                tier = "T2"
+            return cls(
+                event="miragegate.waf_sync",
+                ip=added[0] if added else "",
+                tier=tier,
+                previous=tier,
+                score=None,
+                confidence=None,
+                band="",
+                uri="",
+                signals="",
+                session="",
+                timestamp=ts,
+                rotation_hint=False,
+                status=status,
+                component=target,
+                message=msg,
+                error=err,
+                added=added,
+                removed=removed,
+                added_count=added_count,
+                removed_count=removed_count,
+                active_count=active_count,
+            )
+
+        if kind == "system_status":
+            status = scrub(data.get("status"), 24).lower() or "degraded"
+            component = scrub(data.get("component") or data.get("service"), 64) or "system"
+            severity = scrub(data.get("severity"), 16).lower()
+            msg = scrub(data.get("summary") or data.get("message"), 240)
+            err = scrub(data.get("error"), 240)
+            raw_details = data.get("details")
+            details: list[tuple[str, str]] = []
+            if isinstance(raw_details, dict):
+                for k, v in list(raw_details.items())[:8]:
+                    ck = scrub(k, 48)
+                    cv = scrub(v, 160)
+                    if ck and cv:
+                        details.append((ck, cv))
+            elif isinstance(raw_details, str) and raw_details.strip():
+                details.append(("Details", scrub(raw_details, 200)))
+            if severity == "critical":
+                tier = "T4"
+            elif severity == "warning":
+                tier = "T3"
+            elif severity == "info" or status in {"ok", "recovered", "startup"}:
+                tier = "T1"
+            elif status in {"down", "critical", "error"}:
+                tier = "T4"
+            else:
+                tier = "T3"
+            return cls(
+                event="miragegate.system_status",
+                ip="",
+                tier=tier,
+                previous=tier,
+                score=None,
+                confidence=None,
+                band="",
+                uri="",
+                signals="",
+                session="",
+                timestamp=ts,
+                rotation_hint=False,
+                status=status,
+                component=component,
+                message=msg,
+                error=err,
+                details=tuple(details),
+            )
 
         tier = scrub(data.get("tier"), 8).upper() or "T1"
         previous = scrub(data.get("previous_tier"), 8).upper() or tier
@@ -186,7 +327,7 @@ class Event:
             signals = scrub(signals, 300)
 
         return cls(
-            event=scrub(data.get("event"), 64) or "miragegate.state_transition",
+            event=event_name,
             ip=scrub(data.get("ip"), 64),
             tier=tier,
             previous=previous,
@@ -196,7 +337,7 @@ class Event:
             uri=scrub(data.get("uri"), 300),
             signals=signals,
             session=scrub(data.get("session_id"), 64),
-            timestamp=_coerce_int(data.get("timestamp")) or int(time.time()),
+            timestamp=ts,
             rotation_hint=bool(data.get("rotation_hint")),
             client_class=scrub(data.get("client_class"), 24),
             class_confidence=_coerce_int(data.get("class_confidence")),
@@ -206,10 +347,36 @@ class Event:
         return f"{self.previous} → {self.tier}" if self.previous != self.tier else self.tier
 
     def title(self) -> str:
-        kind = "escalation" if tier_rank(self.tier) > tier_rank(self.previous) else "event"
-        return f"MirageGate {self.transition()} {kind}"
+        kind = self.kind()
+        if kind == "waf_sync":
+            if self.status == "error":
+                return f"MirageGate WAF sync error ({self.component})"
+            if self.status == "recovered":
+                return f"MirageGate WAF sync recovered ({self.component})"
+            return f"MirageGate WAF sync update ({self.component})"
+        if kind == "system_status":
+            return f"MirageGate system {self.status}: {self.component}"
+        ev_kind = "escalation" if tier_rank(self.tier) > tier_rank(self.previous) else "event"
+        return f"MirageGate {self.transition()} {ev_kind}"
 
     def summary(self, limit: int = 240) -> str:
+        kind = self.kind()
+        if kind == "waf_sync":
+            if self.status == "error":
+                tail = self.error or self.message or "sync failed"
+            else:
+                parts = []
+                if self.added_count:
+                    parts.append(f"+{self.added_count} blocked")
+                if self.removed_count:
+                    parts.append(f"-{self.removed_count} expired")
+                if self.active_count is not None:
+                    parts.append(f"{self.active_count} active")
+                tail = ", ".join(parts) or self.message or self.status
+            return scrub(f"{self.title()}: {tail}", limit)
+        if kind == "system_status":
+            tail = self.message or self.error or self.status
+            return scrub(f"{self.title()}: {tail}", limit)
         tail = " ".join(part for part in (
             self.ip,
             f"score {self.score}" if self.score is not None else "",
@@ -220,7 +387,40 @@ class Event:
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.timestamp))
 
     def facts(self) -> list[tuple[str, str]]:
-        out: list[tuple[str, str]] = []
+        kind = self.kind()
+        if kind == "waf_sync":
+            out: list[tuple[str, str]] = [
+                ("Target", self.component),
+                ("Status", self.status),
+            ]
+            if self.added_count:
+                out.append(("Added", _format_ip_sample(self.added, self.added_count)))
+            if self.removed_count:
+                out.append(("Removed", _format_ip_sample(self.removed, self.removed_count)))
+            if self.active_count is not None:
+                out.append(("Active total", str(self.active_count)))
+            if self.message:
+                out.append(("Summary", self.message))
+            if self.error:
+                out.append(("Error", self.error))
+            out.append(("Time", self.iso_time()))
+            return out
+
+        if kind == "system_status":
+            out = [
+                ("Component", self.component),
+                ("Status", self.status),
+            ]
+            if self.message:
+                out.append(("Summary", self.message))
+            if self.error:
+                out.append(("Error", self.error))
+            for k, v in self.details:
+                out.append((k, v))
+            out.append(("Time", self.iso_time()))
+            return out
+
+        out = []
         if self.ip:
             out.append(("IP", self.ip))
         out.append(("Transition", self.transition()))
@@ -249,6 +449,9 @@ class Event:
         return "\n".join(lines)
 
     def dedup_key(self) -> str:
+        kind = self.kind()
+        if kind in {"waf_sync", "system_status"}:
+            return "|".join((self.event, self.component, self.status, str(self.timestamp)))
         return "|".join((self.event, self.ip, self.tier, self.previous,
                          str(self.timestamp)))
 
@@ -634,10 +837,18 @@ def send_generic(cfg: dict[str, Any], event: Event) -> None:
         "score": event.score,
         "confidence": event.confidence,
         "confidence_band": event.band,
+        "client_class": event.client_class,
+        "class_confidence": event.class_confidence,
         "uri": event.uri,
         "signals": event.signals,
         "session_id": event.session,
         "rotation_hint": event.rotation_hint,
+        "status": event.status,
+        "component": event.component,
+        "added": list(event.added),
+        "removed": list(event.removed),
+        "active_count": event.active_count,
+        "error": event.error,
         "timestamp": event.timestamp,
         "title": event.title(),
         "text": event.plain(),
@@ -729,9 +940,37 @@ class Channel:
     min_tier: str
     config: dict[str, Any]
     adapter: Adapter
+    events: tuple[str, ...] = EVENT_KINDS
 
     def send(self, event: Event) -> None:
         self.adapter(self.config, event)
+
+
+def parse_events(raw: Any, channel_name: str) -> tuple[str, ...]:
+    if raw is None or raw == "":
+        return EVENT_KINDS
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",") if part.strip()]
+    elif isinstance(raw, (list, tuple)):
+        items = [str(part).strip() for part in raw if str(part).strip()]
+    else:
+        raise ConfigError(f"channel {channel_name!r} events must be a list of strings")
+    if not items:
+        return EVENT_KINDS
+    out: list[str] = []
+    for item in items:
+        low = item.lower()
+        if low in {"all", "*"}:
+            return EVENT_KINDS
+        canonical = EVENT_ALIASES.get(low)
+        if not canonical:
+            valid = ", ".join((*EVENT_KINDS, "all"))
+            raise ConfigError(
+                f"channel {channel_name!r} has unknown event {item!r} (valid: {valid})"
+            )
+        if canonical not in out:
+            out.append(canonical)
+    return tuple(out)
 
 
 @dataclass
@@ -770,8 +1009,9 @@ def build_channel(name: str, table: dict[str, Any]) -> Channel:
         raise ConfigError(
             f"channel {name!r} has invalid min_tier {min_tier!r} (T1..T4)")
 
+    events = parse_events(resolved.get("events"), name)
     return Channel(name=name, kind=kind, min_tier=min_tier,
-                   config=resolved, adapter=adapter)
+                   config=resolved, adapter=adapter, events=events)
 
 
 def load_config(path: str | Path) -> RelayConfig:
@@ -952,7 +1192,10 @@ def deliver_event(channels: tuple[Channel, ...] | list[Channel], event: Event,
     pending: dict[Any, Channel] = {}
 
     for channel in channels:
-        if tier_rank(event.tier) < tier_rank(channel.min_tier):
+        if event.kind() not in channel.events:
+            results.append(DeliveryResult(channel.name, "filtered"))
+            continue
+        if event.kind() == "state_transition" and tier_rank(event.tier) < tier_rank(channel.min_tier):
             results.append(DeliveryResult(channel.name, "filtered"))
             continue
         key = f"{channel.name}|{event.dedup_key()}"

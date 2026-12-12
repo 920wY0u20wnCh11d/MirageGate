@@ -4,7 +4,7 @@ DOCKER := ./scripts/docker.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help setup info init render rotate-secrets status unban bake bake-slm up up-e2e recreate down down-v notify-up notify-down notify-logs notify-check logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
+.PHONY: help setup info init render rotate-secrets status unban bake bake-slm up up-e2e recreate down down-v notify-up notify-down notify-logs notify-check waf-sync-up waf-sync-down waf-sync-logs waf-sync-check logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
 
 help:
 	@echo "make setup            one-command fresh install (init + bake + up + URL)"
@@ -35,6 +35,10 @@ help:
 	@echo "make notify-down      stop the notification relay only"
 	@echo "make notify-logs      follow notification relay logs"
 	@echo "make notify-check     validate configs/notify.toml in the relay image"
+	@echo "make waf-sync-up      build/start the optional WAF sync container (API targets)"
+	@echo "make waf-sync-down    stop the WAF sync container only"
+	@echo "make waf-sync-logs    follow WAF sync logs"
+	@echo "make waf-sync-check   validate configs/waf-sync.toml in the WAF sync image"
 
 init:
 	./scripts/init-secrets.sh
@@ -131,6 +135,22 @@ notify-down:
 notify-logs:
 	$(COMPOSE) -f compose.yaml -f compose.notify.yaml logs -f --tail=200 notify-relay
 
+# Optional downstream WAF sync overlay (API targets: Cloudflare/CrowdSec/webhook).
+# Kept separate from notify-relay so chat alerting never holds Pull API or WAF tokens.
+waf-sync-check:
+	@test -f configs/waf-sync.toml || (echo "missing configs/waf-sync.toml: copy configs/waf-sync.example.toml" >&2; exit 1)
+	$(COMPOSE) -f compose.yaml -f compose.waf-sync.yaml build waf-sync
+	$(COMPOSE) -f compose.yaml -f compose.waf-sync.yaml run --rm --no-deps waf-sync --config /etc/miragegate/waf-sync.toml --check
+
+waf-sync-up: waf-sync-check
+	$(COMPOSE) -f compose.yaml -f compose.waf-sync.yaml up -d --no-build waf-sync
+
+waf-sync-down:
+	$(COMPOSE) -f compose.yaml -f compose.waf-sync.yaml rm -sf waf-sync
+
+waf-sync-logs:
+	$(COMPOSE) -f compose.yaml -f compose.waf-sync.yaml logs -f --tail=200 waf-sync
+
 test: test-go test-python test-lua test-lua-unit test-vector test-edge
 
 test-go:
@@ -192,6 +212,7 @@ validate:
 	$(E2E_COMPOSE) config -q
 	$(COMPOSE) -f compose.baker.yaml config -q
 	$(COMPOSE) -f compose.yaml -f compose.notify.yaml config -q
+	$(COMPOSE) -f compose.yaml -f compose.waf-sync.yaml config -q
 	$(MAKE) test
 
 fmt:

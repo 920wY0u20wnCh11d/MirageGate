@@ -76,9 +76,11 @@
   安全不變量。
 - 文件一致性（`test_docs_parity.py`）：英文、簡體中文與繁體中文文件的標題、
   表格、程式碼區塊、相對連結、語系切換欄與在地化連結檢查。
-- 維運 CLI 與 WAF 同步（`test_mgctl.py`、`test_waf_sync.py`）：本機 HTTP
-  mock 下的 status/edl/unban CLI；Cloudflare、CrowdSec、nftables、原子檔案
-  與 webhook 同步及信賴度/用戶端分類篩選與拒絕重新導向驗證。
+- 維運 CLI、WAF 同步與健康看門狗（`test_mgctl.py`、`test_waf_sync.py`、
+  `test_health_watch.py`）：本機 HTTP mock 下的 status/edl/unban CLI；
+  Cloudflare、CrowdSec、nftables、原子檔案與 webhook 同步及批次 `waf_sync`
+  通知；邊緣觸發 `system_status` 看門狗告警與 `notify_relay.py` 依管道
+  `events` 路由。
 
 ### Lua
 
@@ -137,7 +139,7 @@ Valkey ACL 最小權限拒絕、未經驗證的存取遭拒、API 僅 loopback�
 | 指紋探測 | 無 `Server` 標頭、無 nginx/產品標記、絕對可快取且無 Cookie 的 robots/sitemap、TLS 上 `h2` |
 
 主機名守衛檢查及後續測試套件在參考執行之後加入：重新執行 `make test-python`
-會執行 140 項測試（涵蓋通知中繼、env 驅動設定、映像拉取、OpenUI 範本與文件
+會執行 146 項測試（涵蓋通知中繼、env 驅動設定、映像拉取、OpenUI 範本與文件
 一致性），`make e2e` / `make e2e-base-path` 將分別報告 30 與 18 項檢查。
 
 歷史驗證執行、建置前評審與完整實作複審保存在 [HISTORY.zh-TW.md](HISTORY.zh-TW.md) 中，

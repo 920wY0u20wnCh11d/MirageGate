@@ -16,6 +16,14 @@ active_only = true
 # client_classes = ["agent_like"]
 timeout_seconds = 5
 
+# Optional notifications via notify-relay (miragegate.waf_sync events).
+# Batches added/removed IPs once per cycle ("change") and sends edge-triggered
+# alerts when a target fails or recovers ("error").
+# [notify]
+# url = "http://notify-relay:9099/hook"   # or http://127.0.0.1:9099/hook in host mode
+# secret = "env:WEBHOOK_HMAC_SECRET"      # match [relay].secret in configs/notify.toml
+# on = ["change", "error"]                # use ["error"] for quiet steady-state
+
 # --- Atomic local file (plain, csv, or nginx_deny) --------------------------
 [[targets]]
 name = "nginx-denylist"

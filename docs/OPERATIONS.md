@@ -814,12 +814,18 @@ enabled channel) and target the `siem_egress` host gateway
 (`http://172.30.40.1:9099/hook`, with `allowed_private_hosts: ["172.30.40.1:9099"]`).
 
 Set `secret = "env:WEBHOOK_HMAC_SECRET"` in `configs/notify.toml` so the relay
-verifies `X-MirageGate-Signature-256`. Webhook payloads and relay messages now
-include `client_class` and `class_confidence` alongside confidence bands. In
-container mode, `compose.notify.yaml` passes only individual channel
-credentials from `.env`, never the Pull API bearer token or Valkey passwords.
-Prefer `allowed_private_hosts` over the global `allow_private_targets: true`
-flag so SSRF dial-time checks remain enforced for all other targets.
+verifies `X-MirageGate-Signature-256`. In addition to attacker
+`miragegate.state_transition` events (which include `client_class` and
+`class_confidence`), the relay accepts batched `miragegate.waf_sync` updates/
+errors from [scripts/waf_sync.py](../scripts/waf_sync.py) and edge-triggered
+`miragegate.system_status` alerts from
+[scripts/health_watch.py](../scripts/health_watch.py). Use per-channel
+`events = ["state_transition"]` vs `events = ["waf_sync", "system_status"]` in
+`configs/notify.toml` to separate SOC and ops channels. In container mode,
+`compose.notify.yaml` passes only individual channel credentials from `.env`,
+never the Pull API bearer token or Valkey passwords. Prefer
+`allowed_private_hosts` over the global `allow_private_targets: true` flag so
+SSRF dial-time checks remain enforced for all other targets.
 
 ---
 
@@ -844,7 +850,16 @@ flag so SSRF dial-time checks remain enforced for all other targets.
   [configs/waf-sync.example.toml](../configs/waf-sync.example.toml) and run
   [scripts/waf_sync.py](../scripts/waf_sync.py) (`--check`, `--once --dry-run`)
   to push active filtered IPs to Cloudflare IP Lists, CrowdSec LAPI, host
-  `nftables` sets, atomic Nginx `deny`/CSV/plain files, or a SOAR webhook.
+  `nftables` sets, atomic Nginx `deny`/CSV/plain files, or a SOAR webhook. For
+  API targets (`cloudflare`/`crowdsec`/`webhook`), run the separate hardened
+  `compose.waf-sync.yaml` overlay (`make waf-sync-up`; isolated from
+  `notify-relay`); for host `nftables`/Nginx files, use
+  [deploy/miragegate-waf-sync.timer](../deploy/miragegate-waf-sync.timer).
+  Optional `[notify]` sends batched block/unblock summaries and edge-triggered
+  error/recovery alerts to `notify-relay`; for standalone VPS health monitoring
+  (dead-letters, Valkey fail-open errors, cert expiry), run
+  [scripts/health_watch.py](../scripts/health_watch.py) via
+  [deploy/miragegate-health-watch.timer](../deploy/miragegate-health-watch.timer).
 
 ---
 
@@ -865,6 +880,8 @@ flag so SSRF dial-time checks remain enforced for all other targets.
 | `make logs` | Follow all live logs |
 | `make notify-up` / `make notify-down` | Start / stop the optional notification relay overlay |
 | `make notify-check` / `make notify-logs` | Validate `configs/notify.toml` / follow relay logs |
+| `make waf-sync-up` / `make waf-sync-down` | Start / stop the optional WAF sync overlay (API targets) |
+| `make waf-sync-check` / `make waf-sync-logs` | Validate `configs/waf-sync.toml` / follow WAF sync logs |
 | `make bake` / `make bake-slm` | Deterministic / llama.cpp worlds |
 | `make test` | Go, Python, Lua syntax + unit, Vector and OpenResty checks |
 | `make validate` | Validate all Compose files + run `make test` |

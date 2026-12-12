@@ -165,6 +165,62 @@ class WafSyncTests(unittest.TestCase):
             with self.assertRaises(waf_sync.SyncError):
                 waf_sync.http_request("GET", f"{srv.url}/redirect")
 
+    def test_notify_relay_batched_change_error_and_recovery(self) -> None:
+        import notify_relay as nr  # noqa: E402
+
+        state = {"fail_target": False, "ips": [{"ip": "203.0.113.7", "tier": "T4", "confidence": 85}]}
+        notifies: list[tuple[dict[str, str], dict]] = []
+
+        def handle(method, path, hdrs, body):
+            if path.startswith("/api/v1/iocs"):
+                return 200, {"Content-Type": "application/json"}, json.dumps({"iocs": state["ips"]}).encode()
+            if path == "/notify":
+                err = nr.check_signature("shared-hmac-secret", body, hdrs.get("x-miragegate-timestamp", ""), hdrs.get("x-miragegate-signature-256", ""), 300)
+                if err:
+                    return 401, {}, err.encode()
+                notifies.append((hdrs, json.loads(body)))
+                return 200, {}, b'{"ok":true}'
+            if path == "/waf-hook":
+                if state["fail_target"]:
+                    return 500, {}, b"boom"
+                return 200, {}, b'{"ok":true}'
+            return 404, {}, b""
+
+        srv = _MockServer(handle)
+        self.addCleanup(srv.close)
+
+        cfg = {
+            "source": {"url": srv.url, "token": "tok", "min_tier": "T3", "min_confidence": 0, "active_only": True, "timeout_seconds": 3},
+            "notify": {"enabled": True, "url": f"{srv.url}/notify", "secret": "shared-hmac-secret", "on": ["change", "error"], "timeout_seconds": 3},
+            "targets": [{"name": "cf-waf", "type": "webhook", "url": f"{srv.url}/waf-hook", "enabled": True}],
+        }
+        failed: set[str] = set()
+        # 1. First cycle adds 1 IP -> 1 batched change notification.
+        prev, _ = waf_sync.sync_once(cfg, set(), dry_run=False, failed_targets=failed)
+        self.assertEqual(len(notifies), 1)
+        self.assertEqual(notifies[0][1]["event"], "miragegate.waf_sync")
+        self.assertEqual(notifies[0][1]["status"], "ok")
+        self.assertEqual(notifies[0][1]["added"], ["203.0.113.7"])
+
+        # 2. Second cycle with no diff -> zero notifications.
+        prev, _ = waf_sync.sync_once(cfg, prev, dry_run=False, failed_targets=failed)
+        self.assertEqual(len(notifies), 1)
+
+        # 3. Target fails twice -> only ONE edge-triggered error notification.
+        state["fail_target"] = True
+        with self.assertRaises(waf_sync.SyncError):
+            waf_sync.sync_once(cfg, prev, dry_run=False, failed_targets=failed)
+        with self.assertRaises(waf_sync.SyncError):
+            waf_sync.sync_once(cfg, prev, dry_run=False, failed_targets=failed)
+        self.assertEqual(len(notifies), 2)
+        self.assertEqual(notifies[1][1]["status"], "error")
+
+        # 4. Target recovers -> 1 recovered notification.
+        state["fail_target"] = False
+        waf_sync.sync_once(cfg, prev, dry_run=False, failed_targets=failed)
+        self.assertEqual(len(notifies), 3)
+        self.assertEqual(notifies[2][1]["status"], "recovered")
+
 
 if __name__ == "__main__":
     unittest.main()

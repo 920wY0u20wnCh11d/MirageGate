@@ -1,0 +1,11 @@
+[Unit]
+Description=Run MirageGate system status watchdog every 2 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

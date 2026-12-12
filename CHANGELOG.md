@@ -39,10 +39,18 @@ All notable changes to MirageGate are documented here. This project follows
   - **Pluggable world themes**: `WORLD_THEME` / `world.json` `"theme"`
     supports `deploy_console`, `api_gateway`, `ci_runner`, `saas_admin`, and
     `auto` (rotates themes across seeds while preserving all safety invariants).
-  - **Downstream WAF/firewall EDL sync**: `scripts/waf_sync.py` +
-    `configs/waf-sync.example.toml` syncs filtered active IoCs to Cloudflare
-    IP Lists, CrowdSec LAPI, host `nftables` sets, atomic Nginx `deny`/CSV/
-    plain files, or a SOAR webhook.
+  - **Downstream WAF/firewall EDL sync & operational alerts**:
+    `scripts/waf_sync.py`, `configs/waf-sync.example.toml`, the separate
+    hardened `compose.waf-sync.yaml` overlay (`make waf-sync-up`, isolated
+    from `notify-relay`), and host `deploy/miragegate-waf-sync.{service,timer}`
+    sync filtered active IoCs to Cloudflare IP Lists, CrowdSec LAPI, host
+    `nftables` sets, atomic Nginx `deny`/CSV/plain files, or a SOAR webhook.
+    `scripts/notify_relay.py` now supports `miragegate.waf_sync` (batched
+    diff + edge-triggered error/recovery) and `miragegate.system_status`
+    events with per-channel `events` routing; `scripts/health_watch.py` and
+    `deploy/miragegate-health-watch.{service,timer}` watch `/healthz`,
+    dead-letter webhooks, Valkey telemetry errors, and TLS cert expiry with
+    optional external heartbeat pings.
 - **Retention configurable from `.env`**: `MIRAGE_IOC_TTL_HOURS` (EDL, Pull
   API and STIX retention after last seen, 1–8760), `MIRAGE_SESSION_TTL_SECONDS`
   (edge tier/seed/IP-floor memory), `MIRAGE_EDL_MAX_ENTRIES` and

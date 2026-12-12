@@ -85,10 +85,11 @@ the suites CI runs; evidence from the reference host is at the bottom.
 - Docs parity (`test_docs_parity.py`): heading, table and code-fence structural
   mirroring, relative links, switchers and localized links across English,
   Simplified Chinese and Traditional Chinese docs.
-- Operator CLI & WAF sync (`test_mgctl.py`, `test_waf_sync.py`): status/edl/
-  unban CLI against local HTTP mocks; Cloudflare, CrowdSec, nftables, atomic
-  file and webhook sync with confidence/client-class filtering and redirect
-  refusal.
+- Operator CLI, WAF sync & health watchdog (`test_mgctl.py`, `test_waf_sync.py`,
+  `test_health_watch.py`): status/edl/unban CLI against local HTTP mocks;
+  Cloudflare, CrowdSec, nftables, atomic file and webhook sync with batched
+  `waf_sync` notifications; edge-triggered `system_status` watchdog alerts and
+  per-channel `events` routing in `notify_relay.py`.
 
 ### Lua
 
@@ -153,7 +154,7 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | Fingerprint probe | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, `h2` on TLS |
 
 The host-guard checks and subsequent test suites were added after the
-reference run above: a fresh `make test-python` runs 140 tests (covering the
+reference run above: a fresh `make test-python` runs 146 tests (covering the
 notification relay, env-driven config, image pulls, OpenUI templates and docs
 parity), and `make e2e` / `make e2e-base-path` report 30 and 18 checks
 respectively.

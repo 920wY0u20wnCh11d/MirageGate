@@ -651,5 +651,114 @@ url = "{self.sink.url('/discord')}"
         self.assertEqual(code, 2)
 
 
+class OperationalAlertsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sink = MockEndpoint()
+        self.addCleanup(self.sink.close)
+
+    def test_waf_sync_event_parsing_and_formatting(self) -> None:
+        ev = nr.Event.parse({
+            "event": "miragegate.waf_sync",
+            "target": "cloudflare-ip-list",
+            "status": "ok",
+            "added": ["203.0.113.7", "203.0.113.8"],
+            "removed": ["198.51.100.4"],
+            "active_count": 14,
+            "timestamp": 1796552891,
+        })
+        self.assertEqual(ev.kind(), "waf_sync")
+        self.assertEqual(ev.tier, "T2")
+        self.assertIn("cloudflare-ip-list", ev.title())
+        self.assertIn("+2 blocked", ev.summary())
+        facts = dict(ev.facts())
+        self.assertEqual(facts["Target"], "cloudflare-ip-list")
+        self.assertIn("203.0.113.7", facts["Added"])
+        self.assertEqual(facts["Active total"], "14")
+
+        err_ev = nr.Event.parse({
+            "event": "miragegate.waf_sync",
+            "target": "cloudflare-ip-list",
+            "status": "error",
+            "error": "HTTP 403\r\nforged",
+            "timestamp": 1796552892,
+        })
+        self.assertEqual(err_ev.tier, "T4")
+        self.assertNotIn("\n", err_ev.error)
+        self.assertIn("error", err_ev.title().lower())
+
+    def test_system_status_event_parsing_and_formatting(self) -> None:
+        ev = nr.Event.parse({
+            "event": "miragegate.system_status",
+            "component": "ioc-engine",
+            "status": "degraded",
+            "severity": "critical",
+            "summary": "ioc-engine unreachable",
+            "details": {"dead_total": "3"},
+            "timestamp": 1796552895,
+        })
+        self.assertEqual(ev.kind(), "system_status")
+        self.assertEqual(ev.tier, "T4")
+        self.assertIn("degraded", ev.title())
+        facts = dict(ev.facts())
+        self.assertEqual(facts["Component"], "ioc-engine")
+        self.assertEqual(facts["dead_total"], "3")
+
+        rec = nr.Event.parse({
+            "event": "miragegate.system_status",
+            "component": "ioc-engine",
+            "status": "recovered",
+            "summary": "ioc-engine recovered",
+            "timestamp": 1796552900,
+        })
+        self.assertEqual(rec.tier, "T1")
+
+    def test_per_channel_events_routing_and_validation(self) -> None:
+        soc = nr.build_channel("soc-only", {
+            "type": "generic",
+            "url": self.sink.url("/soc"),
+            "min_tier": "T3",
+            "events": ["state_transition"],
+        })
+        ops = nr.build_channel("ops-only", {
+            "type": "generic",
+            "url": self.sink.url("/ops"),
+            "min_tier": "T4",
+            "events": ["waf_sync", "system_status"],
+        })
+        waf_ev = nr.Event.parse({
+            "event": "miragegate.waf_sync",
+            "target": "cf",
+            "status": "ok",
+            "added": ["203.0.113.7"],
+            "active_count": 1,
+            "timestamp": 1796552910,
+        })
+        res = nr.deliver_event((soc, ops), waf_ev)
+        by_name = {r.channel: r.status for r in res}
+        self.assertEqual(by_name["soc-only"], "filtered")
+        # min_tier applies only to state_transition, so ops receives T2 waf_sync.
+        self.assertEqual(by_name["ops-only"], "ok")
+
+        sys_ev = nr.Event.parse({
+            "event": "miragegate.system_status",
+            "component": "tls-cert",
+            "status": "degraded",
+            "severity": "warning",
+            "summary": "expires in 5 days",
+            "timestamp": 1796552911,
+        })
+        res2 = nr.deliver_event((soc, ops), sys_ev)
+        by_name2 = {r.channel: r.status for r in res2}
+        self.assertEqual(by_name2["soc-only"], "filtered")
+        self.assertEqual(by_name2["ops-only"], "ok")
+
+        with self.assertRaises(nr.ConfigError):
+            nr.build_channel("bad", {
+                "type": "generic",
+                "url": self.sink.url("/bad"),
+                "events": ["unknown_event"],
+            })
+
+
 if __name__ == "__main__":
     unittest.main()

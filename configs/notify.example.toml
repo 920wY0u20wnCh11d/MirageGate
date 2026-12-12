@@ -20,7 +20,10 @@
 #
 # Any string value accepts `env:NAME` or `file:/path` instead of a literal, so
 # secrets can stay out of this file (e.g. bot_token = "env:TELEGRAM_BOT_TOKEN").
-# Every channel accepts `min_tier = "T3"` (default T1: forward everything) and
+# Every channel accepts `min_tier = "T3"` (default T1; applies to attacker
+# state_transition events), `events = ["state_transition", "waf_sync", "system_status"]`
+# (default all; use e.g. `events = ["state_transition"]` for SOC-only channels
+# or `events = ["waf_sync", "system_status"]` for ops-only channels), and
 # `enabled = false`.
 
 [relay]

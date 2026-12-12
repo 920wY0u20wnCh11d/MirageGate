@@ -18,6 +18,8 @@ env:NAME, file:/path and ${NAME} expansion just like scripts/notify_relay.py.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -146,7 +148,58 @@ def load_config(path: Path, environ: dict[str, str] | None = None) -> dict[str, 
         elif ttype == "webhook":
             if not tgt.get("url"):
                 raise ConfigError(f"webhook target {tgt['name']!r} missing url")
+
+    notify = cfg.get("notify")
+    if notify is not None:
+        if not isinstance(notify, dict):
+            raise ConfigError("[notify] must be a table")
+        if notify.get("enabled", True) and notify.get("url"):
+            raw_on = notify.get("on")
+            if raw_on is None:
+                on_list = ["error"]
+            elif isinstance(raw_on, list):
+                on_list = [str(item).strip().lower() for item in raw_on if str(item).strip()]
+            else:
+                raise ConfigError("[notify].on must be a list of 'change' and/or 'error'")
+            invalid = [item for item in on_list if item not in ("change", "error")]
+            if invalid:
+                raise ConfigError(f"[notify].on invalid values: {', '.join(invalid)}")
+            notify["on"] = on_list or ["error"]
+            notify["enabled"] = True
+            notify["timeout_seconds"] = float(notify.get("timeout_seconds") or 4.0)
+        else:
+            notify["enabled"] = False
     return cfg
+
+
+def post_notify(notify_cfg: dict[str, Any] | None, payload: dict[str, Any]) -> bool:
+    """Send an optional HMAC-signed miragegate.waf_sync alert to notify-relay."""
+    if not notify_cfg or not notify_cfg.get("enabled") or not notify_cfg.get("url"):
+        return False
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    ts = str(int(payload.get("timestamp") or time.time()))
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "MirageGate-WafSync/1.0",
+        "X-MirageGate-Event": "waf-sync",
+        "X-MirageGate-Timestamp": ts,
+    }
+    secret = str(notify_cfg.get("secret") or "")
+    if secret:
+        sig = hmac.new(
+            secret.encode("utf-8"),
+            ts.encode("utf-8") + b"." + body,
+            hashlib.sha256,
+        ).hexdigest()
+        headers["X-MirageGate-Signature-256"] = f"sha256={sig}"
+    http_request(
+        "POST",
+        str(notify_cfg["url"]),
+        headers=headers,
+        body=body,
+        timeout=float(notify_cfg.get("timeout_seconds") or 4.0),
+    )
+    return True
 
 
 def http_request(
@@ -361,14 +414,106 @@ def sync_target(
     raise ConfigError(f"unsupported target type: {ttype}")
 
 
-def sync_once(cfg: dict[str, Any], prev_ips: set[str], dry_run: bool = False) -> tuple[set[str], list[dict[str, Any]]]:
-    ips = fetch_active_ips(cfg["source"])
+def sync_once(
+    cfg: dict[str, Any],
+    prev_ips: set[str],
+    dry_run: bool = False,
+    failed_targets: set[str] | None = None,
+) -> tuple[set[str], list[dict[str, Any]]]:
+    notify_cfg = cfg.get("notify")
+    notify_on = set((notify_cfg or {}).get("on") or [])
+    if failed_targets is None:
+        failed_targets = set()
+
+    try:
+        ips = fetch_active_ips(cfg["source"])
+    except SyncError as exc:
+        if "error" in notify_on and "source" not in failed_targets and not dry_run:
+            failed_targets.add("source")
+            try:
+                post_notify(notify_cfg, {
+                    "event": "miragegate.waf_sync",
+                    "target": "pull-api",
+                    "status": "error",
+                    "error": str(exc),
+                    "timestamp": int(time.time()),
+                })
+            except SyncError:
+                pass
+        raise
+
+    if "source" in failed_targets:
+        failed_targets.discard("source")
+        if "error" in notify_on and not dry_run:
+            try:
+                post_notify(notify_cfg, {
+                    "event": "miragegate.waf_sync",
+                    "target": "pull-api",
+                    "status": "recovered",
+                    "active_count": len(ips),
+                    "timestamp": int(time.time()),
+                })
+            except SyncError:
+                pass
+
+    cur = set(ips)
+    added = sorted(cur - prev_ips)
+    removed = sorted(prev_ips - cur)
     results = []
+    first_err: SyncError | None = None
     for target in cfg["targets"]:
         if not target.get("enabled", True):
             continue
-        results.append(sync_target(target, ips, prev_ips, dry_run=dry_run))
-    return set(ips), results
+        tname = target["name"]
+        try:
+            res = sync_target(target, ips, prev_ips, dry_run=dry_run)
+            results.append(res)
+            if tname in failed_targets:
+                failed_targets.discard(tname)
+                if "error" in notify_on and not dry_run:
+                    try:
+                        post_notify(notify_cfg, {
+                            "event": "miragegate.waf_sync",
+                            "target": tname,
+                            "status": "recovered",
+                            "active_count": len(ips),
+                            "timestamp": int(time.time()),
+                        })
+                    except SyncError:
+                        pass
+            if "change" in notify_on and (added or removed) and not dry_run:
+                try:
+                    post_notify(notify_cfg, {
+                        "event": "miragegate.waf_sync",
+                        "target": tname,
+                        "status": "ok",
+                        "added": added[:20],
+                        "added_count": len(added),
+                        "removed": removed[:20],
+                        "removed_count": len(removed),
+                        "active_count": len(ips),
+                        "timestamp": int(time.time()),
+                    })
+                except SyncError:
+                    pass
+        except SyncError as exc:
+            first_err = first_err or exc
+            results.append({"target": tname, "type": target["type"], "error": str(exc)})
+            if "error" in notify_on and tname not in failed_targets and not dry_run:
+                failed_targets.add(tname)
+                try:
+                    post_notify(notify_cfg, {
+                        "event": "miragegate.waf_sync",
+                        "target": tname,
+                        "status": "error",
+                        "error": str(exc),
+                        "timestamp": int(time.time()),
+                    })
+                except SyncError:
+                    pass
+    if first_err is not None:
+        raise first_err
+    return cur, results
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -392,9 +537,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     prev: set[str] = set()
+    failed_targets: set[str] = set()
     while True:
         try:
-            prev, results = sync_once(cfg, prev, dry_run=args.dry_run)
+            prev, results = sync_once(
+                cfg, prev, dry_run=args.dry_run, failed_targets=failed_targets
+            )
             print(json.dumps({"ok": True, "results": results}))
         except SyncError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)

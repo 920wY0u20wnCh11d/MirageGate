@@ -767,9 +767,14 @@ webhooks:
 `allowed_private_hosts: ["172.30.40.1:9099"]`）。
 
 請在 `configs/notify.toml` 中設定 `secret = "env:WEBHOOK_HMAC_SECRET"` 以驗
-證 `X-MirageGate-Signature-256`。Webhook 負載與中繼訊息現在會隨信賴度一併
-附帶 `client_class` 與 `class_confidence`。容器模式下 `compose.notify.yaml`
-僅逐項傳遞管道憑證，不會傳入 Pull API Bearer Token 或 Valkey 密碼。優先使用
+證 `X-MirageGate-Signature-256`。除攻擊者 `miragegate.state_transition`
+事件（含 `client_class` 與 `class_confidence`）外，中繼也接受來自
+[scripts/waf_sync.py](../scripts/waf_sync.py) 的批次 `miragegate.waf_sync`
+更新/錯誤，以及來自 [scripts/health_watch.py](../scripts/health_watch.py) 的
+邊緣觸發 `miragegate.system_status` 告警；可在 `configs/notify.toml` 依管道
+設定 `events = ["state_transition"]` 或 `events = ["waf_sync", "system_status"]`
+分流 SOC 與維運通知。容器模式下 `compose.notify.yaml` 僅逐項傳遞管道憑證，
+不會傳入 Pull API Bearer Token 或 Valkey 密碼。優先使用
 `allowed_private_hosts` 而非全域 `allow_private_targets: true`，以維持對其
 他目標的撥號期 SSRF 防護。
 
@@ -793,7 +798,14 @@ webhooks:
   [configs/waf-sync.example.toml](../configs/waf-sync.example.toml) 並執行
   [scripts/waf_sync.py](../scripts/waf_sync.py)（`--check`、`--once --dry-run`），
   將篩選後的作用中 IP 同步至 Cloudflare IP 清單、CrowdSec LAPI、主機
-  `nftables` 集合、原子 Nginx `deny`/CSV/純文字檔或 SOAR webhook。
+  `nftables` 集合、原子 Nginx `deny`/CSV/純文字檔或 SOAR webhook。API 目標
+  （`cloudflare`/`crowdsec`/`webhook`）可執行獨立的強化 `compose.waf-sync.yaml`
+  overlay（`make waf-sync-up`，與 `notify-relay` 隔離）；主機 `nftables`/Nginx
+  檔案目標請使用 [deploy/miragegate-waf-sync.timer](../deploy/miragegate-waf-sync.timer)。
+  可選 `[notify]` 會向 `notify-relay` 傳送批次封鎖/解封摘要與邊緣觸發錯誤/恢復
+  告警；獨立 VPS 的系統健康監控（死信、Valkey fail-open 錯誤、憑證到期）可
+  透過 [deploy/miragegate-health-watch.timer](../deploy/miragegate-health-watch.timer)
+  執行 [scripts/health_watch.py](../scripts/health_watch.py)。
 
 ---
 
@@ -814,6 +826,8 @@ webhooks:
 | `make logs` | 追蹤所有即時日誌 |
 | `make notify-up` / `make notify-down` | 啟動 / 停止可選通知中繼 overlay |
 | `make notify-check` / `make notify-logs` | 驗證 `configs/notify.toml` / 追蹤中繼日誌 |
+| `make waf-sync-up` / `make waf-sync-down` | 啟動 / 停止可選 WAF 同步 overlay（API 目標） |
+| `make waf-sync-check` / `make waf-sync-logs` | 驗證 `configs/waf-sync.toml` / 追蹤 WAF 同步日誌 |
 | `make bake` / `make bake-slm` | 確定性 / llama.cpp 影子世界 |
 | `make test` | Go、Python、Lua 語法 + 單元測試、Vector 與 OpenResty 檢查 |
 | `make validate` | 驗證全部 Compose 檔案並執行 `make test` |
