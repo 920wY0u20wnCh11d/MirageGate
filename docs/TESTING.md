@@ -13,8 +13,8 @@ the suites CI runs; evidence from the reference host is at the bottom.
 
 | Command | Needs | Proves |
 | :--- | :--- | :--- |
-| `make test-go` | Go 1.26+ | store/dedup/TTL/retention, sanitization, API/STIX, OCSF, HMAC/SSRF dialer, retries |
-| `make test-python` | Python 3.10+ | baker schemas/coherence/permissions, world zone+branding, renderer YAML parity |
+| `make test-go` | Go 1.26+ | store/dedup/TTL/retention, sanitization, API/STIX, OCSF, confidence, client-class, HMAC/SSRF dialer, retries |
+| `make test-python` | Python 3.10+ | baker schemas/coherence/permissions, world zone+branding, OpenUI templates, renderer, env init, notify relay, docs parity |
 | `make test-lua` / `make test-lua-unit` | Docker or `luacheck`/`resty` | Lua syntax; signals, IP/CIDR/XFF, sanitize, wording variants |
 | `make test-vector` | Docker | `configs/vector.yaml` validates |
 | `make test-edge` | Docker | OpenResty `-t` with the real config and certs |
@@ -44,10 +44,16 @@ the suites CI runs; evidence from the reference host is at the bottom.
   checks (incl. DNS resolving to loopback), retries/backoff/dead-letter,
   `max_retries: 0`.
 - Config: defaults, validation, retry/`base_path` edge cases, host-guard
-  modes and allowed-hostname normalization/rejection.
+  modes, allowed-hostname normalization/rejection, and `.env` retention
+  overrides (`MIRAGE_IOC_TTL_HOURS`, `MIRAGE_EDL_MAX_ENTRIES`,
+  `MIRAGE_IP_COOLDOWN_MINUTES`).
 - Confidence: band thresholds, evidence breadth/depth/persistence, IP-floor
   penalty, staleness decay, request scoring, saturation clamping, and the
   invariant that factors sum to the final value.
+- Client class: behavioral classification (`agent_like`/`scanner_like`/
+  `unknown`), factor-sum invariant, `IOC_CLASS_THRESHOLDS` partial JSON
+  overrides, SQLite persistence/migration, and regression fixtures from
+  recorded scanner and agent runs.
 
 ### Python
 
@@ -61,8 +67,22 @@ the suites CI runs; evidence from the reference host is at the bottom.
   validation, artifact/link/JSON rewriting, legacy fallback, disabled-by-default
   behavior and env/config precedence.
 - Renderer: edge JSON matches real YAML semantics (inline comments), rejects
-  invalid `base_path`/`t4_policy`/threshold types, normalizes/validates
-  `allowed_hosts` and the `host_guard` mode (including YAML boolean spellings).
+  invalid `base_path`/`t4_policy`/threshold types, folds `.env` overrides
+  (deployment mode, CIDRs, `MIRAGE_SESSION_TTL_SECONDS`), and normalizes/
+  validates `allowed_hosts` and the `host_guard` mode (including YAML boolean
+  spellings).
+- Env init (`test_config_env.py`): end-to-end `init-secrets.sh` rendering from
+  `.env` to `configs/edge-config.json`, `DEPLOY_MODE` validation/warnings, and
+  upgrade preservation of YAML fallbacks.
+- Notification relay (`test_notify_relay.py`): TOML/JSON config, `env:`/`file:`/
+  `${VAR}` refs, per-channel `min_tier` and escaping across all 17 providers,
+  HMAC/timestamp verification, retry-safe dedup, and redirect/proxy refusal.
+- Image pulls & OpenUI templates (`test_pull_images.py`,
+  `test_docker_auth_fallback.py`, `test_openui_baker_templates.py`):
+  digest-pinned image discovery, headless credential-helper fallback, and
+  rendered HTML template placeholder/safety invariants.
+- Docs parity (`test_docs_parity.py`): heading, table and code-fence structural
+  mirroring across English, Simplified Chinese and Traditional Chinese docs.
 
 ### Lua
 
@@ -126,8 +146,11 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | `make loadtest` | PASS — 18 075 requests / 15 s (~1 200 req/s), zero 5xx/connection errors |
 | Fingerprint probe | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, `h2` on TLS |
 
-The host-guard checks were added after the reference run above; a fresh
-`make e2e` / `make e2e-base-path` reports 30 and 18 checks respectively.
+The host-guard checks and subsequent test suites were added after the
+reference run above: a fresh `make test-python` runs 131 tests (covering the
+notification relay, env-driven config, image pulls, OpenUI templates and docs
+parity), and `make e2e` / `make e2e-base-path` report 30 and 18 checks
+respectively.
 
 Historical verification runs, the pre-build critique and the full
-implementation review are kept under [archive/](HISTORY.md) for auditability.
+implementation review are kept under [HISTORY.md](HISTORY.md) for auditability.

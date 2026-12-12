@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](SECURITY.md) · [简体中文](SECURITY.zh-CN.md)
 
-> 繁體中文版 · [English](SECURITY.md) · [简体中文](SECURITY.zh-CN.md)
-
 MirageGate 是一個**敵對 DMZ 誘捕邊界**。把主機、Docker socket 與每個產生的
 世界都視為不可信。它絕不與正式流量內聯部署，正式資產必須留在獨立的網路/身分
 邊界之後。
@@ -33,8 +31,9 @@ MirageGate 是一個**敵對 DMZ 誘捕邊界**。把主機、Docker socket 與�
 ## 2. 不可妥協的安全不變量
 
 1. **絕不指向真實基礎設施。** 誘捕主機留在操作者控制的區域內：預設是保留的
-   `.mirage.invalid` 區域，或經 `configs/world.json` 指定的自有網域。第三方
-   網域在烘焙時被拒絕，每個合成憑證都明確無效。
+   `.mirage.invalid` 區域，或經 `.env` 的 `WORLD_DOMAIN`（或
+   `configs/world.json`）指定的自有網域。第三方網域在烘焙時被拒絕，每個合成
+   憑證都明確無效。
 2. **絕不僅憑單一微弱訊號升級。** T1 需要 ≥ 2 個獨立訊號，且至少一個強訊號
    （canary/cadence/trap probe）。
 3. **絕不變動 T2 帳本。** T2 回應主體依固定欄位順序從鎖定帳本建構；重複探測
@@ -68,6 +67,12 @@ MirageGate 是一個**敵對 DMZ 誘捕邊界**。把主機、Docker socket 與�
 網路分段：edge ↔ valkey 在內部 `edge_net`；valkey ↔ ioc-engine 在內部
 `ioc_net`；ioc-engine ↔ vector 在 `siem_egress`。edge 沒有到 Pull API 或 SIEM
 網路的路由。執行期套件按名稱與按 IP 驗證這一點。
+
+可選的 `notify-relay` overlay（`compose.notify.yaml`，僅透過 `make notify-up`
+啟動）遵循相同的容器強化基線：UID 65532、唯讀根檔案系統、`cap_drop: [ALL]`、
+`no-new-privileges`、64 MiB 記憶體 / 32 pids 上限，且僅接入 `siem_egress`。
+Compose 僅從 `.env` 逐項傳遞管道憑證，絕不傳入 Pull API Bearer Token 或
+Valkey 密碼。
 
 ---
 
@@ -111,8 +116,8 @@ MirageGate 是一個**敵對 DMZ 誘捕邊界**。把主機、Docker socket 與�
 
 - scheme 必須為 `http`/`https`；
 - URL 中無 userinfo；
-- 除非明確啟用 `allow_private_targets`（僅測試用），否則拒絕字面私有/
-  loopback/link-local/中繼資料位址。
+- 除非明確啟用 `allow_private_targets`（用於 E2E mock 接收器或受信任的本機
+  通知中繼），否則拒絕字面私有/loopback/link-local/中繼資料位址。
 
 撥號期，自訂 `net.Dialer` 的 `Control` 鉤子會重新解析位址，並拒絕 loopback、
 RFC1918/ULA、link-local、CGNAT、中繼資料、多播、未指定、文件與保留範圍。這
@@ -126,7 +131,12 @@ RFC1918/ULA、link-local、CGNAT、中繼資料、多播、未指定、文件與
 失效的接收方絕不阻塞請求路徑或 API。
 
 E2E 套件使用 `allow_private_targets: true` 的僅測試用設定與本機 mock 接收器。
-正式設定出廠時目標為空。
+正式設定出廠時目標為空。若為了對接本機通知中繼
+（`http://notify-relay:9099/hook` 或 `http://172.30.40.1:9099/hook`）而啟用
+`allow_private_targets: true`，請確保 `webhooks.targets` 僅列出該受信任中繼
+（容器內 YAML 仍為唯讀），在 `configs/notify.toml` 中設定
+`secret = "env:WEBHOOK_HMAC_SECRET"` 驗證簽章，並依托中繼自身的出站強化
+（停用代理、拒絕重新導向、去除控制字元與依管道跳脫）。
 
 ---
 

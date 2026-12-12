@@ -35,8 +35,9 @@ independent network/identity boundary.
 
 1. **Never point at real infrastructure.** Decoy hosts stay inside a zone
    the operator controls: the reserved `.mirage.invalid` zone by default, or a
-   domain they own via `configs/world.json`. Third-party domains are refused
-   at bake time, and every synthetic credential is explicitly invalid.
+   domain they own via `WORLD_DOMAIN` in `.env` (or `configs/world.json`).
+   Third-party domains are refused at bake time, and every synthetic
+   credential is explicitly invalid.
 2. **Never escalate on one weak signal.** T1 requires ≥ 2 independent signals
    and at least one strong signal (canary/cadence/trap probe).
 3. **Never mutate a T2 ledger.** T2 bodies are built from the locked ledger in a
@@ -74,6 +75,12 @@ Network segmentation: edge ↔ valkey on internal `edge_net`; valkey ↔
 ioc-engine on internal `ioc_net`; ioc-engine ↔ vector on `siem_egress`.
 Edge has no route to the Pull API or the SIEM network. The runtime suite verifies
 this by name and by IP.
+
+The optional `notify-relay` overlay (`compose.notify.yaml`, started only via
+`make notify-up`) follows the same container baseline: UID 65532, read-only
+rootfs, `cap_drop: [ALL]`, `no-new-privileges`, 64 MiB memory / 32 pids
+limits, attached only to `siem_egress`. Compose passes only individual channel
+credentials from `.env` (never the Pull API bearer token or Valkey passwords).
 
 ---
 
@@ -124,7 +131,8 @@ the API). At load time:
 - scheme must be `http`/`https`;
 - no userinfo in the URL;
 - literal private/loopback/link-local/metadata addresses are rejected unless
-  `allow_private_targets` is explicitly enabled (test-only).
+  `allow_private_targets` is explicitly enabled (for E2E mock receivers or a
+  trusted local notification relay).
 
 At dial time a custom `net.Dialer` `Control` hook re-parses the resolved
 IP and rejects loopback, RFC1918/ULA, link-local, CGNAT, metadata, multicast,
@@ -141,6 +149,13 @@ path or the API.
 
 The E2E suite uses a test-only config with `allow_private_targets: true`
 and a local mock receiver. Production configuration ships with empty targets.
+If you enable `allow_private_targets: true` to reach the local notification
+relay (`http://notify-relay:9099/hook` or `http://172.30.40.1:9099/hook`),
+keep `webhooks.targets` restricted to that trusted relay (the YAML remains
+read-only inside the container), set `secret = "env:WEBHOOK_HMAC_SECRET"` in
+`configs/notify.toml` to verify signatures, and rely on the relay's own
+outbound hardening (no proxy, no redirects, control-character stripping and
+per-channel escaping).
 
 ---
 
@@ -230,9 +245,9 @@ The decoy must not identify itself through protocol details:
 - HTTP/2 on TLS.
 
 Remaining tells are deliberate or operator-controlled: the default
-`.mirage.invalid` zone (configure `configs/world.json`), the self-signed
-certificate (install a matching certificate), and the human-safe exit link.
-`make info` warns about the first two.
+`.mirage.invalid` zone (set `WORLD_DOMAIN` in `.env` or `configs/world.json`),
+the self-signed certificate (install a matching certificate), and the
+human-safe exit link. `make info` warns about the first two.
 
 ## 11. Known limitations
 

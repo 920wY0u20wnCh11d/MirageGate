@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](ARCHITECTURE.md) · [简体中文](ARCHITECTURE.zh-CN.md)
 
-> 繁體中文版 · [English](ARCHITECTURE.md)
-
 本文件描述已實作的系統。原始藍圖見
 [archive/design-blueprint.md](archive/design-blueprint.md)；
 策略決策與理由見 [DECISIONS.zh-TW.md](DECISIONS.zh-TW.md)。
@@ -62,11 +60,13 @@ Offline: baker (network_mode=none) -> worlds/seed_XX + manifest.json
 | `ingress_net` | 172.30.10.0/24 | edge（+ E2E 探針） | 否 | 僅發佈入口（Docker 在內部網路上會丟棄發佈的連接埠）；出口由主機防火牆鎖定 |
 | `edge_net` | 172.30.20.0/24 | edge、valkey | 是 | 工作階段/事件流匯流排 |
 | `ioc_net` | 172.30.30.0/24 | valkey、ioc-engine | 是 | 事件消費 |
-| `siem_egress` | 172.30.40.0/24 | ioc-engine、vector | 否 | 下游 SIEM 出口 |
+| `siem_egress` | 172.30.40.0/24 | ioc-engine、vector（+ 可選 `notify-relay`） | 否 | 下游 SIEM 與 webhook 出口 |
 
 沒有任何服務同時屬於全部四個網路。edge 無法解析或到達
 `ioc-engine:9090`；Go API 僅發佈於 loopback。四個即時服務都使用
-`restart: unless-stopped`。
+`restart: unless-stopped`。可選的通知中繼（`compose.notify.yaml`，UID
+65532，唯讀）透過 `make notify-up` 啟動時僅加入 `siem_egress`，`make up`
+不會啟動它。
 
 ### 資料卷與擁有權
 
@@ -141,8 +141,8 @@ T2/T3 需要**先前已持久化的層級**，因此階梯每個請求至多前�
   canary/cadence/trap_probe/exploit/pivot 其中之一（防止 UA + 路徑深度的誤報）。
 - **T2**：先前層級 T1+ `AND trap_probe AND independent >= 2 AND score >= 3`。
 - **T3**：先前層級 T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`。
-- **T4**：在預設 `t4_policy: exploit_only` 下，`exploit_attempt OR
-  pivot_attempt` 會直接跳到 T4；僅憑量能則停留在 T3。舊版
+- **T4**：在預設 `t4_policy: exploit_only` 下，
+  `exploit_attempt OR pivot_attempt` 會直接跳到 T4；僅憑量能則停留在 T3。舊版
   `t4_policy: volume` 路徑使用先前層級 T3 `AND turns >= 16`。
 
 `turns` 是行為者的請求計數。只要行為者持續活躍，層級與鎖定種子絕不降級：
@@ -324,9 +324,11 @@ Go 中清洗（`netip.ParseAddr`、rune 邊界截斷、HTML 轉義）。
 
 - `iocs`：以 IP 為鍵的行為者紀錄，含層級、先前層級、首次/最近出現、是否活躍、
   種子、工作階段、訊號、URI、信賴度、輪替提示、首個層級、層級起始時間、累計
-  訊號計數、最近一次升級觸發，以及證據計數器（`event_count`、`max_score`、
-  `max_independent`、`own_tier`、最近請求的分數與獨立訊號數）。資料列會在最後
-  一次出現後滿一個 IOC TTL（24 小時）時被**刪除**。
+  訊號計數、最近一次升級觸發、證據計數器（`event_count`、`max_score`、
+  `max_independent`、`own_tier`、最近請求的分數與獨立訊號數），以及用戶端
+  歸因（`client_class`、`class_confidence`、`class_factors`、
+  `class_method`）。資料列會在最後一次出現後滿一個 IOC TTL（預設 24 小時，可
+  透過 `MIRAGE_IOC_TTL_HOURS` 設定）時被**刪除**。
 - `ioc_events`：僅追加的逐請求證據（IP、請求 ID、時間戳、層級轉移、分數、
   獨立訊號、回合、URI、方法、UA、行為者、工作階段與種子），保留 30 天，
   **且上限為 100 萬列**，使掃描洪泛無法讓資料庫無限成長。
@@ -339,7 +341,9 @@ Go 中清洗（`netip.ParseAddr`、rune 邊界截斷、HTML 轉義）。
 
 Webhook worker 會在 10 分鐘後回收停滯的 `sending` 資料列，以指數退避重試
 （基數可設定、上限 5 分鐘、最多 5 次；明確設定 `max_retries: 0` 會停用重試），
-並在耗盡後送入死信。OCSF 發現會按 (IP, 層級) 去重，使用持久化的 1 小時滑動
+並在耗盡後送入死信。聊天與值班渠道的報文格式化留在 `ioc-engine` 之外的可選
+通知中繼（`scripts/notify_relay.py` / `compose.notify.yaml`），消費同一份已
+簽章 POST。OCSF 發現會按 (IP, 層級) 去重，使用持久化的 1 小時滑動
 視窗與行程內的 10 分鐘視窗（會清理、有上限），並依大小做 NDJSON 輪替
 （10 MB，3 個檔案）。
 
@@ -347,8 +351,8 @@ Webhook worker 會在 10 分鐘後回收停滯的 `sending` 資料列，以指�
 
 每個 T1–T4 發現都是一條 OCSF v1.10.0 `Detection Finding`：
 `class_uid 2004`、`category_uid 2`、`type_uid 200401`、
-`activity_id 1`、嚴重度 Informational/Low/Medium/High、`metadata.version
-"1.10.0"`、**穩定的** `finding_info.uid`（IP+層級的 UUIDv5，使重複發出可關聯
+`activity_id 1`、嚴重度 Informational/Low/Medium/High、
+`metadata.version "1.10.0"`、**穩定的** `finding_info.uid`（IP+層級的 UUIDv5，使重複發出可關聯
 到同一筆發現）、由證據信賴度帶衍生的 `confidence_id`（Low/Medium/High，而非
 按層級固定）、
 毫秒時間戳、`src_endpoint.ip`、帶 `type_id` 的可觀測項（2 IP Address、

@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](OPERATIONS.md) · [简体中文](OPERATIONS.zh-CN.md)
 
-> 繁體中文版 · [English](OPERATIONS.md)
-
 MirageGate 的部署、設定、API/feeds 與日常維運。設計見
 [ARCHITECTURE.zh-TW.md](ARCHITECTURE.zh-TW.md)；策略理由見
 [DECISIONS.zh-TW.md](DECISIONS.zh-TW.md)；測試與證據見
@@ -120,7 +118,7 @@ curl -si -H 'Host: deception.example.com' http://127.0.0.1:8080/ | head
 | 模式 | `DEPLOY_MODE` | 必要項 | 前置代理 |
 | :--- | :--- | :--- | :--- |
 | 專用誘捕主機 | `direct` | `TLS_HOSTNAME`、`ALLOWED_HOSTS` | 選用 |
-| 正式子路徑 | `base_path` | `BASE_PATH=/staging`、`ALLOWED_HOSTS` | 僅路由該前綴（§3） |
+| 正式子路徑 | `base_path` | `BASE_PATH=/staging`、`ALLOWED_HOSTS`、`MIRAGE_TRUST_PROXY_CIDRS=<代理對端>` | 僅路由該前綴（§3） |
 | WAF/CDN 之後 | `behind_proxy` | `MIRAGE_TRUST_PROXY_CIDRS=<代理對端>`、`ALLOWED_HOSTS` | 還原真實 IP（§2.3）、略過快取（§2.4） |
 
 `make init` 會拒絕未知的 `DEPLOY_MODE`，並在 `base_path` 模式沒有
@@ -141,6 +139,7 @@ DEPLOY_MODE=base_path
 BASE_PATH=/staging
 EXIT_URL=https://www.example.com/
 ALLOWED_HOSTS=www.example.com
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # 前置代理對端
 
 # 位於 nginx/WAF/Cloudflare 之後
 DEPLOY_MODE=behind_proxy
@@ -388,6 +387,7 @@ DEPLOY_MODE=base_path
 BASE_PATH=/staging                     # 乾淨的路徑前綴；"/" = 專用主機
 EXIT_URL=https://www.example.com/      # 出口連結指向真實正式根
 ALLOWED_HOSTS=www.example.com
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32 # 前置代理對端（切勿加入 allowlist）
 ```
 
 ```sh
@@ -492,7 +492,7 @@ make bake && make recreate
 | `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 僅這些對端可提供 `X-Forwarded-For`；渲染並在執行期取聯集 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的影子世界數量 |
 | `MIRAGE_IOC_TTL_HOURS` | 空 | 最後一次請求後 EDL/API/STIX 的保留時間（空 = YAML，預設 24；1–8760） |
-| `MIRAGE_SESSION_TTL_SECONDS` | 空 | 閒置後邊緣層級/種子/IP 下限的記憶時間（空 = YAML，預設 3600） |
+| `MIRAGE_SESSION_TTL_SECONDS` | 空 | 閒置後邊緣層級/種子/IP 下限的記憶時間（空 = YAML，預設 3600；由 `make init` 渲染） |
 | `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 條目上限（空 = YAML，預設 10000） |
 | `MIRAGE_IP_COOLDOWN_MINUTES` | 空 | 每 IP webhook 冷卻；不是層級保留 |
 | `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.mirage.invalid`）；請設定你擁有的網域 |
@@ -614,12 +614,14 @@ DNS 允許）。內部 SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 
 | `GET /api/v1/iocs` | JSON IoC，可篩選 |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
 | `GET /api/v1/iocs/{ip}` | 單一 IoC 與累計證據 |
-| `GET /api/v1/iocs/{ip}/events?limit=100` | 僅附加的請求證據，最新優先 |
-| `GET /api/v1/feeds/edl.txt` | 作用中 IP，每行一個 |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | 僅附加的請求證據，最新優先（`limit` 1–500，預設 100） |
+| `GET /api/v1/feeds/edl.txt` | 作用中 T3/T4 IP，每行一個（上限 `edl_max_entries`） |
 
 `/api/v1/iocs` 查詢參數：`min_tier`（T0–T4，預設全部）、`since`（RFC3339，預設
 24 小時前）、`active`（`true`/`false`，預設 false）、`format`（`json`/`stix`，
-預設 JSON）、`limit`（1–1000，預設 500）。
+預設 JSON）、`limit`（1–1000，預設 500）。`/api/v1/feeds/edl.txt` 僅匯出作用
+中的 T3/T4 IP 且不接受查詢參數；若需一併包含 T2 行為者，請查詢
+`/api/v1/iocs?min_tier=T2&active=true`。
 
 ```sh
 TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
@@ -646,6 +648,9 @@ JSON 結構：
    "evidence": {"event_count": 12, "max_score": 7, "max_independent": 3,
      "distinct_signal_classes": 5, "ip_floor_only": false,
      "last_event_age_s": 180},
+   "client_class": "agent_like", "class_confidence": 72,
+   "class_factors": {"revisit": 28, "think": 32, "write": 12, "archive": 0},
+   "class_method": "heuristic_v1",
    "rotation_hint": true,
    "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
@@ -668,7 +673,14 @@ JSON 結構：
 `low`/`medium`/`high`（`< 35`、`< 70`，其餘 high），OCSF 的 `confidence_id`
 即取自該帶。`request_confidence` 只評估最近一次請求，`evidence` 彙總行為者
 分數背後的計數器。信賴度在讀取時重算，因此閒置行為者會衰減；層級永不下降。
-見 ARCHITECTURE §信賴度模型。
+見 [ARCHITECTURE.zh-TW.md §信賴度模型](ARCHITECTURE.zh-TW.md#信賴度模型)。
+
+`client_class`（`agent_like`、`scanner_like` 或 `unknown`）是依據行為者
+最近請求視窗產生的行為歸因（重訪、思考間隔、寫入動詞、歸檔探測懲罰；絕不
+使用 User-Agent），每次事件後與 `class_confidence`、`class_factors`、
+`class_method` 一併持久化。可透過 `ioc-engine` 上的部分 JSON 環境變數
+`IOC_CLASS_THRESHOLDS` 在執行期微調門檻。見
+[ARCHITECTURE.zh-TW.md §用戶端分類](ARCHITECTURE.zh-TW.md#用戶端分類)。
 
 ### Webhook
 
@@ -697,16 +709,39 @@ ok = hmac.compare_digest(expected, received_signature)
 
 接收端應以恆定時間比較進行驗證，並拒絕過舊的時間戳記。
 
-聊天與值班渠道的投遞維持在邊緣之外：用
-[configs/notify.example.toml](../configs/notify.example.toml) 設定並執行
-[scripts/notify_relay.py](../scripts/notify_relay.py)，即可把同一份已簽章負載分送到
-Telegram、Discord、Slack、Microsoft Teams、Google Chat、Mattermost、
-Rocket.Chat、Matrix、飛書、釘釘、企業微信、ntfy、Gotify、Pushover、PagerDuty、
-SMTP 或任意 HTTP 端點，再把 `webhooks.targets` 指向它。容器化部署可改用可選的
-`compose.notify.yaml` overlay（`make notify-up`，或 `docker compose -f compose.yaml
--f compose.notify.yaml up -d --build notify-relay`），並把目標設為
-`http://notify-relay:9099/hook`；`make up` 不會啟動它。各渠道報文由中繼轉換；上文的
-負載與 HMAC 約定不變。
+### 通知中繼
+
+聊天與值班渠道的報文格式化維持在核心堆疊之外。
+[scripts/notify_relay.py](../scripts/notify_relay.py) 接收同一份已簽章的狀態
+轉移 POST，並分送到 Telegram、Discord、Slack、Microsoft Teams、Google Chat、
+Mattermost、Rocket.Chat、Matrix、飛書、釘釘、企業微信、ntfy、Gotify、
+Pushover、PagerDuty、SMTP 或任意 HTTP 端點，邊緣負載與 HMAC 約定維持不變。
+
+**容器 overlay（建議）：** `compose.notify.yaml` 在 `siem_egress` 上以非
+root、唯讀容器執行中繼。`make up` 不會啟動它。
+
+```sh
+cp configs/notify.example.toml configs/notify.toml   # 設定管道與 secret = "env:WEBHOOK_HMAC_SECRET"
+make notify-check                                    # 驗證設定與 env:/file: 參照
+make notify-up                                       # 建置並啟動 notify-relay
+```
+
+接著在 `configs/miragegate.yaml` 指向它，並執行 `make recreate`：
+
+```yaml
+webhooks:
+  targets: ["http://notify-relay:9099/hook"]         # 主機模式改用 http://172.30.40.1:9099/hook
+  allow_private_targets: true                        # 必要：中繼位於私有網路
+```
+
+**主機模式：** 執行 `python3 scripts/notify_relay.py --config configs/notify.toml`
+（可用 `--check` 驗證，或 `--test` 向所有啟用管道傳送一筆範例 T4 告警），
+目標指向 `siem_egress` 主機閘道（`http://172.30.40.1:9099/hook`）。
+
+請在 `configs/notify.toml` 中設定 `secret = "env:WEBHOOK_HMAC_SECRET"` 以驗
+證 `X-MirageGate-Signature-256`。容器模式下 `compose.notify.yaml` 僅逐項傳
+遞管道憑證，不會傳入 Pull API Bearer Token 或 Valkey 密碼。僅在
+`webhooks.targets` 只列出你受信任的本機中繼時才啟用 `allow_private_targets: true`。
 
 ---
 
@@ -741,12 +776,16 @@ SMTP 或任意 HTTP 端點，再把 `webhooks.targets` 指向它。容器化部�
 | `make up` / `make down` | 啟動 / 停止（**down 會保留資料卷**） |
 | `make down-v` | 停止並刪除資料卷（破壞性） |
 | `make logs` | 追蹤所有即時日誌 |
+| `make notify-up` / `make notify-down` | 啟動 / 停止可選通知中繼 overlay |
+| `make notify-check` / `make notify-logs` | 驗證 `configs/notify.toml` / 追蹤中繼日誌 |
 | `make bake` / `make bake-slm` | 確定性 / llama.cpp 影子世界 |
 | `make test` | Go、Python、Lua 語法 + 單元測試、Vector 與 OpenResty 檢查 |
+| `make validate` | 驗證全部 Compose 檔案並執行 `make test` |
 | `make e2e` / `make e2e-base-path` | 完整容器測試套件（根 / 路徑前綴） |
 | `make verify-isolation` | 執行期邊界檢查 |
 | `make benchmark` / `make loadtest` | 記憶體/延遲與持續並行 |
 | `make firewall-apply` / `make firewall-check` | 主機 DMZ 出口鎖（root） |
+| `make clean` | 停止堆疊並刪除資料卷、烘焙世界、憑證與產生設定（破壞性） |
 
 測試細節與目前證據：[TESTING.zh-TW.md](TESTING.zh-TW.md)。
 
@@ -774,7 +813,8 @@ SMTP 或任意 HTTP 端點，再把 `webhooks.targets` 指向它。容器化部�
 | `error getting credentials` / `Cannot autolaunch D-Bus` | 憑證輔助程式（`credsStore`/`credHelpers`）需要桌面工作階段 | compose 包裝腳本會自動回退至中性輔助程式；修復鑰匙圈/輔助程式即可永久解決 |
 | `base_path` 在 `make setup` 後變回 `/` | 只改了 `configs/miragegate.yaml`（或 e2e basepath 檔案），`.env` 的 `BASE_PATH`/`DEPLOY_MODE` 為空 | 在 `.env` 設定 `DEPLOY_MODE=base_path` 與 `BASE_PATH=/staging`，然後 `make init && make recreate`（或 `make setup`） |
 | `MIRAGE_TRUST_PROXY_CIDRS` 修改不生效 | 未重新渲染 `edge-config.json`，或 edge 容器未重建 | `make init && make recreate`；執行期也會併入環境值 |
-| T4 IP 離開 EDL / 回來變成 T0 | IOC 列保留期（`feeds.ioc_ttl_hours`，24 小時）與邊緣工作階段/IP 下限 TTL（`session_ttl_seconds`，1 小時）都已過期 | 在 `.env` 調高 `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` 並 `make recreate`；長期封鎖請在 WAF 執行（§6） |
+| T4 IP 離開 EDL / 回來變成 T0 | IOC 列保留期（`feeds.ioc_ttl_hours`，24 小時）與邊緣工作階段/IP 下限 TTL（`session_ttl_seconds`，1 小時）都已過期 | 在 `.env` 調高 `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` 並執行 `make init && make recreate`（`make init` 會重新渲染 `edge-config.json`）；長期封鎖請在 WAF 執行（§6） |
+| 通知中繼收不到訊息 / Webhook 因私有 IP 報錯進入死信 | `allow_private_targets` 預設為 `false`（SSRF 攔截），或中繼 HMAC 密鑰/管道設定失敗 | 在 `configs/miragegate.yaml` 設定 `allow_private_targets: true` 並 `make recreate`；用 `make notify-check` 與 `make notify-logs` 排查（§8） |
 | `make down` 遺失資料 | 使用了 `down -v` / `make down-v` | 設計上即具破壞性；請從備份還原 |
 
 ---
@@ -782,14 +822,14 @@ SMTP 或任意 HTTP 端點，再把 `webhooks.targets` 指向它。容器化部�
 ## 12. 正式環境上線檢查清單
 
 - [ ] 專用 DMZ VM/VLAN；不與正式環境共置。
-- [ ] 專用誘捕主機名與真實 TLS 憑證。
+- [ ] 專用誘捕主機名、真實 TLS 憑證，以及 `HOST_GUARD=enforce` 且 `ALLOWED_HOSTS` 僅保留公開網域（移除 `localhost`/`127.0.0.1`）。
 - [ ] `EDGE_BIND_IP` = DMZ 介面；`MGMT_BIND_IP` 為 loopback 或管理 VLAN。
 - [ ] 授權掃描器/監控納入允許清單；絕不包含代理。
 - [ ] 代理覆寫 `X-Forwarded-For`；`trust_proxy_cidrs` 僅設為該代理。
-- [ ] 前面是 Cloudflare 時：realip include 放在 `http {}` 內；`$remote_addr` 是用戶端而非邊緣 IP（§2.3）。
+- [ ] 前面是 Cloudflare 或任意 WAF/CDN 時：realip include 放在 `http {}` 內、`$remote_addr` 是用戶端而非邊緣 IP，且略過回應快取（§2.3–§2.4）。
 - [ ] 已套用主機 `DOCKER-USER` 出口鎖（Docker 重新啟動後須再次套用）。
-- [ ] 專用 SIEM sink；如有需要，設定 EDL/Webhook 封鎖接收端。
+- [ ] 專用 SIEM sink；如有需要，設定 EDL/Webhook 接收端（或啟用帶 HMAC 驗證的可選 `notify-relay`）。
 - [ ] 以試跑模式啟動；驗證 T0/T1/T2 與真實用戶端 IP。
 - [ ] 設定 `MIRAGE_DRY_RUN=false`；在受控測試中驗證 T3/T4。
-- [ ] 設定 `configs/world.json`（自有網域/品牌）並重新烘焙。
+- [ ] 在 `.env` 設定 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`（或設定 `configs/world.json`）並重新烘焙。
 - [ ] 備份 `sqlite_data`/`ocsf_logs`；安排密鑰與憑證輪換。

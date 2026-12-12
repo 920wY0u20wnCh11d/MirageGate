@@ -59,11 +59,13 @@ Offline: baker (network_mode=none) -> worlds/seed_XX + manifest.json
 | `ingress_net` | 172.30.10.0/24 | edge（+ E2E 探针） | 否 | 仅发布入口（Docker 在内部网络上会丢弃发布端口）；出口由主机防火墙锁定 |
 | `edge_net` | 172.30.20.0/24 | edge、valkey | 是 | 会话/事件流总线 |
 | `ioc_net` | 172.30.30.0/24 | valkey、ioc-engine | 是 | 事件消费 |
-| `siem_egress` | 172.30.40.0/24 | ioc-engine、vector | 否 | 下游 SIEM 出口 |
+| `siem_egress` | 172.30.40.0/24 | ioc-engine、vector（+ 可选 `notify-relay`） | 否 | 下游 SIEM 与 webhook 出口 |
 
 没有任何服务同时属于全部四个网络。edge 无法解析或到达
 `ioc-engine:9090`；Go API 仅发布在 loopback。四个实时服务均使用
-`restart: unless-stopped`。
+`restart: unless-stopped`。可选的通知中继（`compose.notify.yaml`，UID
+65532，只读）通过 `make notify-up` 启动时仅加入 `siem_egress`，`make up`
+不会启动它。
 
 ### 卷与属主
 
@@ -138,8 +140,8 @@ T2/T3 需要**先前已持久化的层级**，因此阶梯每个请求至多前�
   canary/cadence/trap_probe/exploit/pivot 之一（防止 UA + 路径深度的误报）。
 - **T2**：先前层级 T1+ `AND trap_probe AND independent >= 2 AND score >= 3`。
 - **T3**：先前层级 T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`。
-- **T4**：默认 `t4_policy: exploit_only` 下，`exploit_attempt OR
-  pivot_attempt` 直接跳到 T4；仅凭流量停留在 T3。旧版
+- **T4**：默认 `t4_policy: exploit_only` 下，
+  `exploit_attempt OR pivot_attempt` 直接跳到 T4；仅凭流量停留在 T3。旧版
   `t4_policy: volume` 路径使用先前层级 T3 `AND turns >= 16`。
 
 `turns` 是行为者的请求计数。只要行为者活跃，层级与锁定种子绝不降级：
@@ -318,9 +320,11 @@ Go 中清洗（`netip.ParseAddr`、rune 边界截断、HTML 转义）。
 
 - `iocs`：以 IP 为键的行为者记录，含层级、先前层级、首次/最近出现、活跃、
   种子、会话、信号、URI、置信度、轮换提示、首层级、层级起始时间、累计信号
-  计数、最近一次升级触发，以及证据计数器（`event_count`、`max_score`、
-  `max_independent`、`own_tier`、最近请求的分值与独立信号数）。行在最后一次
-  出现后一个 IOC TTL（24 小时）被**删除**。
+  计数、最近一次升级触发、证据计数器（`event_count`、`max_score`、
+  `max_independent`、`own_tier`、最近请求的分值与独立信号数），以及客户端
+  归因（`client_class`、`class_confidence`、`class_factors`、
+  `class_method`）。行在最后一次出现后满一个 IOC TTL（默认 24 小时，可通过
+  `MIRAGE_IOC_TTL_HOURS` 配置）被**删除**。
 - `ioc_events`：仅追加的逐请求证据（IP、请求 ID、时间戳、层级转移、分值、
   独立信号、回合、URI、方法、UA、行为者、会话与种子），保留 30 天**且上限
   100 万行**，使扫描洪泛无法无限增长数据库。
@@ -333,15 +337,17 @@ Go 中清洗（`netip.ParseAddr`、rune 边界截断、HTML 转义）。
 
 Webhook worker 在 10 分钟后回收滞留的 `sending` 行，以指数退避重试（基数
 可配置、上限 5 分钟、最多 5 次；显式 `max_retries: 0` 禁用重试），耗尽后进入
-死信。OCSF 发现按 (IP, 层级) 去重，使用持久化的 1 小时滑动窗口与进程内
+死信。聊天与值班渠道的报文格式化留在 `ioc-engine` 之外的可选通知中继
+（`scripts/notify_relay.py` / `compose.notify.yaml`），消费同一份已签名
+POST。OCSF 发现按 (IP, 层级) 去重，使用持久化的 1 小时滑动窗口与进程内
 10 分钟窗口（已清理、有界），并按大小做 NDJSON 轮换（10 MB，3 个文件）。
 
 ### OCSF
 
 每个 T1–T4 发现是一条 OCSF v1.10.0 `Detection Finding`：
 `class_uid 2004`、`category_uid 2`、`type_uid 200401`、
-`activity_id 1`、严重度 Informational/Low/Medium/High、`metadata.version
-"1.10.0"`、**稳定的** `finding_info.uid`（IP+层级的 UUIDv5，使重复发射关联
+`activity_id 1`、严重度 Informational/Low/Medium/High、
+`metadata.version "1.10.0"`、**稳定的** `finding_info.uid`（IP+层级的 UUIDv5，使重复发射关联
 到同一发现）、由证据置信度带派生的 `confidence_id`（Low/Medium/High，而非
 按层级固定）、
 毫秒时间戳、`src_endpoint.ip`、带 `type_id` 的可观测项（2 IP Address、

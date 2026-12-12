@@ -3,7 +3,7 @@
 > English · [简体中文](ARCHITECTURE.zh-CN.md) · [繁體中文](ARCHITECTURE.zh-TW.md)
 
 This document describes the implemented system. The original blueprint is
-the original blueprint in [archive/design-blueprint.md](archive/design-blueprint.md);
+archived in [archive/design-blueprint.md](archive/design-blueprint.md);
 policy decisions and rationale are in [DECISIONS.md](DECISIONS.md).
 
 ---
@@ -62,11 +62,13 @@ Offline: baker (network_mode=none) -> worlds/seed_XX + manifest.json
 | `ingress_net` | 172.30.10.0/24 | edge (+ E2E probes) | no | Published ingress only (Docker discards published ports on internal networks); egress locked by the host firewall |
 | `edge_net` | 172.30.20.0/24 | edge, valkey | yes | Session/stream bus |
 | `ioc_net` | 172.30.30.0/24 | valkey, ioc-engine | yes | Event consumption |
-| `siem_egress` | 172.30.40.0/24 | ioc-engine, vector | no | Downstream SIEM egress |
+| `siem_egress` | 172.30.40.0/24 | ioc-engine, vector (+ optional `notify-relay`) | no | Downstream SIEM and webhook egress |
 
 No service shares all four networks. Edge cannot resolve or reach
 `ioc-engine:9090`; the Go API is published on loopback only. All four live
-services use `restart: unless-stopped`.
+services use `restart: unless-stopped`. The optional notification relay
+(`compose.notify.yaml`, UID 65532, read-only) joins only `siem_egress` when
+started via `make notify-up` and is never started by `make up`.
 
 ### Volumes and ownership
 
@@ -144,9 +146,9 @@ step per request — except the documented exploit/pivot jump to T4:
   path-depth false positives).
 - **T2**: prior tier T1+ `AND trap_probe AND independent >= 2 AND score >= 3`.
 - **T3**: prior tier T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`.
-- **T4**: with the default `t4_policy: exploit_only`, `exploit_attempt OR
-  pivot_attempt` jumps directly to T4; volume alone stays in T3. The legacy
-  `t4_policy: volume` path uses prior tier T3 `AND turns >= 16`.
+- **T4**: with the default `t4_policy: exploit_only`,
+  `exploit_attempt OR pivot_attempt` jumps directly to T4; volume alone stays
+  in T3. The legacy `t4_policy: volume` path uses prior tier T3 `AND turns >= 16`.
 
 `turns` is the actor request count. The tier and locked seed never de-escalate
 while the actor is active: state TTLs (3600 s) slide with each request, and an
@@ -188,8 +190,7 @@ decoy hostname:
   non-empty — is an exact-match list. Entries and request `Host` values are
   lowercased; one trailing dot and a numeric port are stripped.
 - A request whose `Host` is missing, an IP literal, a random vhost or a typo
-  gets `200 text/plain` with the three-byte body `ok
-`, served from an
+  gets `200 text/plain` with the three-byte body `ok\n`, served from an
   internal location: no cookie, no world, no tier, no tarpit, no IOC event,
   no decoy security headers.
 - The guard runs before `base_path`, allowlists and crawler bypass, so even an
@@ -283,12 +284,12 @@ worlds/manifest.json                  aggregate world hashes
 
 `ledger_schema.json` enforces chain order, expired JWT expiry, invalid
 signature marker, host-inside-configured-zone (`world_zone`; the reserved
-`.mirage.invalid` by default, or an operator-owned domain from
-`configs/world.json`), synthetic token shape and file-level metadata. The deterministic generator is reproducible for a given
-(seed, bake date): worlds anchor to the bake day so "active deployments" look
-current while all synthetic credentials stay expired. `--mode=slm` uses
-llama.cpp (pinned release) JSON grammar slots with schema validation and
-deterministic fallback.
+`.mirage.invalid` by default, or an operator-owned domain from `WORLD_DOMAIN`
+or `configs/world.json`), synthetic token shape and file-level metadata. The
+deterministic generator is reproducible for a given (seed, bake date): worlds
+anchor to the bake day so "active deployments" look current while all synthetic
+credentials stay expired. `--mode=slm` uses llama.cpp (pinned release) JSON
+grammar slots with schema validation and deterministic fallback.
 
 ### Optional route leaf randomization
 
@@ -354,10 +355,12 @@ webhooks or OCSF.
 
 - `iocs`: IP-keyed actor record, tier, previous tier, first/last seen,
   active, seed, session, signals, URI, confidence, rotation hint, first tier,
-  tier-since, cumulative signal counts, the last escalation trigger, and the
-  evidence counters (`event_count`, `max_score`, `max_independent`,
-  `own_tier`, latest request score/independence). Rows are **deleted** one
-  IOC TTL (24 h) after last seen.
+  tier-since, cumulative signal counts, the last escalation trigger, evidence
+  counters (`event_count`, `max_score`, `max_independent`, `own_tier`, latest
+  request score/independence), and client-class attribution (`client_class`,
+  `class_confidence`, `class_factors`, `class_method`). Rows are **deleted**
+  one IOC TTL (default 24 h, configurable via `MIRAGE_IOC_TTL_HOURS`) after
+  last seen.
 - `ioc_events`: append-only per-request evidence (IP, request ID, timestamp,
   tier transition, score, independent signals, turns, URI, method, UA, actor,
   session and seed), retained for 30 days **and capped at 1 M rows** so scan
@@ -371,17 +374,19 @@ webhooks or OCSF.
 
 Webhook worker reclaims stale `sending` rows after 10 minutes, retries with
 exponential backoff (base configurable, cap 5 min, max 5 attempts; an explicit
-`max_retries: 0` disables retries), and dead-letters on exhaustion. OCSF
-findings are deduplicated per (IP, tier) with a persisted sliding 1 h window
-and an in-process 10 min window (pruned, bounded), with size-based NDJSON
-rotation (10 MB, 3 files).
+`max_retries: 0` disables retries), and dead-letters on exhaustion. Chat and
+on-call formatting stays outside `ioc-engine` in the optional notification
+relay (`scripts/notify_relay.py` / `compose.notify.yaml`), which consumes the
+same signed POST. OCSF findings are deduplicated per (IP, tier) with a
+persisted sliding 1 h window and an in-process 10 min window (pruned,
+bounded), with size-based NDJSON rotation (10 MB, 3 files).
 
 ### OCSF
 
 Each T1–T4 finding is an OCSF v1.10.0 `Detection Finding`:
 `class_uid 2004`, `category_uid 2`, `type_uid 200401`,
-`activity_id 1`, severity Informational/Low/Medium/High, `metadata.version
-"1.10.0"`, a **stable** `finding_info.uid` (UUIDv5 of IP+tier, so repeated
+`activity_id 1`, severity Informational/Low/Medium/High,
+`metadata.version "1.10.0"`, a **stable** `finding_info.uid` (UUIDv5 of IP+tier, so repeated
 emissions correlate to one finding), `confidence_id` derived from the
 evidence-based confidence band (Low/Medium/High, not a fixed per-tier value),
 ms timestamps, `src_endpoint.ip`, observables with `type_id` (2 IP Address,

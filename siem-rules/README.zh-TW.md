@@ -26,8 +26,9 @@ curl -fsS -H "Authorization: Bearer $IOC_API_BEARER_TOKEN" \
   http://127.0.0.1:9090/api/v1/feeds/edl.txt > miragegate_edl.txt
 ```
 
-將它作為名為 `miragegate_edl`、單欄 `ip` 的 lookup/watchlist 輸送。若希望 T2
-行為者進入交叉集合，使用 `min_tier=T2`。
+將它作為名為 `miragegate_edl`、單欄 `ip` 的 lookup/watchlist 輸送。
+`/api/v1/feeds/edl.txt` 僅匯出作用中 T3/T4 IP；若希望同時把 T2 行為者納入交叉
+集合，請輪詢 `/api/v1/iocs?min_tier=T2&active=true` 並擷取 `.iocs[].ip`。
 
 ## 3. 關聯範例
 
@@ -71,7 +72,8 @@ principal 於 5 分鐘內出現 `miragegate.tier` 為 T2+ 時告警。
 
 1. 確認行為者 IP 不是授權掃描器或 NAT 對端（`ip_floor_only` 證據旗標表示
    層級繼承自共享位址）。
-2. 檢查 EDL/STIX 記錄中的層級、信賴度帶、種子與工作階段訊號。
+2. 檢查 Pull API/STIX 記錄中的層級、信賴度帶、`client_class`（`agent_like`
+   或 `scanner_like`）、種子與工作階段訊號。
 3. 將該 IP 保留在 EDL 中並在 WAF/edge 封鎖。
 4. 若行為者表現出 T2 感知（輪換提示），輪換影子世界池。
 5. 為事件記錄保留 OCSF 發現與 webhook 載荷；不要儲存未經已套用清洗的原始

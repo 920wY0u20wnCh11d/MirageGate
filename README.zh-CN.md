@@ -16,13 +16,13 @@ MirageGate 是一套 Apache-2.0 授权、可自行托管的**诱捕边界**：�
 
 | | |
 | :--- | :--- |
-| 实时容器 | edge（OpenResty/Lua）、Valkey、ioc-engine（Go）、Vector |
+| 实时容器 | edge（OpenResty/Lua）、Valkey、ioc-engine（Go）、Vector（+ 可选 `notify-relay`） |
 | 入口 | `:8080` HTTP、`:8443` TLS + HTTP/2；IPv4/IPv6 |
 | 管理 | Pull API 绑定 `127.0.0.1:9090`（Bearer Token） |
 | 资源 | 参考运行四个容器共 135.9 MiB RSS |
 | 世界 | 默认 4 个（`worlds/seed_XX`，schema 验证 + SHA-256 清单） |
 | 层级 | T1 抖动、T2 逐字节一致的死路、T3 泥沼 + 串联 staging API、T4 对主动利用/枢转断连 |
-| 检测 | 多信号评分、稳定行为者身份、IP 层级下限、层级单调 |
+| 检测 | 多信号评分、稳定行为者身份、IP 层级下限、层级单调、基于证据的置信度、客户端归因 |
 
 ## 快速开始
 
@@ -55,9 +55,9 @@ curl -k https://<诱捕域名>/sitemap.xml
               Vector（验证后的 OCSF 送往 SIEM）
 ```
 
-T0 只观察；T1 需 ≥ 2 个独立信号，锁定一个世界并加入抖动；T2 返回逐字节一致的死路；T3 泥沼延迟并露出串联 staging API；T4 对主动利用/凭据尝试静默断连。信号、转移条件与响应矩阵见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，策略理由见 [docs/DECISIONS.md](docs/DECISIONS.md)。
+T0 只观察；T1 需 ≥ 2 个独立信号，锁定一个世界并加入抖动；T2 返回逐字节一致的死路；T3 泥沼延迟并露出串联 staging API；T4 对主动利用/凭据尝试静默断连。信号、转移条件与响应矩阵见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)，策略理由见 [docs/DECISIONS.zh-CN.md](docs/DECISIONS.zh-CN.md)。
 
-世界内容完全合成：凭据无效，主机名限制在**你控制的区域**内（默认 RFC 2606 的 `.mirage.invalid`；可在 `configs/world.json` 设置自有域名与品牌以提升真实感）。
+世界内容完全合成：凭据无效，主机名限制在**你控制的区域**内（默认 RFC 2606 的 `.mirage.invalid`；可在 `.env` 设置 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`，或在 `configs/world.json` 覆盖以提升真实感）。
 
 可选的 `WORLD_ROUTE_RANDOMIZATION=true` 会按种子改变 debug/deploy 路径的叶名，
 同时保持评分前缀稳定；边缘通过锁定种子的路由表解析路径并支持旧版回退。见
@@ -65,12 +65,13 @@ T0 只观察；T1 需 ≥ 2 个独立信号，锁定一个世界并加入抖动�
 
 ## 配置
 
-- `.env`：绑定地址、端口、TLS 主机名、生成的密钥、试跑开关、主机名守卫（`HOST_GUARD`/`ALLOWED_HOSTS`）、允许列表/可信代理 CIDR，以及可选的逐种子路由随机化 `WORLD_ROUTE_RANDOMIZATION`（由 `make init` 产生，见 [.env.example](.env.example)）。
+- `.env`：绑定地址、端口、TLS 主机名、生成的密钥、试跑开关、部署模式（`DEPLOY_MODE`/`BASE_PATH`/`EXIT_URL`）、主机名守卫（`HOST_GUARD`/`ALLOWED_HOSTS`）、允许列表/可信代理 CIDR、IoC/会话保留期（`MIRAGE_IOC_TTL_HOURS`/`MIRAGE_SESSION_TTL_SECONDS`/`MIRAGE_EDL_MAX_ENTRIES`/`MIRAGE_IP_COOLDOWN_MINUTES`）、烘焙世界区域与品牌（`WORLD_DOMAIN`/`WORLD_ORGANIZATION`）以及可选的逐种子路由随机化 `WORLD_ROUTE_RANDOMIZATION`（由 `make init` 产生，见 [.env.example](.env.example)）。
 - `configs/miragegate.yaml`：层级阈值、T4 策略、泥沼时间、允许列表、代理信任、Webhook 目标、feed 上限。
-- `configs/world.json`：离线 baker 的世界区域、品牌与可选 `route_randomization`。
+- `configs/world.json`：离线 baker 的单次检出世界区域/品牌覆盖与可选 `route_randomization`。
 - `configs/vector.yaml`：SIEM sink（每个目标一个磁盘缓冲 sink）。
+- `configs/notify.toml`（可选）：多渠道聊天/值班通知中继（`scripts/notify_relay.py` 或 `compose.notify.yaml` 配合 `make notify-up`；见 [configs/notify.example.toml](configs/notify.example.toml)）。
 
-完整参考、部署模式（专用主机、正式路径前缀、WAF/CDN 之后）、反向代理、世界真实感与故障排除见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
+完整参考、部署模式（专用主机、正式路径前缀、WAF/CDN 之后）、反向代理、世界真实感与故障排除见 [docs/OPERATIONS.zh-CN.md](docs/OPERATIONS.zh-CN.md)。
 
 ## 安全默认值
 
@@ -92,7 +93,7 @@ make benchmark         # 内存/延迟上限
 make loadtest          # 持续并发
 ```
 
-细节与参考数据见 [docs/TESTING.md](docs/TESTING.md)。
+细节与参考数据见 [docs/TESTING.zh-CN.md](docs/TESTING.zh-CN.md)。
 ⚠️ `make e2e`/`make e2e-base-path` 会重置数据卷，需要保留 IoC 历史请先备份。
 
 ## 文档
@@ -115,7 +116,7 @@ make loadtest          # 持续并发
 ## 已知限制
 
 - 爬虫允许列表基于 User-Agent，可被伪造。
-- 默认 TLS 证书为自签、默认世界区域为 `.mirage.invalid`，两者都是指纹；请设置 `TLS_HOSTNAME` 与 `configs/world.json`（见 [docs/OPERATIONS.md](docs/OPERATIONS.md)）。
+- 默认 TLS 证书为自签、默认世界区域为 `.mirage.invalid`，两者都是指纹；请设置 `TLS_HOSTNAME` 与 `WORLD_DOMAIN`（或 `configs/world.json`，见 [docs/OPERATIONS.zh-CN.md](docs/OPERATIONS.zh-CN.md)）。
 - 主机出口隔离需要 root，Docker 重启后需重新套用。
 - IP 归属可能合并 NAT 对端；自动封锁前请先评估。
 - 主机名守卫是隐蔽而非认证：已知的主机名仍可被发送；DNS、证书透明日志与响应差异仍可能暴露列表中的名称。

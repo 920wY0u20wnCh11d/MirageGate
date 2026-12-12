@@ -13,8 +13,8 @@
 
 | 命令 | 需要 | 证明 |
 | :--- | :--- | :--- |
-| `make test-go` | Go 1.26+ | store/去重/TTL/保留、清洗、API/STIX、OCSF、HMAC/SSRF 拨号器、重试 |
-| `make test-python` | Python 3.10+ | baker schema/一致性/权限、世界区域+品牌、渲染器 YAML 一致性 |
+| `make test-go` | Go 1.26+ | store/去重/TTL/保留、清洗、API/STIX、OCSF、置信度、客户端分类、HMAC/SSRF 拨号器、重试 |
+| `make test-python` | Python 3.10+ | baker schema/一致性/权限、世界区域+品牌、OpenUI 模板、渲染器、env 初始化、通知中继、文档一致性 |
 | `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 语法；信号、IP/CIDR/XFF、清洗、措辞变体 |
 | `make test-vector` | Docker | `configs/vector.yaml` 可验证 |
 | `make test-edge` | Docker | 用真实配置与证书执行 OpenResty `-t` |
@@ -40,9 +40,14 @@
 - OCSF：必需字段、稳定发现 UID、按层级置信度、可观测项、轮换、有界去重映射。
 - Webhook：HMAC 签名/验证、拒绝重定向、拨号期 SSRF 检查（含 DNS 解析到
   loopback）、重试/退避/死信、`max_retries: 0`。
-- 配置：默认值、校验、重试/`base_path` 边界情况。
+- 配置：默认值、校验、重试/`base_path` 边界情况、主机名守卫模式与允许主机名
+  规范化/拒绝，以及 `.env` 保留期覆盖（`MIRAGE_IOC_TTL_HOURS`、
+  `MIRAGE_EDL_MAX_ENTRIES`、`MIRAGE_IP_COOLDOWN_MINUTES`）。
 - 置信度：分段阈值、证据广度/深度/持续性、IP 下限惩罚、陈旧衰减、请求评分、
   饱和裁剪，以及“各因子之和等于最终值”的不变量。
+- 客户端分类：行为分类（`agent_like`/`scanner_like`/`unknown`）、因子求和
+  不变量、`IOC_CLASS_THRESHOLDS` 部分 JSON 覆盖、SQLite 持久化/迁移，以及
+  录制扫描器与代理运行的回归夹具。
 
 ### Python
 
@@ -53,8 +58,21 @@
 - 路由随机化：确定性路由表、唯一路径、schema/链校验、产物/链接/JSON 改写、
   旧版回退、默认关闭与环境/配置优先级。
 - 渲染器：edge JSON 匹配真实 YAML 语义（内联注释），拒绝无效
-  `base_path`/`t4_policy`/阈值类型，规范化/校验 `allowed_hosts` 与
+  `base_path`/`t4_policy`/阈值类型，合并 `.env` 覆盖（部署模式、CIDR、
+  `MIRAGE_SESSION_TTL_SECONDS`），并规范化/校验 `allowed_hosts` 与
   `host_guard` 模式（含 YAML 布尔拼写）。
+- 环境初始化（`test_config_env.py`）：`init-secrets.sh` 从 `.env` 到
+  `configs/edge-config.json` 的端到端渲染、`DEPLOY_MODE` 校验/告警，以及
+  升级时保留 YAML 后备。
+- 通知中继（`test_notify_relay.py`）：TOML/JSON 配置、`env:`/`file:`/
+  `${VAR}` 引用、17 种渠道的 `min_tier` 与转义、HMAC/时间戳校验、重试安全
+  去重，以及拒绝重定向/代理。
+- 镜像拉取与 OpenUI 模板（`test_pull_images.py`、
+  `test_docker_auth_fallback.py`、`test_openui_baker_templates.py`）：
+  按摘要固定的镜像发现、无头凭据助手回退，以及渲染后 HTML 模板的占位符与安全
+  不变量。
+- 文档一致性（`test_docs_parity.py`）：英文、简体中文与繁體中文文档的标题、
+  表格与代码块结构镜像校验。
 
 ### Lua
 
@@ -110,6 +128,9 @@ Valkey ACL 最小权限拒绝、未认证访问被拒、API 仅 loopback、Valke
 | `make loadtest` | PASS — 18 075 次请求 / 15 秒（约 1 200 请求/秒），零 5xx/连接错误 |
 | 指纹探测 | 无 `Server` 头、无 nginx/产品标记、绝对可缓存无 cookie 的 robots/sitemap、TLS 上 `h2` |
 
-历史验证运行、构建前评审与完整实现复审保存在 [archive/](HISTORY.zh-CN.md) 中以便
+主机名守卫检查及后续测试套件在参考运行之后加入：重新运行 `make test-python`
+会执行 131 项测试（覆盖通知中继、env 驱动配置、镜像拉取、OpenUI 模板与文档
+一致性），`make e2e` / `make e2e-base-path` 将分别报告 30 与 18 项检查。
+
+历史验证运行、构建前评审与完整实现复审保存在 [HISTORY.zh-CN.md](HISTORY.zh-CN.md) 中以便
 审计。
-主机名守卫检查在参考运行之后加入；重新运行 `make e2e` / `make e2e-base-path` 将分别报告 30 与 18 项检查。

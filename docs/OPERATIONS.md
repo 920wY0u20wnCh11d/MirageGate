@@ -126,7 +126,7 @@ same shape instead of falling back to a YAML default.
 | Mode | `DEPLOY_MODE` | Required | Front proxy |
 | :--- | :--- | :--- | :--- |
 | Dedicated decoy host | `direct` | `TLS_HOSTNAME`, `ALLOWED_HOSTS` | optional |
-| Production subpath | `base_path` | `BASE_PATH=/staging`, `ALLOWED_HOSTS` | routes only the prefix (§3) |
+| Production subpath | `base_path` | `BASE_PATH=/staging`, `ALLOWED_HOSTS`, `MIRAGE_TRUST_PROXY_CIDRS=<proxy peer>` | routes only the prefix (§3) |
 | Behind WAF/CDN | `behind_proxy` | `MIRAGE_TRUST_PROXY_CIDRS=<proxy peer>`, `ALLOWED_HOSTS` | real-IP restore (§2.3), cache bypass (§2.4) |
 
 `make init` rejects an unknown `DEPLOY_MODE`, and warns when `base_path` mode
@@ -147,6 +147,7 @@ DEPLOY_MODE=base_path
 BASE_PATH=/staging
 EXIT_URL=https://www.example.com/
 ALLOWED_HOSTS=www.example.com
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # the front proxy peer
 
 # Behind nginx/WAF/Cloudflare
 DEPLOY_MODE=behind_proxy
@@ -408,6 +409,7 @@ DEPLOY_MODE=base_path
 BASE_PATH=/staging                     # clean prefix; "/" = dedicated host
 EXIT_URL=https://www.example.com/      # real production root for exit links
 ALLOWED_HOSTS=www.example.com
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32 # your front proxy peer (never allowlist it)
 ```
 
 ```sh
@@ -518,7 +520,7 @@ unioned. Run `make init && make recreate` after editing either source.
 | `MIRAGE_TRUST_PROXY_CIDRS` | empty | Only these peers may supply `X-Forwarded-For`; rendered + unioned at runtime |
 | `MIRAGE_WORLDS` | `4` | Number of worlds baked by `make bake` |
 | `MIRAGE_IOC_TTL_HOURS` | empty | EDL/API/STIX retention after last seen (empty = YAML, default 24; 1–8760) |
-| `MIRAGE_SESSION_TTL_SECONDS` | empty | Edge tier/seed/IP-floor memory after idle (empty = YAML, default 3600) |
+| `MIRAGE_SESSION_TTL_SECONDS` | empty | Edge tier/seed/IP-floor memory after idle (empty = YAML, default 3600; rendered by `make init`) |
 | `MIRAGE_EDL_MAX_ENTRIES` | empty | EDL size cap (empty = YAML, default 10000) |
 | `MIRAGE_IP_COOLDOWN_MINUTES` | empty | Per-IP webhook cooldown; not tier retention |
 | `WORLD_DOMAIN` | empty | Zone for baked worlds (empty = reserved `.mirage.invalid`); set a domain you own |
@@ -650,12 +652,15 @@ its loopback bind; the edge has no public health endpoint.
 | `GET /api/v1/iocs` | JSON IoCs, filterable |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
 | `GET /api/v1/iocs/{ip}` | One IoC with cumulative evidence |
-| `GET /api/v1/iocs/{ip}/events?limit=100` | Append-only request evidence, newest first |
-| `GET /api/v1/feeds/edl.txt` | Active IPs, one per line |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | Append-only request evidence, newest first (`limit` 1–500, default 100) |
+| `GET /api/v1/feeds/edl.txt` | Active T3/T4 IPs, one per line (up to `edl_max_entries`) |
 
 `/api/v1/iocs` query parameters: `min_tier` (T0–T4, default all),
 `since` (RFC3339, default 24 h ago), `active` (`true`/`false`, default false),
 `format` (`json`/`stix`, default JSON), `limit` (1–1000, default 500).
+`/api/v1/feeds/edl.txt` exports active T3/T4 IPs only and takes no query
+parameters; query `/api/v1/iocs?min_tier=T2&active=true` if you also want T2
+actors.
 
 ```sh
 TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
@@ -682,6 +687,9 @@ JSON shape:
    "evidence": {"event_count": 12, "max_score": 7, "max_independent": 3,
      "distinct_signal_classes": 5, "ip_floor_only": false,
      "last_event_age_s": 180},
+   "client_class": "agent_like", "class_confidence": 72,
+   "class_factors": {"revisit": 28, "think": 32, "write": 12, "archive": 0},
+   "class_method": "heuristic_v1",
    "rotation_hint": true,
    "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
@@ -707,7 +715,14 @@ exact contributions and sum to `confidence`, so every score is explainable;
 what OCSF `confidence_id` uses. `request_confidence` scores only the latest
 request, and `evidence` summarizes the counters behind the actor score.
 Confidence is recomputed at read time, so idle actors decay; the tier never
-decreases. See ARCHITECTURE §Confidence model.
+decreases. See [ARCHITECTURE.md §Confidence model](ARCHITECTURE.md#confidence-model).
+
+`client_class` (`agent_like`, `scanner_like` or `unknown`) is a behavioral
+attribution derived from the actor's recent request window (revisits, think
+gaps, write verbs, archive-hunting penalty; never User-Agent), persisted on
+each event along with `class_confidence`, `class_factors` and `class_method`.
+Tune cutoffs at runtime with a partial JSON `IOC_CLASS_THRESHOLDS` override on
+`ioc-engine`. See [ARCHITECTURE.md §Client class](ARCHITECTURE.md#client-class).
 
 ### Webhooks
 
@@ -738,23 +753,48 @@ ok = hmac.compare_digest(expected, received_signature)
 Receivers should verify with constant-time comparison and reject stale
 timestamps.
 
-Chat and on-call delivery stays outside the edge: configure and run
-[scripts/notify_relay.py](../scripts/notify_relay.py) with
-[configs/notify.example.toml](../configs/notify.example.toml) to fan the same
-signed payload out to Telegram, Discord, Slack, Microsoft Teams, Google Chat,
-Mattermost, Rocket.Chat, Matrix, Feishu/Lark, DingTalk, WeCom, ntfy, Gotify,
-Pushover, PagerDuty, SMTP or a generic HTTP endpoint, then point
-`webhooks.targets` at it. For a containerized deployment, run the optional
-`compose.notify.yaml` overlay instead (`make notify-up`, or `docker compose
--f compose.yaml -f compose.notify.yaml up -d --build notify-relay`) and target
-`http://notify-relay:9099/hook`; `make up` never starts it. The relay adapts
-each channel's body; the payload and HMAC contract above are unchanged.
+### Notification relay
+
+Chat and on-call formatting stays outside the core stack.
+[scripts/notify_relay.py](../scripts/notify_relay.py) receives the same signed
+state-transition POST and fans it out to Telegram, Discord, Slack, Microsoft
+Teams, Google Chat, Mattermost, Rocket.Chat, Matrix, Feishu/Lark, DingTalk,
+WeCom, ntfy, Gotify, Pushover, PagerDuty, SMTP or a generic HTTP endpoint
+without changing the edge payload or HMAC contract.
+
+**Containerized overlay (recommended):** `compose.notify.yaml` runs the relay as
+a non-root, read-only container on `siem_egress`. `make up` never starts it.
+
+```sh
+cp configs/notify.example.toml configs/notify.toml   # configure channels & secret = "env:WEBHOOK_HMAC_SECRET"
+make notify-check                                    # validate config and env:/file: references
+make notify-up                                       # build and start notify-relay
+```
+
+Then point `configs/miragegate.yaml` at it and apply with `make recreate`:
+
+```yaml
+webhooks:
+  targets: ["http://notify-relay:9099/hook"]         # or http://172.30.40.1:9099/hook in host mode
+  allow_private_targets: true                        # required because the relay is on a private network
+```
+
+**Host mode:** run `python3 scripts/notify_relay.py --config configs/notify.toml`
+(use `--check` to validate or `--test` to send a sample T4 alert to every
+enabled channel) and target the `siem_egress` host gateway
+(`http://172.30.40.1:9099/hook`).
+
+Set `secret = "env:WEBHOOK_HMAC_SECRET"` in `configs/notify.toml` so the relay
+verifies `X-MirageGate-Signature-256`. In container mode, `compose.notify.yaml`
+passes only individual channel credentials from `.env`, never the Pull API
+bearer token or Valkey passwords. Only enable `allow_private_targets: true`
+when `webhooks.targets` lists your own trusted local relay.
 
 ---
 
 ## 9. SIEM and downstream blocking
 
-- OCSF NDJSON is written to the `ocsf_logs` volume and read read-only by
+- OCSF NDJSON is written to the `ocsf_logs` volume and mounted read-only by
   Vector. Enable a disk-buffered sink in `configs/vector.yaml` (Splunk HEC,
   Elastic/OpenSearch, Sentinel, Chronicle, OTLP). The console sink is enabled
   by default.
@@ -785,12 +825,16 @@ each channel's body; the payload and HMAC contract above are unchanged.
 | `make up` / `make down` | Start / stop (**down keeps data volumes**) |
 | `make down-v` | Stop and delete data volumes (destructive) |
 | `make logs` | Follow all live logs |
+| `make notify-up` / `make notify-down` | Start / stop the optional notification relay overlay |
+| `make notify-check` / `make notify-logs` | Validate `configs/notify.toml` / follow relay logs |
 | `make bake` / `make bake-slm` | Deterministic / llama.cpp worlds |
 | `make test` | Go, Python, Lua syntax + unit, Vector and OpenResty checks |
+| `make validate` | Validate all Compose files + run `make test` |
 | `make e2e` / `make e2e-base-path` | Full container suites (root / path-prefix) |
 | `make verify-isolation` | Runtime boundary checks |
 | `make benchmark` / `make loadtest` | Memory/latency and sustained concurrency |
 | `make firewall-apply` / `make firewall-check` | Host DMZ egress lock (root) |
+| `make clean` | Stop stack, delete volumes, baked worlds, certs and generated configs (destructive) |
 
 Test details and current evidence: [TESTING.md](TESTING.md).
 
@@ -818,7 +862,8 @@ Test details and current evidence: [TESTING.md](TESTING.md).
 | `error getting credentials` / `Cannot autolaunch D-Bus` | Credential helper (`credsStore`/`credHelpers`) needs a desktop session | The compose wrapper falls back to a neutral helper automatically; repair the keyring/helper to make that permanent |
 | `base_path` reverts to `/` after `make setup` | Only `configs/miragegate.yaml` (or the e2e basepath file) was edited; `.env` `BASE_PATH`/`DEPLOY_MODE` are empty | Set `DEPLOY_MODE=base_path` and `BASE_PATH=/staging` in `.env`, then `make init && make recreate` (or `make setup`) |
 | `MIRAGE_TRUST_PROXY_CIDRS` change has no effect | `edge-config.json` was not re-rendered, or the edge container was not recreated | `make init && make recreate`; the runtime also unions the env value |
-| A T4 IP left the EDL / returned as T0 | IOC row retention (`feeds.ioc_ttl_hours`, 24 h) and the edge session/IP-floor TTL (`session_ttl_seconds`, 1 h) both expired | Raise `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` in `.env` and `make recreate`; enforce long blocks in the WAF (§6) |
+| A T4 IP left the EDL / returned as T0 | IOC row retention (`feeds.ioc_ttl_hours`, 24 h) and the edge session/IP-floor TTL (`session_ttl_seconds`, 1 h) both expired | Raise `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` in `.env` and run `make init && make recreate` (`make init` re-renders `edge-config.json`); enforce long blocks in the WAF (§6) |
+| Notification relay receives nothing / webhook dead-letters with private-IP error | `allow_private_targets` is `false` (default SSRF block), or relay HMAC secret / channel config failed | Set `allow_private_targets: true` in `configs/miragegate.yaml` + `make recreate`; check `make notify-check` and `make notify-logs` (§8) |
 | `make down` lost data | Used `down -v` / `make down-v` | Destructive by design; restore from backup |
 
 ---
@@ -826,14 +871,14 @@ Test details and current evidence: [TESTING.md](TESTING.md).
 ## 12. Production checklist
 
 - [ ] Dedicated DMZ VM/VLAN; no production colocation.
-- [ ] Dedicated decoy hostname and a real TLS certificate.
+- [ ] Dedicated decoy hostname, real TLS certificate, and `HOST_GUARD=enforce` with only public names in `ALLOWED_HOSTS` (no `localhost`/`127.0.0.1`).
 - [ ] `EDGE_BIND_IP` = DMZ interface; `MGMT_BIND_IP` loopback or management VLAN.
 - [ ] Authorized scanners/monitoring in the allowlist; never the proxy.
 - [ ] Proxy overwrites `X-Forwarded-For`; `trust_proxy_cidrs` set to the proxy only.
-- [ ] Behind Cloudflare: realip include inside `http {}`; `$remote_addr` is the client, not an edge IP (§2.3).
+- [ ] Behind Cloudflare or any WAF/CDN: realip include inside `http {}`, `$remote_addr` is the client (not an edge IP), and response caching is bypassed (§2.3–§2.4).
 - [ ] Host `DOCKER-USER` egress lock applied (and after Docker restarts).
-- [ ] Dedicated SIEM sink; EDL/webhook blocking receiver if desired.
+- [ ] Dedicated SIEM sink; EDL/webhook receiver (or optional `notify-relay` with HMAC verification) if desired.
 - [ ] Start in dry-run; verify T0/T1/T2 and the real client IP.
 - [ ] Set `MIRAGE_DRY_RUN=false`; verify T3/T4 in a controlled test.
-- [ ] Configure `configs/world.json` (owned domain/brand) and re-bake.
+- [ ] Set `WORLD_DOMAIN` / `WORLD_ORGANIZATION` in `.env` (or `configs/world.json`) and re-bake.
 - [ ] Back up `sqlite_data`/`ocsf_logs`; schedule secret and certificate rotation.

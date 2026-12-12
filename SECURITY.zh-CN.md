@@ -31,8 +31,9 @@ MirageGate 是一个**敌对 DMZ 诱捕边界**。把主机、Docker socket 与�
 ## 2. 不可协商的安全不变量
 
 1. **绝不指向真实基础设施。** 诱捕主机留在操作者控制的区域内：默认是保留的
-   `.mirage.invalid` 区域，或经 `configs/world.json` 指定的自有域名。第三方
-   域名在烘焙时被拒绝，每个合成凭据都显式无效。
+   `.mirage.invalid` 区域，或经 `.env` 的 `WORLD_DOMAIN`（或
+   `configs/world.json`）指定的自有域名。第三方域名在烘焙时被拒绝，每个合成
+   凭据都显式无效。
 2. **绝不仅凭单一弱信号升级。** T1 需要 ≥ 2 个独立信号且至少一个强信号
    （canary/cadence/trap probe）。
 3. **绝不改变 T2 账本。** T2 响应体按固定字段顺序从锁定账本构建；重复探测
@@ -65,6 +66,12 @@ MirageGate 是一个**敌对 DMZ 诱捕边界**。把主机、Docker socket 与�
 网络分段：edge ↔ valkey 在内部 `edge_net`；valkey ↔ ioc-engine 在内部
 `ioc_net`；ioc-engine ↔ vector 在 `siem_egress`。edge 无到 Pull API 或 SIEM
 网络的路由。运行时套件按名称与按 IP 验证这一点。
+
+可选的 `notify-relay` overlay（`compose.notify.yaml`，仅通过 `make notify-up`
+启动）遵循相同的容器加固基线：UID 65532、只读根文件系统、`cap_drop: [ALL]`、
+`no-new-privileges`、64 MiB 内存 / 32 pids 上限，且仅接入 `siem_egress`。
+Compose 仅从 `.env` 逐项传递渠道凭据，绝不传入 Pull API Bearer Token 或
+Valkey 密码。
 
 ---
 
@@ -108,8 +115,8 @@ MirageGate 是一个**敌对 DMZ 诱捕边界**。把主机、Docker socket 与�
 
 - scheme 必须为 `http`/`https`；
 - URL 中无 userinfo；
-- 除非显式启用 `allow_private_targets`（仅测试），否则拒绝字面量私有/
-  loopback/link-local/元数据地址。
+- 除非显式启用 `allow_private_targets`（用于 E2E mock 接收器或受信任的本地
+  通知中继），否则拒绝字面量私有/loopback/link-local/元数据地址。
 
 拨号期，自定义 `net.Dialer` 的 `Control` 钩子重新解析地址并拒绝 loopback、
 RFC1918/ULA、link-local、CGNAT、元数据、多播、未指定、文档与保留范围。这
@@ -123,7 +130,12 @@ RFC1918/ULA、link-local、CGNAT、元数据、多播、未指定、文档与保
 失效接收方绝不阻塞请求路径或 API。
 
 E2E 套件使用 `allow_private_targets: true` 的仅测试配置与本地 mock 接收器。
-生产配置出厂为空目标。
+生产配置出厂为空目标。若为了对接本地通知中继
+（`http://notify-relay:9099/hook` 或 `http://172.30.40.1:9099/hook`）而启用
+`allow_private_targets: true`，请确保 `webhooks.targets` 仅列出该受信任中继
+（容器内 YAML 仍为只读），在 `configs/notify.toml` 中设置
+`secret = "env:WEBHOOK_HMAC_SECRET"` 校验签名，并依托中继自身的出站加固
+（禁用代理、拒绝重定向、去除控制字符与按渠道转义）。
 
 ---
 

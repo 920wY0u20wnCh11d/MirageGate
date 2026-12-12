@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](DECISIONS.md) · [简体中文](DECISIONS.zh-CN.md)
 
-> 繁體中文版 · [English](DECISIONS.md)
-
 策略參考與理由。精確的拓撲、訊號表、轉移條件與回應矩陣見
 [ARCHITECTURE.zh-TW.md](ARCHITECTURE.zh-TW.md)；部署程序見
 [OPERATIONS.zh-TW.md](OPERATIONS.zh-TW.md)；歷史藍圖/評審見
@@ -242,3 +240,57 @@ canary 探測達到的 T4 看起來完全相同。信賴度現在衡量證據：
 - **限制**：`Host` 由用戶端控制，這是隱蔽而非認證。已知主機名仍可存取；
   DNS、CT 日誌、被動 DNS 與回應大小差異可確認猜測的名稱。守衛效果也取決於
   前置代理是否保留 Host。
+
+---
+
+## 18. 用戶端歸因（`heuristic_v1`）
+
+- **決定**：`ioc-engine` 依據行為者最近請求視窗（預設 200 筆、最少 20 筆），
+  透過四個可解釋因子（`revisit`、`think`、`write`、`archive`）計算總和為
+  `class_confidence`（0–99）的分數，將每個行為者標記為 `agent_like`、
+  `scanner_like` 或 `unknown`，持久化於 IoC 資料列並在每次事件後重算。
+- **理由**：威脅層級衡量的是攻擊意圖強度，而非*用戶端類型*。自主代理會在重新
+  規劃後重訪路徑、停頓閱讀（`think_gap_seconds`）並送出表單；大量掃描器則以
+  固定間隔順序掃過路徑並高頻探測歸檔/備份檔案。刻意忽略 User-Agent，因為它
+  極易偽造。
+- **僅供歸因**：`client_class` 絕不改變邊緣路由、分層或泥沼行為，僅供 SOC
+  分診與 SIEM 關聯使用。預設參數由同一邊緣錄製的掃描器與自主代理基準校準
+  （皆保留為回歸夾具），部署可透過部分 JSON 環境變數 `IOC_CLASS_THRESHOLDS`
+  免重建微調門檻。
+- **限制**：單次請求行為者維持 `unknown`；刻意模仿對方特徵可繞過啟發式規則；
+  秒級時間戳記會抹平亞秒級節奏結構。
+
+---
+
+## 19. 行程外通知中繼
+
+- **決定**：聊天與值班渠道的報文格式化放在可選中繼
+  （[scripts/notify_relay.py](../scripts/notify_relay.py) 與
+  `compose.notify.yaml`），而不內建於 `ioc-engine`。核心堆疊維持單一固定的
+  HMAC 簽章 JSON webhook 約定，且 `make up` 永不啟動中繼。
+- **理由**：將 17 種聊天/告警平台的適配塞進 Go 核心會擴大攻擊面、相依範圍與
+  密鑰暴露面。將中繼隔離在 `siem_egress` 上（非 root、唯讀）後，
+  `compose.notify.yaml` 僅傳遞各渠道所需憑證——絕不傳遞 Pull API Bearer
+  Token 或 Valkey 密碼——也允許維運在主機上直接執行同一腳本。
+- **投遞與安全**：設定 `secret` 後中繼會驗證 `X-MirageGate-Signature-256` 與
+  時鐘偏移，拒絕重新導向與代理，去除控制字元並依渠道跳脫，同時維護有界的重試
+  安全去重紀錄，使 `ioc-engine` 重試僅補送失敗渠道。指向私有網路中的中繼需要
+  在唯讀的 `configs/miragegate.yaml` 中啟用 `allow_private_targets: true`。
+
+---
+
+## 20. 可設定保留期與 `.env` 驅動的部署模式
+
+- **決定**：部署層級開關（`DEPLOY_MODE`、`BASE_PATH`、`EXIT_URL`、`HOST_GUARD`、
+  `ALLOWED_HOSTS`、allowlist/trust-proxy CIDR）與保留期旋鈕
+  （`MIRAGE_IOC_TTL_HOURS`、`MIRAGE_SESSION_TTL_SECONDS`、
+  `MIRAGE_EDL_MAX_ENTRIES`、`MIRAGE_IP_COOLDOWN_MINUTES`）皆由 `.env` 驅動，
+  空值保留 `configs/miragegate.yaml` 的設定。
+- **理由**：維運預期 `make setup` / `make recreate` 能從 `.env` 重現目前的部署
+  形態，而不是靜默退回 YAML 預設值；同時，既有僅調整 YAML 的舊部署在升級時不
+  應被覆寫。
+- **24 小時 IoC TTL 與 1 小時工作階段 TTL**：24 小時 IoC 預設值限制 SQLite
+  與 EDL 成長、減少來源 IP（在許多法域屬個人資料）的過度留存、涵蓋一天的分診
+  與 SIEM 攝取視窗，並讓 NAT/CGNAT 與回收雲端 IP 自然衰減（可設 1–8760 小時）。
+  1 小時邊緣工作階段 TTL 刻意較短，僅作為易失執行期記憶（層級、種子、IP 下限）；
+  長期封鎖應透過 EDL 在下游 WAF/防火牆執行。

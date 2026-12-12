@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](TESTING.md) · [简体中文](TESTING.zh-CN.md)
 
-> 繁體中文版 · [English](TESTING.md) · [简体中文](TESTING.zh-CN.md)
-
 如何驗證 MirageGate 部署，以及每個套件證明了什麼。這些是 CI 執行的套件；
 參考主機上的證據在文末。
 
@@ -15,8 +13,8 @@
 
 | 命令 | 需求 | 證明 |
 | :--- | :--- | :--- |
-| `make test-go` | Go 1.26+ | store/去重/TTL/保留、清理、API/STIX、OCSF、HMAC/SSRF 撥號器、重試 |
-| `make test-python` | Python 3.10+ | baker schema/一致性/權限、世界區域 + 品牌、渲染器 YAML 一致性 |
+| `make test-go` | Go 1.26+ | store/去重/TTL/保留、清理、API/STIX、OCSF、信賴度、用戶端分類、HMAC/SSRF 撥號器、重試 |
+| `make test-python` | Python 3.10+ | baker schema/一致性/權限、世界區域 + 品牌、OpenUI 範本、渲染器、env 初始化、通知中繼、文件一致性 |
 | `make test-lua` / `make test-lua-unit` | Docker 或 `luacheck`/`resty` | Lua 語法；訊號、IP/CIDR/XFF、清理、措辭變體 |
 | `make test-vector` | Docker | `configs/vector.yaml` 驗證通過 |
 | `make test-edge` | Docker | 以真實設定與憑證執行 OpenResty `-t` |
@@ -42,9 +40,14 @@
 - OCSF：必要欄位、穩定發現 UID、依層級的信心度、可觀測項、輪換、有界去重映射。
 - Webhook：HMAC 簽章/驗證、拒絕重新導向、撥號期 SSRF 檢查（含 DNS 解析到
   loopback）、重試/退避/死信、`max_retries: 0`。
-- 設定：預設值、驗證、重試/`base_path` 邊界情況。
+- 設定：預設值、驗證、重試/`base_path` 邊界情況、主機名守衛模式與允許主機名
+  正規化/拒絕，以及 `.env` 保留期覆寫（`MIRAGE_IOC_TTL_HOURS`、
+  `MIRAGE_EDL_MAX_ENTRIES`、`MIRAGE_IP_COOLDOWN_MINUTES`）。
 - 信賴度：分段閾值、證據廣度/深度/持續性、IP 下限懲罰、陳舊衰減、請求評分、
   飽和裁剪，以及「各因子之和等於最終值」的不變量。
+- 用戶端分類：行為分類（`agent_like`/`scanner_like`/`unknown`）、因子求和
+  不變量、`IOC_CLASS_THRESHOLDS` 部分 JSON 覆寫、SQLite 持久化/遷移，以及
+  錄製掃描器與代理執行的回歸夾具。
 
 ### Python
 
@@ -56,13 +59,29 @@
 - 路由隨機化：確定性路由表、唯一路徑、schema/鏈結驗證、產物/連結/JSON 改寫、
   舊版回退、預設關閉與環境/設定優先序。
 - 渲染器：edge JSON 符合真實 YAML 語意（內嵌註解），拒絕無效的
-  `base_path`/`t4_policy`/閾值類型。
+  `base_path`/`t4_policy`/閾值類型，合併 `.env` 覆寫（部署模式、CIDR、
+  `MIRAGE_SESSION_TTL_SECONDS`），並正規化/驗證 `allowed_hosts` 與
+  `host_guard` 模式（含 YAML 布林拼寫）。
+- 環境初始化（`test_config_env.py`）：`init-secrets.sh` 從 `.env` 到
+  `configs/edge-config.json` 的端到端渲染、`DEPLOY_MODE` 驗證/警告，以及
+  升級時保留 YAML 後備。
+- 通知中繼（`test_notify_relay.py`）：TOML/JSON 設定、`env:`/`file:`/
+  `${VAR}` 參照、17 種管道的 `min_tier` 與跳脫、HMAC/時間戳記驗證、重試安全
+  去重，以及拒絕重新導向/代理。
+- 映像拉取與 OpenUI 範本（`test_pull_images.py`、
+  `test_docker_auth_fallback.py`、`test_openui_baker_templates.py`）：
+  依摘要固定的映像發現、無頭憑證輔助程式回退，以及渲染後 HTML 範本的佔位符與
+  安全不變量。
+- 文件一致性（`test_docs_parity.py`）：英文、簡體中文與繁體中文文件的標題、
+  表格與程式碼區塊結構鏡像檢查。
 
 ### Lua
 
 語法（`lint-lua.sh`）加上單元測試（`scripts/test-lua.sh`），涵蓋安全關鍵的純
 模組：訊號擷取/誤報（cachebuster、主體中的利用）、與 Go 一致的 IP/CIDR 解析、
-最右側不可信 XFF 的走訪、清理、確定性措辭變體，以及路徑前綴的正規化/剝離。
+最右側不可信 XFF 的走訪、清理、確定性措辭變體、路徑前綴的正規化/剝離，以及
+Host 正規化/允許清單比對（大小寫、連接埠、結尾點、缺失/重複/無效 Host、
+punycode）。
 
 ### 容器 E2E（`make e2e`）
 
@@ -77,7 +96,8 @@ robots/sitemap、無合成泥沼註解）；以及基於證據的信賴度帶（
 
 ### 基礎路徑 E2E（`make e2e-base-path`，`base_path: /staging`）
 
-前綴擁有權與前綴外的不計分 404；重新錨定的入口/鏈/robots/sitemap；前綴限定的
+前綴檢查前的主機名守衛（未知 Host 回傳 `ok`、含 POST、允許的 `Host:port`
+正規化）；前綴擁有權與前綴外的不計分 404；重新錨定的入口/鏈/robots/sitemap；前綴限定的
 Cookie 重複使用；正式退出連結；前綴下的 T0–T4 階梯；完整 URI 遙測保留。
 
 ### 隔離（`make verify-isolation`）
@@ -111,7 +131,9 @@ Valkey ACL 最小權限拒絕、未經驗證的存取遭拒、API 僅 loopback�
 | `make loadtest` | PASS — 18 075 次請求 / 15 秒（約 1 200 請求/秒），零 5xx/連線錯誤 |
 | 指紋探測 | 無 `Server` 標頭、無 nginx/產品標記、絕對可快取且無 Cookie 的 robots/sitemap、TLS 上 `h2` |
 
-歷史驗證執行、建置前評審與完整實作複審保存在 [archive/](HISTORY.zh-TW.md) 中，
-以便稽核。
+主機名守衛檢查及後續測試套件在參考執行之後加入：重新執行 `make test-python`
+會執行 131 項測試（涵蓋通知中繼、env 驅動設定、映像拉取、OpenUI 範本與文件
+一致性），`make e2e` / `make e2e-base-path` 將分別報告 30 與 18 項檢查。
 
-主機名守衛檢查在參考執行之後加入；重新執行 `make e2e` / `make e2e-base-path` 將分別報告 30 與 18 項檢查。
+歷史驗證執行、建置前評審與完整實作複審保存在 [HISTORY.zh-TW.md](HISTORY.zh-TW.md) 中，
+以便稽核。

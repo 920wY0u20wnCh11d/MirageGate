@@ -23,8 +23,20 @@ they are **historical**, not current documentation.
 5. **2026-12-07 additions** — full-capability production path prefix
    (`base_path`), operator-owned world zone/branding, deception-fingerprint
    audit, Lua unit tests, load test, docs consolidation.
-6. **2026-12-08 additions** — evidence-based confidence (`heuristic_v1`) and
-   optional per-seed route leaf randomization with an edge route map.
+6. **2026-12-08 additions** — evidence-based confidence (`heuristic_v1`),
+   optional per-seed route leaf randomization with an edge route map, and
+   explainable client-class attribution (`agent_like` / `scanner_like` /
+   `unknown`) calibrated on recorded baseline runs.
+7. **2026-12-09–10 hardening & ops** — edge host guard (`HOST_GUARD` /
+   `ALLOWED_HOSTS`), headless anonymous image pulls (`make pull`) and
+   low-memory sequential builds, Cloudflare and generic WAF/CDN real-IP and
+   cache-bypass guidance, `.env`-driven deployment modes (`DEPLOY_MODE`,
+   `BASE_PATH`, `EXIT_URL`), and automated multilingual docs-parity checks.
+8. **2026-12-11–12 integrations & retention** — optional multi-channel
+   notification relay (`scripts/notify_relay.py` + `compose.notify.yaml`) and
+   `.env`-configurable IoC/EDL/session retention (`MIRAGE_IOC_TTL_HOURS`,
+   `MIRAGE_SESSION_TTL_SECONDS`, `MIRAGE_EDL_MAX_ENTRIES`,
+   `MIRAGE_IP_COOLDOWN_MINUTES`).
 
 Per-change detail lives in the [CHANGELOG](../CHANGELOG.md); policy rationale
 in [DECISIONS.md](DECISIONS.md).
