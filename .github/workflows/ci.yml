@@ -97,7 +97,20 @@ jobs:
         run: |
           docker compose -f compose.yaml config -q
           docker compose -f compose.baker.yaml config -q
+          docker compose -f compose.yaml -f compose.notify.yaml config -q
+          docker compose -f compose.yaml -f compose.waf-sync.yaml config -q
           docker compose -f compose.yaml -f compose.e2e.yaml --profile e2e config -q
+      - name: OpenUI templates and prompt check
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: baker/openui/package-lock.json
+      - name: Verify OpenUI templates and prompt are up to date
+        working-directory: baker/openui
+        run: |
+          npm ci
+          npm run check
       - name: Vector validate
         run: |
           docker run --rm -v "$PWD/configs/vector.yaml:/etc/vector/vector.yaml:ro" \
@@ -119,10 +132,12 @@ jobs:
           make bake
       - name: Full E2E + isolation
         run: make e2e
+      - name: Benchmark
+        env:
+          BENCH_HOST: "127.0.0.1"
+        run: make benchmark
       - name: Base-path (production prefix) full-capability E2E
         run: make e2e-base-path
-      - name: Benchmark
-        run: make benchmark
       - name: Dump logs on failure
         if: failure()
         run: |
@@ -134,7 +149,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Trivy configuration scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           scan-ref: .
@@ -142,7 +157,7 @@ jobs:
           format: table
           exit-code: "1"
       - name: Trivy secret scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -151,7 +166,7 @@ jobs:
           format: table
           exit-code: "1"
       - name: Trivy dependency report
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .

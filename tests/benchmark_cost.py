@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import random
 import re
 import statistics
@@ -36,6 +37,9 @@ def env_value(key: str) -> str:
 
 
 def edge_host_header() -> str:
+    override = os.environ.get("BENCH_HOST", "").strip()
+    if override:
+        return override
     hosts = ""
     for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
         if line.startswith("ALLOWED_HOSTS="):
@@ -72,7 +76,7 @@ print(json.dumps({"values": values, "status": status}))
 def fresh_edge_probe(path: str, count: int, ua: str) -> tuple[list[float], int]:
     """Run count GET probes from a disposable fresh-IP container."""
     cmd = [
-        "docker", "run", "--rm", "--network", NETWORK,
+        str(ROOT / "scripts" / "docker.sh"), "run", "--rm", "--network", NETWORK,
         "--ip", f"172.30.10.{random.randint(128, 250)}",
         PYTHON_IMAGE, "python", "-c", PROBE_WORKER,
         "edge", "8080", edge_host_header(), path, str(count), ua,
@@ -115,7 +119,7 @@ def parse_mem(text: str) -> int:
 
 def stats(ids: dict[str, str]) -> list[dict]:
     proc = subprocess.run(
-        ["docker", "stats", "--no-stream", "--format", "{{json .}}", *ids.values()],
+        [str(ROOT / "scripts" / "docker.sh"), "stats", "--no-stream", "--format", "{{json .}}", *ids.values()],
         capture_output=True, text=True, timeout=60,
     )
     if proc.returncode != 0:
