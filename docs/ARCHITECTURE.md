@@ -301,8 +301,11 @@ signature marker, host-inside-configured-zone (`world_zone`; the reserved
 or `configs/world.json`), synthetic token shape and file-level metadata. The
 deterministic generator is reproducible for a given (seed, bake date): worlds
 anchor to the bake day so "active deployments" look current while all synthetic
-credentials stay expired. `--mode=slm` uses llama.cpp (pinned release) JSON
-grammar slots with schema validation and deterministic fallback.
+credentials stay expired. For AI-designed custom decoy UI and copy, generate a
+schema-backed OpenUI prompt with `make openui-prompt` (or copy
+[baker/openui/WORLD_DESIGN_PROMPT.md](../baker/openui/WORLD_DESIGN_PROMPT.md)),
+compile the resulting `.openui` programs offline (`make openui-render`), and
+bake deterministically.
 
 ### Optional route leaf randomization
 
@@ -327,8 +330,9 @@ The three HTML pages are authored as OpenUI Lang programs
 decoy component library (`baker/openui/library.mjs`). Only the resulting
 static `.html.tpl` files enter the baker image and the edge: the rendered
 pages carry no JavaScript, images, external fonts or network requests, and
-OpenUI itself is a build-time tool, never part of the live stack. Regenerate
-with `npm run render` in `baker/openui`; see
+OpenUI itself is a build-time tool, never part of the live stack. Generate an
+AI world-design prompt with `make openui-prompt` and regenerate templates with
+`make openui-render` (`npm run render` in `baker/openui`); see
 [baker/openui/README.md](../baker/openui/README.md).
 
 Before any world is locked, T0 pages come from `edge/lua/content.lua`, not

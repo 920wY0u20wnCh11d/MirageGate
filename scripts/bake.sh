@@ -42,16 +42,9 @@ fi
 case "$MODE" in
   deterministic)
     SERVICE="baker"
-    PROFILE=""
-    EXTRA=""
-    ;;
-  slm)
-    SERVICE="baker-slm"
-    PROFILE="--profile slm"
-    EXTRA="--models=/models"
     ;;
   *)
-    echo "usage: $0 [deterministic|slm]" >&2
+    echo "usage: $0 [deterministic]" >&2
     exit 2
     ;;
 esac
@@ -100,10 +93,9 @@ restore() {
 }
 trap restore EXIT INT TERM
 
-# shellcheck disable=SC2086
-"$ROOT_DIR/scripts/compose.sh" -f "$ROOT_DIR/compose.baker.yaml" $PROFILE \
+"$ROOT_DIR/scripts/compose.sh" -f "$ROOT_DIR/compose.baker.yaml" \
   run --rm --no-deps --build "$SERVICE" \
   python bake.py --mode="$MODE" --out=/out/worlds --seeds="$SEEDS" --clean \
-  --config=/etc/miragegate/world.json $EXTRA
+  --config=/etc/miragegate/world.json
 
 printf 'Baked %s worlds into %s (mode=%s)\n' "$SEEDS" "$WORLDS" "$MODE"

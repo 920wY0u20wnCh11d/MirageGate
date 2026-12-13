@@ -882,7 +882,8 @@ SSRF dial-time checks remain enforced for all other targets.
 | `make notify-check` / `make notify-logs` | Validate `configs/notify.toml` / follow relay logs |
 | `make waf-sync-up` / `make waf-sync-down` | Start / stop the optional WAF sync overlay (API targets) |
 | `make waf-sync-check` / `make waf-sync-logs` | Validate `configs/waf-sync.toml` / follow WAF sync logs |
-| `make bake` / `make bake-slm` | Deterministic / llama.cpp worlds |
+| `make bake` | Build and run the deterministic air-gapped baker |
+| `make openui-prompt` / `make openui-render` / `make openui-check` | Print AI OpenUI world-design prompt (`SCENARIO=...`) / render & check templates |
 | `make test` | Go, Python, Lua syntax + unit, Vector and OpenResty checks |
 | `make validate` | Validate all Compose files + run `make test` |
 | `make e2e` / `make e2e-base-path` | Full container suites (root / path-prefix) |

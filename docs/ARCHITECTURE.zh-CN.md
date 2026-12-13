@@ -271,8 +271,10 @@ worlds/manifest.json                  aggregate world hashes
 （`world_zone`；默认保留的 `.mirage.invalid`，或来自 `configs/world.json` 的
 操作者自有域名）、合成令牌形态与文件级元数据。确定性生成器对给定
 （种子，烘焙日期）可复现：世界锚定到烘焙当天，使“活跃部署”看起来是最新的，
-同时所有合成凭据保持过期。`--mode=slm` 使用 llama.cpp（固定发行版）的 JSON
-语法槽位，带 schema 校验与确定性回退。
+同时所有合成凭据保持过期。若需使用 AI 设计自定义诱捕界面与文案，可通过
+`make openui-prompt` 生成基于组件 schema 的 OpenUI 提示词（或直接复制
+[baker/openui/WORLD_DESIGN_PROMPT.md](../baker/openui/WORLD_DESIGN_PROMPT.md)），
+离线渲染生成的 `.openui` 程序（`make openui-render`）后再进行确定性烘焙。
 
 ### 可选的叶名路由随机化
 
@@ -292,8 +294,9 @@ edge 仍能启动。可选的 `exit_url` 配置把对人类安全的“Return to
 （`baker/openui/programs/*.openui`），由一个小型诱捕组件库
 （`baker/openui/library.mjs`）离线服务端渲染。只有渲染出的静态 `.html.tpl`
 文件进入 baker 镜像与 edge：渲染后的页面不含 JavaScript、图片、外部字体或
-网络请求，OpenUI 本身只是构建期工具，绝不进入实时堆栈。在 `baker/openui`
-中用 `npm run render` 重新生成；见
+网络请求，OpenUI 本身只是构建期工具，绝不进入实时堆栈。可用
+`make openui-prompt` 生成 AI 世界设计提示词，并用 `make openui-render`（或
+`baker/openui` 中的 `npm run render`）重新生成模板；见
 [baker/openui/README.md](../baker/openui/README.md)。
 
 在任何世界被锁定之前，T0 页面来自 `edge/lua/content.lua`，而非烘焙产物。

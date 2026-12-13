@@ -32,9 +32,7 @@ class CleanupTests(unittest.TestCase):
             stale.chmod(0o000)
             try:
                 with self.assertRaises(OSError) as raised:
-                    bake.generate(
-                        out, 1, "deterministic", Path("/nonexistent"), None, True
-                    )
+                    bake.generate(out, 1, True)
             finally:
                 stale.chmod(0o700)
             message = str(raised.exception)
@@ -49,7 +47,7 @@ class BakerTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
         cls.out = Path(cls.tmp.name) / "worlds"
-        cls.worlds = bake.generate(cls.out, 3, "deterministic", Path("/nonexistent"), None, True)
+        cls.worlds = bake.generate(cls.out, 3, True)
         cls.schema = bake.load_schema()
 
     @classmethod
@@ -124,7 +122,7 @@ class BakerTests(unittest.TestCase):
 
     def test_deterministic_generation_is_reproducible(self) -> None:
         with tempfile.TemporaryDirectory() as other:
-            worlds = bake.generate(Path(other), 3, "deterministic", Path("/nonexistent"), None, True)
+            worlds = bake.generate(Path(other), 3, True)
         self.assertEqual(
             [json.dumps(w, sort_keys=True) for w in self.worlds],
             [json.dumps(w, sort_keys=True) for w in worlds],
@@ -140,10 +138,6 @@ class BakerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bake.validate_world(bad2, self.schema)
 
-    def test_slm_without_model_falls_back(self) -> None:
-        with tempfile.TemporaryDirectory() as empty:
-            self.assertIsNone(bake.slm_slots(1, Path(empty), None))
-
 
 class WorldRealismTests(unittest.TestCase):
     """Operator branding/zone (configs/world.json) behavior and safety."""
@@ -153,8 +147,7 @@ class WorldRealismTests(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.out = Path(cls.tmp.name) / "worlds"
         cls.config = {"domain": "example.com", "organization": "Acme Corp"}
-        cls.worlds = bake.generate(cls.out, 3, "deterministic", Path("/nonexistent"), None, True,
-                                   cls.config)
+        cls.worlds = bake.generate(cls.out, 3, True, cls.config)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -184,8 +177,7 @@ class WorldRealismTests(unittest.TestCase):
         for world in self.worlds:
             bake.validate_world(world, schema, base_zone="example.com")
         with tempfile.TemporaryDirectory() as other:
-            again = bake.generate(Path(other), 3, "deterministic", Path("/nonexistent"), None,
-                                  True, self.config)
+            again = bake.generate(Path(other), 3, True, self.config)
         self.assertEqual([json.dumps(w, sort_keys=True) for w in self.worlds],
                          [json.dumps(w, sort_keys=True) for w in again])
 
@@ -221,8 +213,7 @@ class WorldRealismTests(unittest.TestCase):
             cfg = bake.load_world_config(Path(empty) / "missing.json")
         self.assertEqual(cfg, {})
         with tempfile.TemporaryDirectory() as other:
-            worlds = bake.generate(Path(other), 1, "deterministic", Path("/nonexistent"), None,
-                                   True, cfg)
+            worlds = bake.generate(Path(other), 1, True, cfg)
         self.assertEqual(worlds[0]["world_zone"], bake.DEFAULT_ZONE)
         self.assertTrue(worlds[0]["staging_host"].endswith(".mirage.invalid"))
 
@@ -236,15 +227,12 @@ class WorldRealismTests(unittest.TestCase):
         self.assertEqual(cfg["domain"], "corp.example.net")
         self.assertEqual(cfg["organization"], "Example Holdings")
 
-    def test_operator_config_beats_slm_slots(self) -> None:
-        slots = {"organization_alias": "Model Guess", "staging_host": "slm-99",
-                 "service": "gateway"}
-        world = bake.build_world(7, slots, self.config)
+    def test_operator_config_overrides_procedural_defaults(self) -> None:
+        custom = dict(self.config, staging_host="edge-blue", service="gateway")
+        world = bake.build_world(7, custom)
         self.assertEqual(world["organization_alias"], "Acme Corp")
-        self.assertIn("acme-corp", world["staging_host"])
-        # Slots still provide variation when the operator left a key unset.
-        loose = bake.build_world(7, {"staging_host": "from-model"}, {})
-        self.assertTrue(loose["staging_host"].startswith("from-model."))
+        self.assertEqual(world["staging_host"], "edge-blue.acme-corp.example.com")
+        self.assertEqual(world["service"]["name"], "gateway")
 
     def test_world_config_rejects_bad_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -272,9 +260,7 @@ class RouteRandomizationTests(unittest.TestCase):
             "organization": "Acme Corp",
             "route_randomization": True,
         }
-        cls.worlds = bake.generate(
-            cls.out, 3, "deterministic", Path("/nonexistent"), None, True, cls.config
-        )
+        cls.worlds = bake.generate(cls.out, 3, True, cls.config)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -317,9 +303,7 @@ class RouteRandomizationTests(unittest.TestCase):
 
     def test_route_randomization_is_deterministic(self) -> None:
         with tempfile.TemporaryDirectory() as other:
-            again = bake.generate(
-                Path(other), 3, "deterministic", Path("/nonexistent"), None, True, self.config
-            )
+            again = bake.generate(Path(other), 3, True, self.config)
         self.assertEqual(
             [json.dumps(w, sort_keys=True) for w in self.worlds],
             [json.dumps(w, sort_keys=True) for w in again],
@@ -327,9 +311,7 @@ class RouteRandomizationTests(unittest.TestCase):
 
     def test_default_is_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as other:
-            worlds = bake.generate(
-                Path(other), 1, "deterministic", Path("/nonexistent"), None, True
-            )
+            worlds = bake.generate(Path(other), 1, True)
         self.assertNotIn("routes", worlds[0])
         self.assertEqual(worlds[0]["chain"], bake.CHAIN)
 
@@ -382,8 +364,7 @@ class EnvWorldConfigTests(unittest.TestCase):
             cfg = bake.merge_world_config({}, {"WORLD_DOMAIN": "corp.example.net",
                                                "WORLD_ORGANIZATION": "Example Holdings"})
             out = Path(tmp) / "worlds"
-            worlds = bake.generate(out, 2, "deterministic", Path("/nonexistent"), None,
-                                   True, cfg)
+            worlds = bake.generate(out, 2, True, cfg)
             self.assertEqual(worlds[0]["world_zone"], "corp.example.net")
             self.assertTrue(worlds[0]["staging_host"].endswith(".corp.example.net"))
             self.assertEqual(worlds[0]["organization_alias"], "Example Holdings")

@@ -135,8 +135,9 @@ Go、渲染器与 Lua 中以相同方式校验。由 `make e2e-base-path` 验证
 `organization`（部署默认在 `.env` 中为 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`，
 按检出的覆盖在 `configs/world.json`，文件优先），使世界看起来像其自身
 staging 环境的泄漏。校验拒绝配置区域之外、裸区域与第三方仿冒的主机；区域
-记录在每个账本（`world_zone`）；凭据保持合成。优先级：操作者配置 > SLM
-槽位 > 程序化默认。默认输出不变。
+记录在每个账本（`world_zone`）；凭据保持合成。优先级：`configs/world.json`
+> `.env`（`WORLD_*`）> 程序化默认。默认输出不变。如需 AI 辅助定制页面与文案，
+使用构建期 OpenUI 世界设计提示词（`make openui-prompt`），而非本地 LLM 容器。
 
 ## 13. 诱捕指纹
 

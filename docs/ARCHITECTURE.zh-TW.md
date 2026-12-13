@@ -274,8 +274,11 @@ worlds/manifest.json                  aggregate world hashes
 區域內（`world_zone`；預設為保留的 `.mirage.invalid`，或來自
 `configs/world.json` 的操作者自有網域）、合成權杖形態與檔案層級的中繼資料。
 確定性產生器對給定的（種子、烘焙日期）可重現：世界會錨定到烘焙當天，使
-「活躍部署」看起來是最新的，同時所有合成憑證都維持過期。`--mode=slm` 使用
-llama.cpp（固定版本）的 JSON 文法槽位，搭配 schema 驗證與確定性回退。
+「活躍部署」看起來是最新的，同時所有合成憑證都維持過期。若需使用 AI 設計
+自訂誘餌介面與文案，可透過 `make openui-prompt` 產生基於元件 schema 的 OpenUI
+提示詞（或直接複製
+[baker/openui/WORLD_DESIGN_PROMPT.md](../baker/openui/WORLD_DESIGN_PROMPT.md)），
+離線渲染 `.openui` 程式（`make openui-render`）後再進行確定性烘焙。
 
 ### 可選的葉名路由隨機化
 
@@ -295,8 +298,9 @@ edge 在啟動時把每個產物預載入 `ngx.shared.mirage_worlds`（這是唯
 （`baker/openui/programs/*.openui`），並由一個小型誘餌元件庫
 （`baker/openui/library.mjs`）離線做伺服器端渲染。只有產生出來的靜態
 `.html.tpl` 檔案會進入 baker 映像與 edge：渲染後的頁面不含 JavaScript、圖片、
-外部字型或網路請求，而 OpenUI 本身只是建置期工具，絕不屬於即時堆疊。在
-`baker/openui` 中以 `npm run render` 重新產生；見
+外部字型或網路請求，而 OpenUI 本身只是建置期工具，絕不屬於即時堆疊。可用
+`make openui-prompt` 產生 AI 世界設計提示詞，並以 `make openui-render`（或
+`baker/openui` 中的 `npm run render`）重新產生範本；見
 [baker/openui/README.md](../baker/openui/README.md)。
 
 在任何世界被鎖定之前，T0 頁面來自 `edge/lua/content.lua`，而非烘焙產物。

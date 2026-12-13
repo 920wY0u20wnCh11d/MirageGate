@@ -164,7 +164,9 @@ in `configs/world.json`, file wins) so worlds read as a leak of their own
 staging setup. Validation refuses hosts outside the
 configured zone, the bare zone, and third-party lookalikes; the zone is
 recorded in each ledger (`world_zone`); credentials stay synthetic. Precedence:
-operator config > SLM slot > procedural default. Default output is unchanged.
+`configs/world.json` > `.env` (`WORLD_*`) > procedural default. Default output
+is unchanged. For AI-assisted UI/copy customization, use the build-time OpenUI
+world-design prompt (`make openui-prompt`) rather than a local LLM container.
 
 ## 13. Deception fingerprints
 

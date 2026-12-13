@@ -73,7 +73,7 @@ class OpenUITemplateTests(unittest.TestCase):
     def test_bake_fills_every_placeholder_without_leaks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "worlds"
-            worlds = bake.generate(out, 2, "deterministic", Path("/nonexistent"), None, True)
+            worlds = bake.generate(out, 2, True)
             for world in worlds:
                 seed_dir = out / world["world_id"]
                 for page in ("index.html", "login.html", "404.html"):
@@ -115,6 +115,50 @@ class OpenUITemplateTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
             for name in PLACEHOLDERS:
                 self.assertEqual((first / name).read_bytes(), (second / name).read_bytes(), name)
+
+    def test_world_design_prompt_carries_contracts(self) -> None:
+        prompt_text = (OPENUI / "WORLD_DESIGN_PROMPT.md").read_text(encoding="utf-8")
+        for component in ("DeployConsole", "SignIn", "NotFound", "NavItem", "Stat", "Check", "Fact"):
+            self.assertIn(component, prompt_text)
+        for placeholder in ("{{ORG}}", "{{HOST}}", "{{VERSION}}", "{{WINDOW}}", "{{ISSUE}}"):
+            self.assertIn(placeholder, prompt_text)
+        for route in bake.CHAIN:
+            self.assertIn(route, prompt_text)
+        self.assertIn("/legacy-admin/login", prompt_text)
+        self.assertIn("Return to Main Site", prompt_text)
+
+    def test_world_design_prompt_generator_and_check(self) -> None:
+        if shutil.which("node") is None or not (OPENUI / "node_modules").is_dir():
+            self.skipTest("node or baker/openui/node_modules not installed")
+        check = subprocess.run(
+            ["node", "prompt.mjs", "--check"],
+            cwd=OPENUI,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(check.returncode, 0, check.stderr or check.stdout)
+
+        page_prompt = subprocess.run(
+            ["node", "prompt.mjs", "--page", "portal"],
+            cwd=OPENUI,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(page_prompt.returncode, 0, page_prompt.stderr)
+        self.assertIn("root = DeployConsole(", page_prompt.stdout)
+        self.assertIn("/api/v2/debug/config", page_prompt.stdout)
+
+        scenario = subprocess.run(
+            ["node", "prompt.mjs", "--scenario", "Fintech staging portal on northstar.example"],
+            cwd=OPENUI,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(scenario.returncode, 0, scenario.stderr)
+        self.assertIn("Fintech staging portal on northstar.example", scenario.stdout)
 
 
 if __name__ == "__main__":

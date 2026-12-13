@@ -828,7 +828,8 @@ webhooks:
 | `make notify-check` / `make notify-logs` | 驗證 `configs/notify.toml` / 追蹤中繼日誌 |
 | `make waf-sync-up` / `make waf-sync-down` | 啟動 / 停止可選 WAF 同步 overlay（API 目標） |
 | `make waf-sync-check` / `make waf-sync-logs` | 驗證 `configs/waf-sync.toml` / 追蹤 WAF 同步日誌 |
-| `make bake` / `make bake-slm` | 確定性 / llama.cpp 影子世界 |
+| `make bake` | 建置並執行確定性離線 baker |
+| `make openui-prompt` / `make openui-render` / `make openui-check` | 輸出 AI OpenUI 世界設計提示詞（可傳 `SCENARIO=...`）/ 渲染並驗證範本 |
 | `make test` | Go、Python、Lua 語法 + 單元測試、Vector 與 OpenResty 檢查 |
 | `make validate` | 驗證全部 Compose 檔案並執行 `make test` |
 | `make e2e` / `make e2e-base-path` | 完整容器測試套件（根 / 路徑前綴） |

@@ -5,7 +5,6 @@ configs/edge-config.basepath.json
 configs/miragegate.yaml
 configs/world.json
 certs/
-models/*.gguf
 worlds/
 __pycache__/
 .pytest_cache/

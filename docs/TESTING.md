@@ -60,10 +60,10 @@ the suites CI runs; evidence from the reference host is at the bottom.
 
 - Baker: every ledger validates against `ledger_schema.json`; chain, host zone,
   expired JWT/invalid signature, manifest hashes, permissions, human exit
-  links, no self-announcing decoy content, deterministic output, SLM fallback.
+  links, no self-announcing decoy content, deterministic output.
 - World zone/branding: hosts confined to the configured zone, branding in
   pages/hosts, invalid zone/organization rejection, missing/bad config,
-  operator-config-over-SLM precedence.
+  operator-config overrides over procedural defaults.
 - Route randomization: deterministic route maps, unique paths, schema/chain
   validation, artifact/link/JSON rewriting, legacy fallback, disabled-by-default
   behavior and env/config precedence.
@@ -80,8 +80,9 @@ the suites CI runs; evidence from the reference host is at the bottom.
   HMAC/timestamp verification, retry-safe dedup, and redirect/proxy refusal.
 - Image pulls & OpenUI templates (`test_pull_images.py`,
   `test_docker_auth_fallback.py`, `test_openui_baker_templates.py`):
-  digest-pinned image discovery, headless credential-helper fallback, and
-  rendered HTML template placeholder/safety invariants.
+  digest-pinned image discovery, headless credential-helper fallback, rendered
+  HTML template placeholder/safety invariants, and OpenUI AI world-design prompt
+  contract/sync checks.
 - Docs parity (`test_docs_parity.py`): heading, table and code-fence structural
   mirroring, relative links, switchers and localized links across English,
   Simplified Chinese and Traditional Chinese docs.
@@ -154,7 +155,7 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | Fingerprint probe | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, `h2` on TLS |
 
 The host-guard checks and subsequent test suites were added after the
-reference run above: a fresh `make test-python` runs 146 tests (covering the
+reference run above: a fresh `make test-python` runs 147 tests (covering the
 notification relay, env-driven config, image pulls, OpenUI templates and docs
 parity), and `make e2e` / `make e2e-base-path` report 30 and 18 checks
 respectively.

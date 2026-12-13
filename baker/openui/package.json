@@ -10,7 +10,9 @@
   },
   "scripts": {
     "render": "node render.mjs",
-    "check": "node render.mjs --check"
+    "check": "node render.mjs --check && node prompt.mjs --check",
+    "prompt": "node prompt.mjs",
+    "prompt:write": "node prompt.mjs --write"
   },
   "dependencies": {
     "@openuidev/lang-core": "1.2.1",

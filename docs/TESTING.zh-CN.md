@@ -54,9 +54,9 @@
 ### Python
 
 - Baker：每个账本通过 `ledger_schema.json` 验证；链、主机区域、过期 JWT/无效
-  签名、清单哈希、权限、人类退出链接、诱捕内容不自报、确定性输出、SLM 回退。
+  签名、清单哈希、权限、人类退出链接、诱捕内容不自报、确定性输出。
 - 世界区域/品牌：主机限制在配置区域内、品牌出现在页面/主机名、无效区域/组织
-  拒绝、缺失/损坏配置、操作者配置优先于 SLM。
+  拒绝、缺失/损坏配置、操作者配置覆盖程序化默认。
 - 路由随机化：确定性路由表、唯一路径、schema/链校验、产物/链接/JSON 改写、
   旧版回退、默认关闭与环境/配置优先级。
 - 渲染器：edge JSON 匹配真实 YAML 语义（内联注释），拒绝无效
@@ -71,8 +71,8 @@
   去重，以及拒绝重定向/代理。
 - 镜像拉取与 OpenUI 模板（`test_pull_images.py`、
   `test_docker_auth_fallback.py`、`test_openui_baker_templates.py`）：
-  按摘要固定的镜像发现、无头凭据助手回退，以及渲染后 HTML 模板的占位符与安全
-  不变量。
+  按摘要固定的镜像发现、无头凭据助手回退、渲染后 HTML 模板的占位符与安全
+  不变量，以及 OpenUI AI 世界设计提示词契约与同步检查。
 - 文档一致性（`test_docs_parity.py`）：英文、简体中文与繁體中文文档的标题、
   表格、代码块、相对链接、语言切换栏与本地化链接校验。
 - 运维 CLI、WAF 同步与健康看门狗（`test_mgctl.py`、`test_waf_sync.py`、
@@ -136,7 +136,7 @@ Valkey ACL 最小权限拒绝、未认证访问被拒、API 仅 loopback、Valke
 | 指纹探测 | 无 `Server` 头、无 nginx/产品标记、绝对可缓存无 cookie 的 robots/sitemap、TLS 上 `h2` |
 
 主机名守卫检查及后续测试套件在参考运行之后加入：重新运行 `make test-python`
-会执行 146 项测试（覆盖通知中继、env 驱动配置、镜像拉取、OpenUI 模板与文档
+会执行 147 项测试（覆盖通知中继、env 驱动配置、镜像拉取、OpenUI 模板与文档
 一致性），`make e2e` / `make e2e-base-path` 将分别报告 30 与 18 项检查。
 
 历史验证运行、构建前评审与完整实现复审保存在 [HISTORY.zh-CN.md](HISTORY.zh-CN.md) 中以便

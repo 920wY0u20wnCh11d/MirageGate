@@ -7,6 +7,16 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **AI OpenUI world-design prompt workflow (replacing `baker-slm`)**:
+  - Removed the heavy `llama.cpp` `baker-slm` build target/service,
+    `baker/grammar.gbnf`, `make bake-slm`, and `--mode=slm` slot-filling code.
+  - Added `baker/openui/prompt.mjs` (`npm run prompt`, `npm run prompt:write`)
+    and committed `baker/openui/WORLD_DESIGN_PROMPT.md` generated directly from
+    `baker/openui/library.mjs` via `@openuidev/react-lang`'s `library.prompt()`,
+    plus `make openui-prompt`, `make openui-render`, and `make openui-check`
+    so operators can design custom decoy worlds with an AI assistant or OpenUI
+    Gateway and compile/bake them deterministically offline.
+
 - **Operational hardening, observability, deception depth & `.env` parity**:
   - **Safe render vs. explicit secret rotation**: `make render` / `make init`
     preserve existing strong Valkey/API/HMAC secrets so day-2 config edits do

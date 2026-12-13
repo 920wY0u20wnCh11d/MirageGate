@@ -4,7 +4,7 @@ DOCKER := ./scripts/docker.sh
 GO ?= go
 E2E_COMPOSE := $(COMPOSE) -f compose.yaml -f compose.e2e.yaml --profile e2e
 
-.PHONY: help setup info init render rotate-secrets status unban bake bake-slm up up-e2e recreate down down-v notify-up notify-down notify-logs notify-check waf-sync-up waf-sync-down waf-sync-logs waf-sync-check logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
+.PHONY: help setup info init render rotate-secrets status unban bake openui-prompt openui-render openui-check up up-e2e recreate down down-v notify-up notify-down notify-logs notify-check waf-sync-up waf-sync-down waf-sync-logs waf-sync-check logs pull build test test-go test-python test-lua test-lua-unit test-vector test-edge e2e e2e-base-path verify-isolation firewall-apply firewall-check benchmark loadtest validate fmt clean
 
 help:
 	@echo "make setup            one-command fresh install (init + bake + up + URL)"
@@ -17,7 +17,9 @@ help:
 	@echo "make pull             pre-pull all pinned public images (no login needed)"
 	@echo "make build            build edge + ioc-engine sequentially (low memory)"
 	@echo "make bake             build and run the deterministic air-gapped baker"
-	@echo "make bake-slm         bake with llama.cpp slot filling (profile slm)"
+	@echo "make openui-prompt    print the AI OpenUI world-design prompt (pass SCENARIO=...)"
+	@echo "make openui-render    render baker/openui/programs/*.openui into templates"
+	@echo "make openui-check     verify OpenUI templates and prompt are up to date"
 	@echo "make up               build and start the hardened live stack"
 	@echo "make recreate         apply config/secret changes, keep data volumes"
 	@echo "make up-e2e           start the stack with E2E overrides (dry-run off)"
@@ -93,8 +95,18 @@ check-worlds:
 bake: check-init
 	./scripts/bake.sh deterministic
 
-bake-slm: check-init
-	./scripts/bake.sh slm
+openui-prompt:
+	@if [ -n "$(SCENARIO)" ]; then \
+		cd baker/openui && node prompt.mjs --scenario "$(SCENARIO)"; \
+	else \
+		cat baker/openui/WORLD_DESIGN_PROMPT.md; \
+	fi
+
+openui-render:
+	cd baker/openui && npm run render
+
+openui-check:
+	cd baker/openui && npm run check
 
 up: check-init check-worlds
 	$(MAKE) build

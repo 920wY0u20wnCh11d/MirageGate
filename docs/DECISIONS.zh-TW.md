@@ -140,8 +140,9 @@ robots 分支；退出連結刻意導向真實的生產根。網域根的 `robot
 `organization`（部署預設在 `.env` 中為 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`，
 每次檢出的覆寫在 `configs/world.json`，以檔案為準），讓世界讀起來像是自身
 staging 環境的外洩。驗證會拒絕設定區域之外、裸區域與第三方仿冒的主機；區域會
-記錄在每個帳本（`world_zone`）；憑證維持合成。優先順序：操作者設定 > SLM
-槽位 > 程序化預設。預設輸出不變。
+記錄在每個帳本（`world_zone`）；憑證維持合成。優先順序：`configs/world.json`
+> `.env`（`WORLD_*`）> 程序化預設。預設輸出不變。如需 AI 輔助客製頁面與文案，
+請使用建置期 OpenUI 世界設計提示詞（`make openui-prompt`），而非本機 LLM 容器。
 
 ## 13. 誘捕指紋
 
