@@ -146,6 +146,44 @@ class EnvRenderTests(unittest.TestCase):
                 self.assertNotEqual(env1[key], env3[key], f"{key} should rotate with --rotate")
             self.assertEqual(env1["MIRAGE_SESSION_SALT"], env3["MIRAGE_SESSION_SALT"])
 
+    def test_all_compose_and_example_env_vars_documented(self) -> None:
+        import re
+
+        env_text = (ROOT / ".env.example").read_text(encoding="utf-8")
+        documented = set(re.findall(r"^(?:#\s*)?([A-Z][A-Z0-9_]+)=", env_text, re.M))
+
+        missing: dict[str, list[str]] = {}
+        compose_files = (
+            "compose.yaml",
+            "compose.notify.yaml",
+            "compose.waf-sync.yaml",
+            "compose.baker.yaml",
+        )
+        for name in compose_files:
+            txt = (ROOT / name).read_text(encoding="utf-8")
+            for var in sorted(set(re.findall(r"\$\{([A-Z][A-Z0-9_]+)(?:[:\-?][^}]*)?\}", txt))):
+                if var not in documented:
+                    missing.setdefault(var, []).append(name)
+
+        example_configs = (
+            "configs/notify.example.toml",
+            "configs/waf-sync.example.toml",
+            "configs/vector.yaml",
+        )
+        for rel in example_configs:
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            for var in sorted(set(re.findall(r"(?:env:|\$\{)([A-Z][A-Z0-9_]+)", txt))):
+                if var == "NAME":
+                    continue
+                if var not in documented:
+                    missing.setdefault(var, []).append(rel)
+
+        self.assertEqual(
+            missing,
+            {},
+            f"Undocumented env vars missing from .env.example: {missing}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

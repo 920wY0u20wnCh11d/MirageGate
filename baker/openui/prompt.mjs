@@ -133,7 +133,7 @@ Update or generate the following files so they belong to one believable organiza
    - \`organization\`: 3–64 characters matching \`^[A-Za-z0-9][A-Za-z0-9 .&_-]{2,63}$\`.
    - \`staging_host\`: optional lowercase hostname prefix (e.g. \`"preprod-east"\`).
    - \`service\`: optional service name (e.g. \`"gateway"\`, \`"portal-api"\`, \`"release-api"\`, \`"orders-api"\`).
-   - \`theme\`: one of \`"deploy_console"\`, \`"ci_runner"\`, \`"api_gateway"\`, \`"internal_wiki"\`, or \`"auto"\`.
+   - \`theme\`: one of \`"deploy_console"\`, \`"api_gateway"\`, \`"ci_runner"\`, \`"saas_admin"\`, or \`"auto"\`.
    - \`route_randomization\`: \`true\` or \`false\`.
 2. **\`baker/openui/programs/portal.openui\`** — root component \`DeployConsole\`.
 3. **\`baker/openui/programs/login.openui\`** — root component \`SignIn\`.

@@ -136,7 +136,7 @@ Valkey ACL 最小权限拒绝、未认证访问被拒、API 仅 loopback、Valke
 | 指纹探测 | 无 `Server` 头、无 nginx/产品标记、绝对可缓存无 cookie 的 robots/sitemap、TLS 上 `h2` |
 
 主机名守卫检查及后续测试套件在参考运行之后加入：重新运行 `make test-python`
-会执行 148 项测试（覆盖通知中继、env 驱动配置、镜像拉取、OpenUI 模板与文档
+会执行 149 项测试（覆盖通知中继、env 驱动配置、镜像拉取、OpenUI 模板与文档
 一致性），`make e2e` / `make e2e-base-path` 将分别报告 30 与 18 项检查。
 
 历史验证运行、构建前评审与完整实现复审保存在 [HISTORY.zh-CN.md](HISTORY.zh-CN.md) 中以便
