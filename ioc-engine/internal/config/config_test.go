@@ -17,6 +17,54 @@ func writeConfig(t *testing.T, body string) string {
 	return path
 }
 
+func TestEnvRetentionOverrides(t *testing.T) {
+	t.Setenv("MIRAGE_IOC_TTL_HOURS", "168")
+	t.Setenv("MIRAGE_EDL_MAX_ENTRIES", "250")
+	t.Setenv("MIRAGE_IP_COOLDOWN_MINUTES", "0")
+	cfg, err := Load(writeConfig(t, "feeds:\n  ioc_ttl_hours: 24\nthresholds:\n  ip_cooldown_minutes: 30\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IOCTTL() != 168*time.Hour {
+		t.Fatalf("env ioc ttl not applied: %v", cfg.IOCTTL())
+	}
+	if cfg.Feeds.EDLMaxEntries != 250 {
+		t.Fatalf("env edl cap not applied: %d", cfg.Feeds.EDLMaxEntries)
+	}
+	if cfg.Cooldown() != 0 {
+		t.Fatalf("env cooldown not applied: %v", cfg.Cooldown())
+	}
+}
+
+func TestEnvRetentionEmptyKeepsYAML(t *testing.T) {
+	t.Setenv("MIRAGE_IOC_TTL_HOURS", "")
+	t.Setenv("MIRAGE_EDL_MAX_ENTRIES", "")
+	t.Setenv("MIRAGE_IP_COOLDOWN_MINUTES", "")
+	cfg, err := Load(writeConfig(t, "feeds:\n  ioc_ttl_hours: 72\nthresholds:\n  ip_cooldown_minutes: 15\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IOCTTL() != 72*time.Hour || cfg.Cooldown() != 15*time.Minute {
+		t.Fatalf("empty env overrode YAML: %v %v", cfg.IOCTTL(), cfg.Cooldown())
+	}
+}
+
+func TestEnvRetentionInvalidRejected(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"MIRAGE_IOC_TTL_HOURS", "0"},
+		{"MIRAGE_IOC_TTL_HOURS", "soon"},
+		{"MIRAGE_EDL_MAX_ENTRIES", "0"},
+		{"MIRAGE_IP_COOLDOWN_MINUTES", "-1"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			if _, err := Load(writeConfig(t, "")); err == nil {
+				t.Fatalf("expected %s=%q to be rejected", tc.key, tc.value)
+			}
+		})
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, "thresholds:\n  ip_cooldown_minutes: 30\n"))
 	if err != nil {
@@ -169,5 +217,35 @@ func TestMaxRetriesDefaultAndExplicitZero(t *testing.T) {
 	}
 	if _, err := Load(writeConfig(t, "webhooks:\n  max_retries: 21\n")); err == nil {
 		t.Fatal("expected out-of-range max_retries to be rejected")
+	}
+}
+
+func TestScopedAllowedPrivateHostsAndNewEnvOverrides(t *testing.T) {
+	t.Setenv("MIRAGE_WEBHOOK_TARGETS", "http://127.0.0.1:9099/hook")
+	t.Setenv("MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS", "127.0.0.1:9099")
+	t.Setenv("MIRAGE_EVIDENCE_RETENTION_DAYS", "14")
+	t.Setenv("MIRAGE_EVIDENCE_MAX_ROWS", "25000")
+	t.Setenv("MIRAGE_T4_POLICY", "volume")
+	t.Setenv("MIRAGE_PIVOT_PREFIXES", "/admin,/internal-api")
+	t.Setenv("MIRAGE_IPV6_PREFIX_LEN", "48")
+
+	cfg, err := Load(writeConfig(t, "webhooks:\n  timeout_seconds: 5\n"))
+	if err != nil {
+		t.Fatalf("expected scoped allowed_private_hosts to pass validation: %v", err)
+	}
+	if len(cfg.Webhooks.Targets) != 1 || cfg.Webhooks.Targets[0] != "http://127.0.0.1:9099/hook" {
+		t.Fatalf("unexpected targets: %#v", cfg.Webhooks.Targets)
+	}
+	if cfg.Feeds.EvidenceRetentionDays != 14 || cfg.Feeds.EvidenceMaxRows != 25000 {
+		t.Fatalf("unexpected evidence retention: %+v", cfg.Feeds)
+	}
+	if cfg.T4Policy != "volume" || len(cfg.PivotPrefixes) != 2 || cfg.IPv6PrefixLen != 48 {
+		t.Fatalf("unexpected policy overrides: t4=%s pivots=%v v6=%d", cfg.T4Policy, cfg.PivotPrefixes, cfg.IPv6PrefixLen)
+	}
+
+	// Private target NOT in allowed_private_hosts must still be rejected.
+	t.Setenv("MIRAGE_WEBHOOK_TARGETS", "http://127.0.0.1:8888/hook")
+	if _, err := Load(writeConfig(t, "webhooks:\n  timeout_seconds: 5\n")); err == nil {
+		t.Fatal("expected non-allowlisted private target port to be rejected")
 	}
 }

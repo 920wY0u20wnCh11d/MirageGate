@@ -20,13 +20,13 @@ Apache-2.0 · Docker Compose · OpenResty + Valkey + Go + Vector · no live LLM.
 
 | | |
 | :--- | :--- |
-| Live containers | edge (OpenResty/Lua), Valkey, ioc-engine (Go), Vector |
+| Live containers | edge (OpenResty/Lua), Valkey, ioc-engine (Go), Vector (+ optional `notify-relay`) |
 | Ingress | `:8080` HTTP, `:8443` TLS + HTTP/2; IPv4/IPv6 |
 | Management | Pull API on `127.0.0.1:9090` (bearer token) |
 | Footprint | 135.9 MiB total RSS in the reference run |
 | Baked worlds | 4 by default (`worlds/seed_XX`, schema-validated, SHA-256 manifest) |
 | Tiers | T1 jitter, T2 byte-identical dead ends, T3 tarpit + chained staging API, T4 drop on active exploit/pivot |
-| Detection | multi-signal scoring, actor identity, IP tier floor, monotonic tiers |
+| Detection | multi-signal scoring, actor identity, IP tier floor, monotonic tiers, evidence-based confidence, client-class attribution |
 
 ## Quickstart
 
@@ -73,8 +73,8 @@ Signals, transition conditions and the response matrix are in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
 Worlds are strictly synthetic: credentials are invalid, hosts are confined to
-a zone you control (default RFC 2606 `.mirage.invalid`; configure
-`configs/world.json` with your own domain/brand for realism).
+a zone you control (default RFC 2606 `.mirage.invalid`; set `WORLD_DOMAIN` /
+`WORLD_ORGANIZATION` in `.env` or override in `configs/world.json` for realism).
 
 Optional `WORLD_ROUTE_RANDOMIZATION=true` varies the leaf names of debug/deploy
 paths per seed while keeping the scoring prefixes stable; the edge resolves the
@@ -84,18 +84,23 @@ locked seed’s route map with legacy fallback. See
 ## Configuration
 
 - `.env` — bind addresses, ports, TLS hostname, generated secrets, dry-run,
-  host guard (`HOST_GUARD`/`ALLOWED_HOSTS`), allowlist/trusted-proxy CIDRs,
-  the baked-world zone/brand (`WORLD_DOMAIN`/`WORLD_ORGANIZATION`) and
-  optional per-seed route randomization (`WORLD_ROUTE_RANDOMIZATION`);
-  see [.env.example](.env.example).
+  deployment mode (`DEPLOY_MODE`/`BASE_PATH`/`EXIT_URL`), host guard
+  (`HOST_GUARD`/`ALLOWED_HOSTS`), allowlist/trusted-proxy CIDRs, IoC/session
+  retention (`MIRAGE_IOC_TTL_HOURS`/`MIRAGE_SESSION_TTL_SECONDS`/
+  `MIRAGE_EDL_MAX_ENTRIES`/`MIRAGE_IP_COOLDOWN_MINUTES`), baked-world
+  zone/brand (`WORLD_DOMAIN`/`WORLD_ORGANIZATION`) and optional per-seed route
+  randomization (`WORLD_ROUTE_RANDOMIZATION`); see [.env.example](.env.example).
 - `configs/miragegate.yaml` — tier thresholds, T4 policy, tarpit timings,
   allowlists, proxy trust, webhook targets, feed limits.
-- `configs/world.json` — world zone/branding and optional
+- `configs/world.json` — per-checkout world zone/branding override and optional
   `route_randomization` for the offline baker.
 - `configs/vector.yaml` — SIEM sink(s); one disk-buffered sink per destination.
+- `configs/notify.toml` (optional) — multi-channel chat/on-call relay
+  (`scripts/notify_relay.py` or `compose.notify.yaml` via `make notify-up`;
+  see [configs/notify.example.toml](configs/notify.example.toml)).
 
-Full reference, deployment recipes (dedicated hostname, reverse proxy,
-production path prefix, world realism) and troubleshooting:
+Full reference, deployment modes (dedicated host, production path prefix,
+behind WAF/CDN), reverse proxy, world realism and troubleshooting:
 [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Safety defaults
@@ -152,7 +157,8 @@ Every guide above except `CHANGELOG.md` has a Simplified and Traditional Chinese
 - Crawler allowlisting is User-Agent based and spoofable.
 - The default TLS certificate is self-signed and the default world zone is
   `.mirage.invalid`; both are fingerprints — set `TLS_HOSTNAME` and
-  `configs/world.json` (see [docs/OPERATIONS.md](docs/OPERATIONS.md)).
+  `WORLD_DOMAIN` (or `configs/world.json`; see
+  [docs/OPERATIONS.md](docs/OPERATIONS.md)).
 - Host egress isolation requires root and must be re-applied after Docker
   restarts.
 - IP-level attribution can merge NAT peers; review before auto-blocking.

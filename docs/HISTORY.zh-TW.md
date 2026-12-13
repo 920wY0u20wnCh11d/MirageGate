@@ -21,8 +21,18 @@ MirageGate 由一份書面藍圖建構，在編碼前經過評審，之後又受
    漂移、無界 fail-open），以及生命週期/feed/維運缺口。
 5. **2026-12-07 增補** —— 完整能力的正式路徑前綴（`base_path`）、操作者自有的
    世界區域/品牌、誘捕指紋稽核、Lua 單元測試、負載測試、文件整合。
-6. **2026-12-08 增補** —— 基於證據的置信度（`heuristic_v1`）與可選的逐種子
-   路由葉名隨機化及邊緣路由表。
+6. **2026-12-08 增補** —— 基於證據的信賴度（`heuristic_v1`）、可選的逐種子
+   路由葉名隨機化及邊緣路由表，以及由錄製基準校準的可解釋用戶端歸因
+   （`agent_like` / `scanner_like` / `unknown`）。
+7. **2026-12-09–10 強化與維運** —— 邊緣主機名守衛（`HOST_GUARD` /
+   `ALLOWED_HOSTS`）、無頭匿名映像拉取（`make pull`）與低記憶體循序建置、
+   Cloudflare 及通用 WAF/CDN 真實 IP 與快取略過指南、`.env` 驅動的部署模式
+   （`DEPLOY_MODE`、`BASE_PATH`、`EXIT_URL`），以及自動化多語系文件一致性檢查。
+8. **2026-12-11–12 整合與保留期** —— 可選的多管道通知中繼
+   （`scripts/notify_relay.py` + `compose.notify.yaml`），以及透過 `.env`
+   可設的 IoC/EDL/工作階段保留期（`MIRAGE_IOC_TTL_HOURS`、
+   `MIRAGE_SESSION_TTL_SECONDS`、`MIRAGE_EDL_MAX_ENTRIES`、
+   `MIRAGE_IP_COOLDOWN_MINUTES`）。
 
 逐項變更細節見 [CHANGELOG](../CHANGELOG.md)；策略理由見
 [DECISIONS.zh-TW.md](DECISIONS.zh-TW.md)。

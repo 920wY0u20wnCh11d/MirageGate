@@ -7,6 +7,95 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Change-only WAF sync**: `scripts/waf_sync.py` tracks per-target synced IP
+  sets (and supports `--state-file` + `--force` for `--once` timer runs),
+  skipping outbound Cloudflare/CrowdSec/webhook/nftables/file writes when a
+  target's active IP set is unchanged while retrying only failed targets.
+
+- **AI OpenUI world-design prompt workflow (replacing `baker-slm`)**:
+  - Removed the heavy `llama.cpp` `baker-slm` build target/service,
+    `baker/grammar.gbnf`, `make bake-slm`, and `--mode=slm` slot-filling code.
+  - Added `baker/openui/prompt.mjs` (`npm run prompt`, `npm run prompt:write`)
+    and committed `baker/openui/WORLD_DESIGN_PROMPT.md` generated directly from
+    `baker/openui/library.mjs` via `@openuidev/react-lang`'s `library.prompt()`,
+    plus `make openui-prompt`, `make openui-render`, and `make openui-check`
+    so operators can design custom decoy worlds with an AI assistant or OpenUI
+    Gateway and compile/bake them deterministically offline.
+
+- **Operational hardening, observability, deception depth & `.env` parity**:
+  - **Safe render vs. explicit secret rotation**: `make render` / `make init`
+    preserve existing strong Valkey/API/HMAC secrets so day-2 config edits do
+    not break SIEM pollers or `notify-relay`; `make rotate-secrets`
+    (`./scripts/init-secrets.sh --rotate`) rotates credentials explicitly.
+  - **`.env` control & Compose wiring**: wired `IOC_CLASS_THRESHOLDS`,
+    `MGMT_PORT`, runtime `MIRAGE_SESSION_TTL_SECONDS` on `edge`, Vector SIEM
+    sink tokens (`SPLUNK_HEC_TOKEN`, `ELASTIC_*`, `AZURE_*`, `CHRONICLE_TOKEN`),
+    and policy overrides (`MIRAGE_T4_POLICY`, `MIRAGE_PIVOT_PREFIXES`,
+    `MIRAGE_CRAWLER_ALLOWLIST` / `MIRAGE_DISABLE_CRAWLER_ALLOWLIST`,
+    `MIRAGE_IPV6_PREFIX_LEN`, `MIRAGE_JA4_HEADER`, `MIRAGE_TLS_STRICT_SNI`,
+    `MIRAGE_WEBHOOK_TARGETS`, `MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS`,
+    `MIRAGE_EVIDENCE_RETENTION_DAYS`, `MIRAGE_EVIDENCE_MAX_ROWS`, `WORLD_THEME`).
+  - **Scoped SSRF private-host allowlist**: `webhooks.allowed_private_hosts`
+    permits private IPs only for exact `host[:port]` entries (e.g.
+    `notify-relay:9099`) while keeping dial-time SSRF blocking active for all
+    other webhook targets.
+  - **Observability & operator unban**: Bearer-authenticated Prometheus
+    `GET /metrics` and `DELETE /api/v1/iocs/{ip}` (deletes SQLite state and
+    clears Valkey `sess:ip:`/`sess:` keys via least-privilege `ioc_user`
+    `+del`), plus `scripts/mgctl.py` (`make status`, `make unban IP=<ip>`).
+  - **`client_class` in OCSF & webhooks**: OCSF `unmapped` blocks, webhook
+    payloads, and `notify_relay.py` alerts now include `client_class` and
+    `class_confidence`.
+  - **Edge deception & attribution depth**: IPv6 `/64` prefix floor
+    aggregation (`ipv6_prefix_len`, matching Go's RFC 5952 canonical prefix),
+    optional trusted-proxy JA4 fingerprint correlation (`ja4_header`),
+    interactive deterministic T3 JWT validation responses, and opt-in direct
+    TLS strict-SNI handshake rejection (`tls_strict_sni`).
+  - **Pluggable world themes**: `WORLD_THEME` / `world.json` `"theme"`
+    supports `deploy_console`, `api_gateway`, `ci_runner`, `saas_admin`, and
+    `auto` (rotates themes across seeds while preserving all safety invariants).
+  - **Downstream WAF/firewall EDL sync & operational alerts**:
+    `scripts/waf_sync.py`, `configs/waf-sync.example.toml`, the separate
+    hardened `compose.waf-sync.yaml` overlay (`make waf-sync-up`, isolated
+    from `notify-relay`), and host `deploy/miragegate-waf-sync.{service,timer}`
+    sync filtered active IoCs to Cloudflare IP Lists, CrowdSec LAPI, host
+    `nftables` sets, atomic Nginx `deny`/CSV/plain files, or a SOAR webhook.
+    `scripts/notify_relay.py` now supports `miragegate.waf_sync` (batched
+    diff + edge-triggered error/recovery) and `miragegate.system_status`
+    events with per-channel `events` routing; `scripts/health_watch.py` and
+    `deploy/miragegate-health-watch.{service,timer}` watch `/healthz`,
+    dead-letter webhooks, Valkey telemetry errors, and TLS cert expiry with
+    optional external heartbeat pings.
+- **Retention configurable from `.env`**: `MIRAGE_IOC_TTL_HOURS` (EDL, Pull
+  API and STIX retention after last seen, 1–8760), `MIRAGE_SESSION_TTL_SECONDS`
+  (edge tier/seed/IP-floor memory), `MIRAGE_EDL_MAX_ENTRIES` and
+  `MIRAGE_IP_COOLDOWN_MINUTES` override the engine/edge configuration; empty
+  values keep the YAML, and compose passes them to the ioc-engine. Docs
+  explain why the 24 h default exists (bounded SQLite/EDL growth, data
+  minimization, NAT/CGNAT and recycled-IP decay) and how to keep a returning
+  T4 IP in the feed. New Go config and renderer env-override tests.
+- **Notification relay**: `scripts/notify_relay.py` fans the HMAC-signed
+  state-transition webhook out to Telegram, Discord, Slack, Microsoft Teams,
+  Google Chat, Mattermost, Rocket.Chat, Matrix, Feishu/Lark, DingTalk, WeCom,
+  ntfy, Gotify, Pushover, PagerDuty, SMTP or a generic HTTP endpoint, with a
+  TOML/JSON config (`env:`/`file:`/`${VAR}` references, per-channel
+  `min_tier`), retry-safe dedup, optional signature verification and
+  `--check`/`--test`. It runs from the host or as the optional
+  `compose.notify.yaml` overlay (`make notify-up`); `make up` and the edge
+  payload are unchanged. New `tests/test_notify_relay.py` and a docs pointer
+  in all three languages.
+- **Deployment modes driven by `.env`**: `DEPLOY_MODE=direct|base_path|behind_proxy`
+  plus `BASE_PATH` and `EXIT_URL` are now rendered into
+  `configs/edge-config.json` by `make init`, together with the existing
+  `HOST_GUARD`/`ALLOWED_HOSTS` and CIDR overrides. A base-path deployment
+  therefore survives `make setup` instead of falling back to `/`, and editing
+  `MIRAGE_TRUST_PROXY_CIDRS` (or the allowlist) in `.env` is reflected in the
+  rendered config, not only at runtime. Empty values keep the YAML fallback,
+  so upgrading does not override an existing YAML-only install. `make init`
+  validates the mode and warns about a missing prefix or trust CIDRs;
+  `.env.example` documents all three presets. New
+  `tests/test_config_env.py`, renderer env-override tests and a docs-parity
+  test.
 - **Cloudflare client-IP guidance**: new `deploy/cloudflare-realip.conf.example`
   and `docs/OPERATIONS.md` §2.3 (all three languages) cover the deployment
   where Cloudflare terminates TLS, so nginx's `$remote_addr` is an edge

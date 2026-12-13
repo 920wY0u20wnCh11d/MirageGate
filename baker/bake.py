@@ -7,8 +7,10 @@ data is ever read, and no live model inference happens in the request path.
 Modes
 -----
 deterministic : seeded procedural generation (stdlib + jsonschema only).
-slm           : optional llama.cpp slot filling with schema-validated output and
-                a deterministic fallback whenever the model output is unusable.
+                To design custom decoy UI/copy with an AI assistant, use the
+                OpenUI world-design prompt in baker/openui/WORLD_DESIGN_PROMPT.md
+                (`make openui-prompt`), render templates with `npm run render`,
+                then bake deterministically.
 
 Branding and zone
 -----------------
@@ -63,7 +65,6 @@ import random
 import re
 import shutil
 import stat
-import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,7 +77,6 @@ except ImportError as exc:  # pragma: no cover - exercised by packaging
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 SCHEMA_PATH = HERE / "ledger_schema.json"
-GRAMMAR_PATH = HERE / "grammar.gbnf"
 
 # Default synthetic zone (RFC 2606 reserved: never resolves). Operators who
 # need more realism can point worlds at a zone they actually own via the
@@ -156,6 +156,88 @@ NOUNS = [
 ]
 SERVICES = ["gateway", "portal-api", "release-api", "orders-api"]
 REGIONS = ["eu-west-1", "us-east-1", "us-west-2", "ap-southeast-1"]
+
+WORLD_THEMES = ("deploy_console", "api_gateway", "ci_runner", "saas_admin")
+THEME_SPECS: dict[str, dict[str, object]] = {
+    "deploy_console": {},
+    "api_gateway": {
+        "css": {
+            "--canvas": "#f5f3ff",
+            "--navy": "#1e1b4b",
+            "--brand": "#4f46e5",
+            "--brand-strong": "#4338ca",
+        },
+        "replacements": (
+            ("Staging Portal", "API Gateway Console"),
+            ("Staging environment", "Edge gateway"),
+            ("Deployment overview", "Gateway routing overview"),
+            ("Release Portal", "Gateway Admin"),
+        ),
+    },
+    "ci_runner": {
+        "css": {
+            "--canvas": "#f4f4f5",
+            "--navy": "#064e3b",
+            "--brand": "#059669",
+            "--brand-strong": "#047857",
+        },
+        "replacements": (
+            ("Staging Portal", "Build & Runner Control"),
+            ("Staging environment", "CI runner cluster"),
+            ("Deployment overview", "Pipeline runner status"),
+            ("Release Portal", "Runner Control"),
+        ),
+    },
+    "saas_admin": {
+        "css": {
+            "--canvas": "#fafaf9",
+            "--navy": "#292524",
+            "--brand": "#b45309",
+            "--brand-strong": "#92400e",
+        },
+        "replacements": (
+            ("Staging Portal", "Operations Admin Console"),
+            ("Staging environment", "Tenant operations"),
+            ("Deployment overview", "Workspace operations"),
+            ("Release Portal", "Admin Console"),
+        ),
+    },
+}
+
+
+def validate_theme(theme: object) -> str:
+    if not isinstance(theme, str):
+        raise ValueError("world theme must be a string")
+    value = theme.strip().lower()
+    if value not in WORLD_THEMES and value != "auto":
+        allowed = ", ".join((*WORLD_THEMES, "auto"))
+        raise ValueError(f"world theme must be one of {allowed} (got {theme!r})")
+    return value
+
+
+def resolve_theme(configured: str | None, seed: int) -> str:
+    if not configured:
+        return "deploy_console"
+    if configured == "auto":
+        return WORLD_THEMES[(seed - 1) % len(WORLD_THEMES)]
+    return configured
+
+
+def apply_theme(html_text: str, theme: str) -> str:
+    """Apply a theme palette and persona copy without altering safety links."""
+    spec = THEME_SPECS.get(theme)
+    if not spec:
+        return html_text
+    css_map: dict[str, str] = spec.get("css", {})  # type: ignore[assignment]
+    for var, color in css_map.items():
+        html_text = re.sub(
+            rf"({re.escape(var)}\s*:\s*)#[0-9a-fA-F]{{3,6}}",
+            rf"\g<1>{color}",
+            html_text,
+        )
+    for src, dst in spec.get("replacements", ()):  # type: ignore[union-attr]
+        html_text = html_text.replace(src, dst)
+    return html_text
 
 
 def base_date() -> datetime:
@@ -252,6 +334,8 @@ def load_world_config(path: str | Path | None) -> dict:
         if not isinstance(value, bool):
             raise ValueError("world route_randomization must be a boolean")
         cfg["route_randomization"] = value
+    if raw.get("theme") not in (None, ""):
+        cfg["theme"] = validate_theme(raw["theme"])
     return cfg
 
 
@@ -260,11 +344,12 @@ WORLD_ENV_KEYS = {
     "WORLD_DOMAIN": "domain",
     "WORLD_ORGANIZATION": "organization",
     "WORLD_ROUTE_RANDOMIZATION": "route_randomization",
+    "WORLD_THEME": "theme",
 }
 
 
 def env_world_config(environ=None) -> dict:
-    """World config from the environment (WORLD_DOMAIN/WORLD_ORGANIZATION)."""
+    """World config from the environment (WORLD_DOMAIN/WORLD_ORGANIZATION/WORLD_THEME)."""
     env = os.environ if environ is None else environ
     cfg: dict = {}
     domain = str(env.get("WORLD_DOMAIN") or "").strip()
@@ -278,6 +363,9 @@ def env_world_config(environ=None) -> dict:
         if raw_route not in ("true", "false", "1", "0"):
             raise ValueError("WORLD_ROUTE_RANDOMIZATION must be true or false")
         cfg["route_randomization"] = raw_route in ("true", "1")
+    raw_theme = str(env.get("WORLD_THEME") or "").strip()
+    if raw_theme:
+        cfg["theme"] = validate_theme(raw_theme)
     return cfg
 
 
@@ -343,23 +431,20 @@ def apply_routes(text: str, routes: dict[str, str]) -> str:
     return pattern.sub(lambda match: mapping[match.group(0)], text)
 
 
-def build_world(seed: int, slot_override: dict | None = None,
-                world_config: dict | None = None) -> dict:
+def build_world(seed: int, world_config: dict | None = None) -> dict:
     rng = random.Random(seed * 7919 + 17)
-    override = slot_override or {}
     cfg = world_config or {}
     zone = cfg.get("domain") or DEFAULT_ZONE
 
-    # Precedence: operator branding (explicit intent, e.g. their company name)
-    # > SLM slot variation > procedural default.
-    org = str(cfg.get("organization") or override.get("organization_alias") or
+    # Precedence: operator branding (configs/world.json > .env) > procedural default.
+    org = str(cfg.get("organization") or
               f"{rng.choice(ADJECTIVES)} {rng.choice(NOUNS)}")
-    host_prefix = str(cfg.get("staging_host") or override.get("staging_host") or
+    host_prefix = str(cfg.get("staging_host") or
                       f"{rng.choice(['staging', 'preprod', 'stage'])}-{seed:02d}")
     host = f"{slug(host_prefix)}.{slug(org)}.{zone}"
     if len(host) > 253:
         raise ValueError(f"generated staging_host is too long ({len(host)} chars): {host}")
-    service = str(override.get("service") or cfg.get("service") or rng.choice(SERVICES))
+    service = str(cfg.get("service") or rng.choice(SERVICES))
     major, minor, patch = rng.randint(2, 5), rng.randint(0, 9), rng.randint(0, 20)
     version = f"{service}/{major}.{minor}.{patch}"
 
@@ -411,6 +496,9 @@ def build_world(seed: int, slot_override: dict | None = None,
     if routes:
         world["routes"] = routes
         world["route_files"] = route_files
+    theme = resolve_theme(cfg.get("theme"), seed)
+    if theme != "deploy_console":
+        world["world_theme"] = theme
     return world
 
 
@@ -508,16 +596,17 @@ def world_files(world: dict) -> dict[str, str]:
     db_host = f"db-{seed}.staging.{zone}"
     cache_host = f"cache-{seed}.staging.{zone}"
 
+    theme = world.get("world_theme") or "deploy_console"
     files = {
         "ledger.json": json.dumps(world, indent=2, sort_keys=True) + "\n",
-        "index.html": render(
+        "index.html": apply_theme(render(
             "portal.html.tpl", ORG=org, HOST=host, VERSION=version,
             ISSUE=issue, WINDOW=window,
-        ),
-        "login.html": render(
+        ), theme),
+        "login.html": apply_theme(render(
             "login.html.tpl", ORG=org, HOST=host, VERSION=version, ISSUE=issue,
-        ),
-        "404.html": render("404.html.tpl", ORG=org),
+        ), theme),
+        "404.html": apply_theme(render("404.html.tpl", ORG=org), theme),
         "robots.txt": render("robots.txt.tpl"),
         "api/v2/debug/config.json": render(
             "config.json.tpl", ORG=org, HOST=host, VERSION=version,
@@ -642,76 +731,7 @@ def write_root_manifest(out: Path, worlds: list[dict]) -> None:
     os.chmod(path, 0o644)
 
 
-def find_model(models_dir: Path, explicit: str | None) -> Path | None:
-    if explicit:
-        path = Path(explicit)
-        return path if path.is_file() else None
-    if not models_dir.is_dir():
-        return None
-    for candidate in sorted(models_dir.glob("*.gguf")):
-        return candidate
-    return None
-
-
-def extract_json_object(text: str) -> dict | None:
-    decoder = json.JSONDecoder()
-    for index, char in enumerate(text):
-        if char != "{":
-            continue
-        try:
-            value, _ = decoder.raw_decode(text[index:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            return value
-    return None
-
-
-def slm_slots(seed: int, models_dir: Path, explicit_model: str | None) -> dict | None:
-    model = find_model(models_dir, explicit_model)
-    if model is None:
-        print("slm: no GGUF model found; falling back to deterministic mode", file=sys.stderr)
-        return None
-    if not GRAMMAR_PATH.is_file():
-        print("slm: grammar file missing; falling back", file=sys.stderr)
-        return None
-    prompt = (
-        "Return one compact JSON object for a fictional corporate staging environment. "
-        "Keys: organization_alias (two words, 3-48 chars), staging_host "
-        "(lowercase hostname prefix without domain, 4-32 chars), service "
-        "(one of gateway, portal-api, release-api, orders-api). "
-        "Only JSON, no explanation."
-    )
-    cmd = [
-        "llama-cli", "-m", str(model), "-p", prompt,
-        "-n", "256", "--temp", "0.9", "--seed", str(seed),
-        "--grammar-file", str(GRAMMAR_PATH),
-        "--no-display-prompt", "-no-cnv",
-    ]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"slm: llama-cli failed ({exc}); falling back", file=sys.stderr)
-        return None
-    if proc.returncode != 0:
-        print(f"slm: llama-cli exit {proc.returncode}; falling back", file=sys.stderr)
-        return None
-    slots = extract_json_object(proc.stdout)
-    if not slots:
-        print("slm: no JSON object in model output; falling back", file=sys.stderr)
-        return None
-    cleaned = {}
-    if isinstance(slots.get("organization_alias"), str):
-        cleaned["organization_alias"] = slots["organization_alias"][:64]
-    if isinstance(slots.get("staging_host"), str):
-        cleaned["staging_host"] = slots["staging_host"][:40]
-    if slots.get("service") in SERVICES:
-        cleaned["service"] = slots["service"]
-    return cleaned or None
-
-
-def generate(out: Path, seeds: int, mode: str, models_dir: Path,
-             model: str | None, clean: bool,
+def generate(out: Path, seeds: int, clean: bool = True,
              world_config: dict | None = None) -> list[dict]:
     if seeds < 1 or seeds > 256:
         raise ValueError("--seeds must be between 1 and 256")
@@ -726,19 +746,8 @@ def generate(out: Path, seeds: int, mode: str, models_dir: Path,
 
     worlds = []
     for seed in range(1, seeds + 1):
-        slots = None
-        if mode == "slm":
-            slots = slm_slots(seed, models_dir, model)
-        world = build_world(seed, slots, cfg)
-        try:
-            validate_world(world, schema, base_zone=zone)
-        except ValueError as exc:
-            if mode == "slm":
-                print(f"slm: world {seed} rejected ({exc}); using deterministic fallback", file=sys.stderr)
-                world = build_world(seed, None, cfg)
-                validate_world(world, schema, base_zone=zone)
-            else:
-                raise
+        world = build_world(seed, cfg)
+        validate_world(world, schema, base_zone=zone)
         write_world(out, world)
         worlds.append(world)
 
@@ -748,25 +757,20 @@ def generate(out: Path, seeds: int, mode: str, models_dir: Path,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Bake MirageGate shadow worlds offline")
-    parser.add_argument("--mode", choices=["deterministic", "slm"], default="deterministic")
+    parser.add_argument("--mode", choices=["deterministic"], default="deterministic")
     parser.add_argument("--out", default="/out/worlds")
-    parser.add_argument("--models", default="/models")
-    parser.add_argument("--model", default=None)
     parser.add_argument("--seeds", type=int, default=4)
     parser.add_argument("--clean", action="store_true", help="remove existing seed_* directories first")
     parser.add_argument(
         "--config", default=DEFAULT_WORLD_CONFIG,
-        help="world branding/zone JSON (domain, organization, staging_host, service); "
-             "WORLD_DOMAIN/WORLD_ORGANIZATION provide defaults",
+        help="world branding/zone JSON (domain, organization, staging_host, service, theme); "
+             "WORLD_DOMAIN/WORLD_ORGANIZATION/WORLD_THEME provide defaults",
     )
     args = parser.parse_args(argv)
 
     try:
         world_config = merge_world_config(load_world_config(args.config))
-        worlds = generate(
-            Path(args.out), args.seeds, args.mode, Path(args.models), args.model, args.clean,
-            world_config,
-        )
+        worlds = generate(Path(args.out), args.seeds, args.clean, world_config)
     except (ValueError, OSError) as exc:
         print(f"bake failed: {exc}", file=sys.stderr)
         return 1

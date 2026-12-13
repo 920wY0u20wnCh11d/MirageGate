@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,9 +73,10 @@ type Webhooks struct {
 	Targets        []string `yaml:"targets"`
 	TimeoutSeconds int      `yaml:"timeout_seconds"`
 	// Pointer so an explicit 0 ("no retries") is distinguishable from unset.
-	MaxRetries          *int `yaml:"max_retries"`
-	RetryBaseSeconds    int  `yaml:"retry_base_seconds"`
-	AllowPrivateTargets bool `yaml:"allow_private_targets"`
+	MaxRetries          *int     `yaml:"max_retries"`
+	RetryBaseSeconds    int      `yaml:"retry_base_seconds"`
+	AllowedPrivateHosts []string `yaml:"allowed_private_hosts"`
+	AllowPrivateTargets bool     `yaml:"allow_private_targets"`
 }
 
 // Retries resolves the configured retry count (default 5 when unset).
@@ -86,8 +88,10 @@ func (w Webhooks) Retries() int {
 }
 
 type Feeds struct {
-	IOCTTLHours   int `yaml:"ioc_ttl_hours"`
-	EDLMaxEntries int `yaml:"edl_max_entries"`
+	IOCTTLHours           int `yaml:"ioc_ttl_hours"`
+	EDLMaxEntries         int `yaml:"edl_max_entries"`
+	EvidenceRetentionDays int `yaml:"evidence_retention_days"`
+	EvidenceMaxRows       int `yaml:"evidence_max_rows"`
 }
 
 type API struct {
@@ -105,6 +109,9 @@ type Config struct {
 	HostGuard      string     `yaml:"host_guard"`
 	AllowedHosts   []string   `yaml:"allowed_hosts"`
 	ExitURL        string     `yaml:"exit_url"`
+	IPv6PrefixLen  int        `yaml:"ipv6_prefix_len"`
+	JA4Header      string     `yaml:"ja4_header"`
+	TLSStrictSNI   bool       `yaml:"tls_strict_sni"`
 	Webhooks       Webhooks   `yaml:"webhooks"`
 	Feeds          Feeds      `yaml:"feeds"`
 	API            API        `yaml:"api"`
@@ -120,10 +127,104 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("parse config: %w", err)
 	}
 	applyDefaults(&cfg)
+	if err := applyEnvOverrides(&cfg); err != nil {
+		return cfg, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func parseEnvBool(name, raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true, nil
+	case "0", "false", "no", "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false (got %q)", name, raw)
+	}
+}
+
+// applyEnvOverrides lets a deployment tune retention and operational policy
+// from .env (passed by compose) without editing the read-only YAML. Empty/unset
+// variables keep the YAML value or the built-in default, so existing installs
+// are unchanged.
+func applyEnvOverrides(c *Config) error {
+	if raw, ok := os.LookupEnv("MIRAGE_IOC_TTL_HOURS"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_IOC_TTL_HOURS: %w", err)
+		}
+		c.Feeds.IOCTTLHours = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_EDL_MAX_ENTRIES"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_EDL_MAX_ENTRIES: %w", err)
+		}
+		c.Feeds.EDLMaxEntries = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_IP_COOLDOWN_MINUTES"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_IP_COOLDOWN_MINUTES: %w", err)
+		}
+		c.Thresholds.IPCooldownMinutes = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_EVIDENCE_RETENTION_DAYS"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_EVIDENCE_RETENTION_DAYS: %w", err)
+		}
+		c.Feeds.EvidenceRetentionDays = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_EVIDENCE_MAX_ROWS"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_EVIDENCE_MAX_ROWS: %w", err)
+		}
+		c.Feeds.EvidenceMaxRows = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_T4_POLICY"); ok && strings.TrimSpace(raw) != "" {
+		c.T4Policy = strings.TrimSpace(raw)
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_PIVOT_PREFIXES"); ok && strings.TrimSpace(raw) != "" {
+		c.PivotPrefixes = splitCSV(raw)
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_IPV6_PREFIX_LEN"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("MIRAGE_IPV6_PREFIX_LEN: %w", err)
+		}
+		c.IPv6PrefixLen = n
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_WEBHOOK_TARGETS"); ok && strings.TrimSpace(raw) != "" {
+		c.Webhooks.Targets = splitCSV(raw)
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS"); ok && strings.TrimSpace(raw) != "" {
+		c.Webhooks.AllowedPrivateHosts = splitCSV(raw)
+	}
+	if raw, ok := os.LookupEnv("MIRAGE_WEBHOOK_ALLOW_PRIVATE"); ok && strings.TrimSpace(raw) != "" {
+		b, err := parseEnvBool("MIRAGE_WEBHOOK_ALLOW_PRIVATE", raw)
+		if err != nil {
+			return err
+		}
+		c.Webhooks.AllowPrivateTargets = b
+	}
+	return nil
 }
 
 func applyDefaults(c *Config) {
@@ -206,15 +307,56 @@ func applyDefaults(c *Config) {
 	if c.Feeds.EDLMaxEntries == 0 {
 		c.Feeds.EDLMaxEntries = 10000
 	}
+	if c.Feeds.EvidenceRetentionDays == 0 {
+		c.Feeds.EvidenceRetentionDays = 30
+	}
+	if c.Feeds.EvidenceMaxRows == 0 {
+		c.Feeds.EvidenceMaxRows = 1000000
+	}
+	if c.IPv6PrefixLen == 0 {
+		c.IPv6PrefixLen = 64
+	}
 	if c.API.Listen == "" {
 		c.API.Listen = ":9090"
 	}
+}
+
+func isAllowedPrivateHost(u *url.URL, allowed []string) bool {
+	if len(allowed) == 0 {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	hostPort := host + ":" + port
+	for _, entry := range allowed {
+		norm := strings.ToLower(strings.TrimSpace(entry))
+		if norm == "" {
+			continue
+		}
+		if norm == host || norm == hostPort {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Config) Validate() error {
 	for _, cidr := range append(append([]string{}, c.AllowlistCIDRs...), c.TrustProxy...) {
 		if _, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err != nil {
 			return fmt.Errorf("invalid CIDR %q: %w", cidr, err)
+		}
+	}
+	for _, raw := range c.Webhooks.AllowedPrivateHosts {
+		norm := strings.TrimSpace(raw)
+		if norm == "" || strings.ContainsAny(norm, " \t\r\n/@?") {
+			return fmt.Errorf("invalid webhook allowed_private_hosts entry %q", raw)
 		}
 	}
 	for _, raw := range c.Webhooks.Targets {
@@ -228,7 +370,7 @@ func (c Config) Validate() error {
 		if u.Host == "" || u.User != nil {
 			return fmt.Errorf("webhook target %q must have a host and no userinfo", raw)
 		}
-		if !c.Webhooks.AllowPrivateTargets {
+		if !c.Webhooks.AllowPrivateTargets && !isAllowedPrivateHost(u, c.Webhooks.AllowedPrivateHosts) {
 			if addr, err := netip.ParseAddr(u.Hostname()); err == nil && isBlocked(addr) {
 				return fmt.Errorf("webhook target %q resolves to a blocked address", raw)
 			}
@@ -269,8 +411,20 @@ func (c Config) Validate() error {
 	if c.Feeds.IOCTTLHours < 1 || c.Feeds.IOCTTLHours > 8760 {
 		return fmt.Errorf("ioc_ttl_hours must be between 1 and 8760")
 	}
+	if c.Thresholds.IPCooldownMinutes < 0 {
+		return fmt.Errorf("ip_cooldown_minutes must be >= 0")
+	}
 	if c.Feeds.EDLMaxEntries < 1 || c.Feeds.EDLMaxEntries > 1000000 {
 		return fmt.Errorf("edl_max_entries must be between 1 and 1000000")
+	}
+	if c.Feeds.EvidenceRetentionDays < 1 || c.Feeds.EvidenceRetentionDays > 3650 {
+		return fmt.Errorf("evidence_retention_days must be between 1 and 3650")
+	}
+	if c.Feeds.EvidenceMaxRows < 1000 || c.Feeds.EvidenceMaxRows > 10000000 {
+		return fmt.Errorf("evidence_max_rows must be between 1000 and 10000000")
+	}
+	if c.IPv6PrefixLen < 1 || c.IPv6PrefixLen > 128 {
+		return fmt.Errorf("ipv6_prefix_len must be between 1 and 128")
 	}
 	if c.Thresholds.T3MinTurns < 1 || c.Thresholds.T4MinTurns <= c.Thresholds.T3MinTurns {
 		return fmt.Errorf("tier turn thresholds are inconsistent")
@@ -298,4 +452,8 @@ func (c Config) RetryBase() time.Duration {
 
 func (c Config) IOCTTL() time.Duration {
 	return time.Duration(c.Feeds.IOCTTLHours) * time.Hour
+}
+
+func (c Config) EvidenceRetention() time.Duration {
+	return time.Duration(c.Feeds.EvidenceRetentionDays) * 24 * time.Hour
 }

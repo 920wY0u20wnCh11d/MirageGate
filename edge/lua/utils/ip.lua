@@ -138,6 +138,83 @@ function _M.parse(ip)
   return parse_ipv4(ip)
 end
 
+-- Format 8 16-bit IPv6 groups in RFC 5952 canonical lowercase compressed form,
+-- matching Go's netip.Addr.String() so Valkey keys agree across Lua and Go.
+local function format_ipv6(groups)
+  local best_start, best_len = 0, 0
+  local cur_start, cur_len = 0, 0
+  for i = 1, 8 do
+    if groups[i] == 0 then
+      if cur_len == 0 then
+        cur_start = i
+      end
+      cur_len = cur_len + 1
+      if cur_len > best_len then
+        best_start, best_len = cur_start, cur_len
+      end
+    else
+      cur_len = 0
+    end
+  end
+  if best_len < 2 then
+    best_start, best_len = 0, 0
+  end
+  local parts = {}
+  local i = 1
+  while i <= 8 do
+    if best_len >= 2 and i == best_start then
+      if #parts == 0 then
+        parts[#parts + 1] = ""
+      end
+      parts[#parts + 1] = ""
+      i = i + best_len
+      if i > 8 then
+        parts[#parts + 1] = ""
+      end
+    else
+      parts[#parts + 1] = string.format("%x", groups[i])
+      i = i + 1
+    end
+  end
+  return table.concat(parts, ":")
+end
+
+-- floor_key returns the IP tier-floor key: exact IPv4, or for IPv6 the masked
+-- /<prefix_len> network (default /64) so rotating addresses inside one /64
+-- allocation cannot reset the IP tier floor.
+function _M.floor_key(ip, ipv6_prefix_len)
+  ip = normalize(ip)
+  if not ip:find(":", 1, true) then
+    return ip
+  end
+  local prefix = tonumber(ipv6_prefix_len) or 64
+  if prefix < 1 then
+    prefix = 1
+  elseif prefix > 128 then
+    prefix = 128
+  end
+  local groups = parse_ipv6(ip)
+  if not groups then
+    return ip
+  end
+  if prefix == 128 then
+    return format_ipv6(groups)
+  end
+  local masked = {}
+  for i = 1, 8 do
+    local bits = math.max(0, math.min(16, prefix - (i - 1) * 16))
+    if bits >= 16 then
+      masked[i] = groups[i]
+    elseif bits > 0 then
+      local div = 2 ^ (16 - bits)
+      masked[i] = math.floor(groups[i] / div) * div
+    else
+      masked[i] = 0
+    end
+  end
+  return format_ipv6(masked) .. "/" .. tostring(prefix)
+end
+
 function _M.cidr_match(ip, cidr)
   local base, prefix = tostring(cidr or ""):match("^%s*([^/]+)/(%d+)%s*$")
   if not base then

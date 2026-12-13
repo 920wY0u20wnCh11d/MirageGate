@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -45,6 +46,7 @@ type Event struct {
 	// OwnTier is the tier this actor would hold without the shared IP floor.
 	OwnTier     int    `json:"own_tier"`
 	IPFloorUsed bool   `json:"ip_floor_used"`
+	JA4         string `json:"ja4,omitempty"`
 	Status      int    `json:"status"`
 	TS          int64  `json:"ts"`
 	RequestID   string `json:"request_id"`
@@ -63,6 +65,14 @@ type Service struct {
 	// ClassThresholds tunes the client-class identifier; zero values fall back
 	// to clientclass defaults.
 	ClassThresholds clientclass.Thresholds
+
+	processed atomic.Uint64
+	errCount  atomic.Uint64
+}
+
+// Metrics returns cumulative processed events and processing errors.
+func (s *Service) Metrics() (processed, errs uint64) {
+	return s.processed.Load(), s.errCount.Load()
 }
 
 func (s *Service) now() time.Time {
@@ -213,16 +223,19 @@ func (s *Service) processMessage(ctx context.Context, msg redis.XMessage) {
 	}
 	var ev Event
 	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+		s.errCount.Add(1)
 		s.logf("dropping malformed event %s: %v", msg.ID, err)
 		ack() // poison: retrying cannot fix malformed JSON
 		return
 	}
 	if err := s.Handle(ctx, ev); err != nil {
+		s.errCount.Add(1)
 		// Leave the entry pending: drainPending/claimIdle will retry it.
 		// Acknowledging here would silently lose the event.
 		s.logf("event handling failed for %s (left pending): %v", msg.ID, err)
 		return
 	}
+	s.processed.Add(1)
 	ack()
 }
 
@@ -446,6 +459,12 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 				Confidence:        actorConfidence.Value,
 				ConfidenceBand:    actorConfidence.Band,
 				RequestConfidence: requestConfidence,
+				ConfidenceFactors: actorConfidence.Factors,
+				ConfidenceMethod:  confidence.Method,
+				ClientClass:       clientClass.Class,
+				ClassConfidence:   clientClass.Value,
+				ClassFactors:      clientClass.Factors,
+				ClassMethod:       clientClass.Method,
 			}); err != nil {
 				s.logf("ocsf emit failed: %v", err)
 			}
@@ -481,6 +500,8 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			Confidence:        actorConfidence.Value,
 			ConfidenceBand:    actorConfidence.Band,
 			RequestConfidence: requestConfidence,
+			ClientClass:       clientClass.Class,
+			ClassConfidence:   clientClass.Value,
 			Timestamp:         now.Unix(),
 		}
 		body, err := json.Marshal(payload)

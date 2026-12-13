@@ -1,0 +1,14 @@
+[Unit]
+Description=MirageGate system status watchdog (edge-triggered alerts to notify-relay)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/miragegate
+EnvironmentFile=/opt/miragegate/.env
+# Set MIRAGE_NOTIFY_URL=http://127.0.0.1:9099/hook in .env (or pass --notify-url)
+ExecStart=/usr/bin/python3 /opt/miragegate/scripts/health_watch.py --once --cert /opt/miragegate/certs/tls.crt
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true

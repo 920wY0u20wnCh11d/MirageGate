@@ -29,7 +29,9 @@ curl -fsS -H "Authorization: Bearer $IOC_API_BEARER_TOKEN" \
 ```
 
 Ship it as a lookup/watchlist named `miragegate_edl` with one column
-`ip`. Use `min_tier=T2` if you want T2 actors in the crossover set.
+`ip`. `/api/v1/feeds/edl.txt` exports active T3/T4 IPs only; if you also want
+T2 actors in the crossover set, poll `/api/v1/iocs?min_tier=T2&active=true`
+and extract `.iocs[].ip`.
 
 ## 3. Correlation examples
 
@@ -74,8 +76,8 @@ within 5 minutes.
 
 1. Confirm the actor IP is not an authorized scanner or NAT peer (the
    `ip_floor_only` evidence flag marks tiers inherited from a shared address).
-2. Check the EDL/STIX record for tier, confidence band, seed and session
-   signals.
+2. Check the Pull API/STIX record for tier, confidence band, `client_class`
+   (`agent_like` vs. `scanner_like`), seed and session signals.
 3. Keep the IP in the EDL and block at the WAF/edge.
 4. Rotate the shadow-world pool if the actor demonstrated T2 awareness
    (rotation hint).

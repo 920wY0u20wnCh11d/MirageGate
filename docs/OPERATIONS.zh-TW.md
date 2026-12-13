@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](OPERATIONS.md) · [简体中文](OPERATIONS.zh-CN.md)
 
-> 繁體中文版 · [English](OPERATIONS.md)
-
 MirageGate 的部署、設定、API/feeds 與日常維運。設計見
 [ARCHITECTURE.zh-TW.md](ARCHITECTURE.zh-TW.md)；策略理由見
 [DECISIONS.zh-TW.md](DECISIONS.zh-TW.md)；測試與證據見
@@ -111,6 +109,48 @@ curl -si -H 'Host: deception.example.com' http://127.0.0.1:8080/ | head
 
 **在路由與用戶端 IP 驗證完成之前，請勿設定 `MIRAGE_DRY_RUN=false`。**
 
+### 1.5 部署模式
+
+支援三種部署形態。部署層級開關放在 `.env`；`make init` 會將它們疊加到
+`configs/miragegate.yaml` 之上並渲染進 `configs/edge-config.json`，因此
+`make setup` 與 `make recreate` 會重現同一形態，而不會退回 YAML 預設值。
+
+| 模式 | `DEPLOY_MODE` | 必要項 | 前置代理 |
+| :--- | :--- | :--- | :--- |
+| 專用誘捕主機 | `direct` | `TLS_HOSTNAME`、`ALLOWED_HOSTS` | 選用 |
+| 正式子路徑 | `base_path` | `BASE_PATH=/staging`、`ALLOWED_HOSTS`、`MIRAGE_TRUST_PROXY_CIDRS=<代理對端>` | 僅路由該前綴（§3） |
+| WAF/CDN 之後 | `behind_proxy` | `MIRAGE_TRUST_PROXY_CIDRS=<代理對端>`、`ALLOWED_HOSTS` | 還原真實 IP（§2.3）、略過快取（§2.4） |
+
+`make init` 會拒絕未知的 `DEPLOY_MODE`，並在 `base_path` 模式沒有
+`BASE_PATH`（且 YAML 也沒有前綴）或 `behind_proxy` 模式沒有信任 CIDR 時警告。
+`BASE_PATH`/`EXIT_URL` 為空時保留 YAML 值，因此僅用 YAML 的既有部署在升級
+時不會被覆蓋。
+
+```sh
+# 專用主機（預設）
+DEPLOY_MODE=direct
+TLS_HOSTNAME=deception.example.com
+ALLOWED_HOSTS=deception.example.com
+BASE_PATH=
+EXIT_URL=
+
+# 正式子路徑：完整影子世界位於 /staging
+DEPLOY_MODE=base_path
+BASE_PATH=/staging
+EXIT_URL=https://www.example.com/
+ALLOWED_HOSTS=www.example.com
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # 前置代理對端
+
+# 位於 nginx/WAF/Cloudflare 之後
+DEPLOY_MODE=behind_proxy
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32
+ALLOWED_HOSTS=deception.example.com
+```
+
+修改 `.env` 後執行 `make init && make recreate`（全新安裝用 `make setup`）。
+直接編輯 `configs/miragegate.yaml` 也可以，但非空的 `.env` 值優先，YAML 值
+只是後備。
+
 ---
 
 ## 2. 前置反向代理（Nginx / ingress）
@@ -139,25 +179,27 @@ server {
 }
 ```
 
-然後讓邊緣**只信任該代理**：
+然後讓邊緣**只信任該代理**，透過 `.env`：
 
-```yaml
-# configs/miragegate.yaml
-trust_proxy_cidrs:
-  - 10.30.0.10/32     # the Nginx peer, not client ranges
+```sh
+# .env
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # nginx 對端，不是用戶端網段
+DEPLOY_MODE=behind_proxy
 ```
 
+`make init` 會將它渲染進 `configs/edge-config.json`；邊緣在執行期也會併入環境
+值，因此渲染檔與即時策略一致。YAML 的 `trust_proxy_cidrs` 仍為後備。
 邊緣會由右至左走訪 XFF 鏈並跳過受信任的跳點，因此覆寫式（`$remote_addr`）與附加
 式（`proxy_add_x_forwarded_for`）代理都安全；覆寫是最簡單的做法。
 
 **請勿**將代理位址放入 `MIRAGE_ALLOWLIST_CIDRS`：允許清單代表「永不評分」，信任
 代理清單代表「接受其 XFF」。
 
-編輯策略設定後：
+套用 `.env` 或 `configs/miragegate.yaml` 的策略變更：
 
 ```sh
-python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
-make recreate
+make init        # 重新渲染 configs/edge-config.json
+make recreate    # 套用到執行中的容器
 ```
 
 在第一個經代理的請求之後驗證用戶端 IP：
@@ -271,9 +313,9 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/v1/iocs?lim
 把 Cloudflare 網段寫進 `trust_proxy_cidrs`，會讓 edge 去信任一個 Cloudflare
 只附加、不覆寫的標頭。
 
-```yaml
-trust_proxy_cidrs:
-  - 10.30.0.10/32     # nginx 對端，絕不是 Cloudflare 網段
+```sh
+# .env
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32   # nginx 對端，絕不是 Cloudflare 網段
 ```
 
 **保持網段更新。** Cloudflare 會增加網段，過期清單會讓用戶端悄悄退回邊緣 IP。
@@ -298,6 +340,38 @@ nginx -t && nginx -s reload
 | 用戶端 IP 落在 `240.0.0.0/4` | zone 開啟了 **Pseudo IPv4** | 關掉：源站是雙棧，`CF-Connecting-IP` 會帶上真實位址族 |
 | 用戶端 IP 在真實值與邊緣 IP 間跳動 | 網段清單過期或缺少某段 | 重新產生 include |
 
+### 2.4 任意 WAF/CDN 的真實 IP 與快取略過
+
+Cloudflare 只是上面的範例；任何在 nginx 之前終結 TLS 的 WAF 或 CDN 都適用
+同樣兩條規則：
+
+1. **代理前先還原用戶端 IP。** nginx 必須從 WAF 覆寫的標頭解析出
+   `$remote_addr`，否則邊緣看到的是 WAF 出口位址：
+
+   ```nginx
+   # 位於 MirageGate 之前的 nginx 的 http {}
+   set_real_ip_from 203.0.113.0/24;      # WAF 出口網段
+   real_ip_header X-Forwarded-For;
+   real_ip_recursive on;
+   ```
+
+   Cloudflare 用 `CF-Connecting-IP`（§2.3）。`MIRAGE_TRUST_PROXY_CIDRS` 只保留
+   nginx 對端，絕不要填 WAF 網段。
+
+2. **為誘餌主機/虛擬主機略過快取。** 被快取的誘餌回應會把某個用戶端的內容、
+   `Set-Cookie` 與日期重播給所有人，評分、行為者身分與 IOC 遙測都會收斂到
+   首個請求：
+
+   - Cloudflare：為該主機建立 Cache Rule，`Cache eligibility: Bypass cache`
+     （或 Page Rule `Cache Level: Bypass`）；不要開「Cache Everything」。
+   - nginx：該 vhost 保持 `proxy_cache off;`；若全域設定了 `proxy_cache`，
+     在此覆寫。
+   - 其他 WAF/CDN：為該誘餌路由停用回應快取，且絕不快取帶有 `Set-Cookie`
+     的回應。
+
+   驗證：`curl -sI https://decoy.example.com/ | grep -i cf-cache-status`，
+   Cloudflare 應印出 `BYPASS`，其他代理則不出現任何快取標頭。
+
 ---
 
 ## 3. 部署於正式環境路徑下（`base_path`）
@@ -307,16 +381,23 @@ MirageGate 可以擁有正式主機名的一個子路徑（例如
 robots/sitemap 誘餌、串接的 staging API、死路、泥沼、T0–T4 評分與 T4 中斷。
 沒有能力降級。
 
-```yaml
-# configs/miragegate.yaml
-base_path: /staging     # any clean URL prefix; "/" = dedicated hostname
-exit_url: /             # exit links lead to the real production root
+```sh
+# .env
+DEPLOY_MODE=base_path
+BASE_PATH=/staging                     # 乾淨的路徑前綴；"/" = 專用主機
+EXIT_URL=https://www.example.com/      # 出口連結指向真實正式根
+ALLOWED_HOSTS=www.example.com
+MIRAGE_TRUST_PROXY_CIDRS=10.30.0.10/32 # 前置代理對端（切勿加入 allowlist）
 ```
 
 ```sh
-python3 scripts/render_edge_config.py configs/miragegate.yaml configs/edge-config.json
-make recreate
+make init        # 帶前綴渲染 configs/edge-config.json
+make recreate    # 套用（全新安裝用 make setup）
 ```
+
+YAML 後備是 `configs/miragegate.yaml` 中的 `base_path: /staging` 與
+`exit_url: ...`；`BASE_PATH` 為空時保留它。由於渲染器讀取 `.env`，
+`make setup` 會重現 base_path 模式，而不再退回 `/`。
 
 在前置代理**僅**路由該前綴，且**不要剝離**它：
 
@@ -345,7 +426,7 @@ robots.txt 加入 `Disallow: /staging/` 以保留爬蟲誘餌；前綴範圍的�
 | 遙測 | ✅ 保留完整請求 URI |
 | 網域根層 robots/sitemap 擁有權 | ⚠️ 仍屬正式環境；請使用 `Disallow:` 誘餌 |
 
-以 `make e2e-base-path`（15 項檢查）驗證。前綴之外但仍到達邊緣的請求，會取得
+以 `make e2e-base-path`（18 項檢查）驗證。前綴之外但仍到達邊緣的請求，會取得
 單純且不計分的 404。
 
 ---
@@ -387,26 +468,53 @@ make bake && make recreate
 ### 5.1 環境（`.env`）
 
 由 `make init` 產生；範本見 [.env.example](../.env.example)。
+`make init` 渲染 `configs/edge-config.json` 時會將下列部署開關疊加到
+`configs/miragegate.yaml` 之上：非空的 `.env` 值優先，空值保留 YAML。CIDR
+清單取聯集。編輯任一來源後執行 `make init && make recreate`。
 
 | 變數 | 預設值 | 用途 |
 | :--- | :--- | :--- |
 | `EDGE_BIND_IP` | `0.0.0.0` | 邊緣發布位址；限制為 DMZ 介面 |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主機連接埠對應（直連時為 443） |
 | `TLS_HOSTNAME` | `miragegate.invalid` | 憑證主機名與安裝摘要 |
+| `DEPLOY_MODE` | `direct` | `direct`、`base_path` 或 `behind_proxy`；由 `make init` 驗證（§1.5） |
+| `BASE_PATH` | 空 | `base_path` 模式的路徑前綴（空 = YAML，預設 `/`） |
+| `EXIT_URL` | 空 | 人類出口連結目標（空 = YAML，預設 `/`） |
 | `HOST_GUARD` | `enforce` | `enforce` = 只有 `ALLOWED_HOSTS` 能看到誘餌；`disabled` 僅開發 |
-| `ALLOWED_HOSTS` | TLS 主機名 + localhost | 逗號分隔的精確誘餌主機名（IDN 用 punycode） |
-| `MGMT_BIND_IP` | `127.0.0.1` | Pull API 綁定位址 |
-| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 產生 | ACL 憑證 |
-| `IOC_API_BEARER_TOKEN` | 產生 | Pull API Bearer 權杖 |
+| `ALLOWED_HOSTS` | TLS 主機名 | 逗號分隔的精確誘餌主機名（IDN 用 punycode） |
+| `MGMT_BIND_IP` / `MGMT_PORT` | `127.0.0.1` / `9090` | Pull API 與 `/metrics` 綁定位址及主機連接埠 |
+| `VALKEY_PASS` / `VALKEY_HEALTH_PASS` / `IOC_VALKEY_PASS` | 產生 | ACL 憑證（`make render`/`make init` 保留既有強密鑰；`make rotate-secrets` 輪換） |
+| `IOC_API_BEARER_TOKEN` | 產生 | Pull API 與 `/metrics` Bearer 權杖 |
 | `WEBHOOK_HMAC_SECRET` | 產生 | Webhook 簽章密鑰 |
+| `MIRAGE_WEBHOOK_TARGETS` | 空 | 逗號分隔的 webhook 目標 URL（空 = YAML） |
+| `MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS` | 空 | 限定範圍的私有 `host[:port]` SSRF 例外（如 `notify-relay:9099`；優於 `ALLOW_PRIVATE`） |
+| `MIRAGE_WEBHOOK_ALLOW_PRIVATE` | 空 | 全域私有目標逃生口（`true`/`false`，空 = YAML；僅測試） |
+| `IOC_CLASS_THRESHOLDS` | 空 | 用戶端歸因門檻的部分 JSON 覆寫 |
 | `MIRAGE_DRY_RUN` | `true` | `true` = 僅評分/觀察；不啟用泥沼或 444 |
-| `MIRAGE_ALLOWLIST_CIDRS` | loopback/範例 | 與設定檔允許清單取聯集 |
-| `MIRAGE_SESSION_SALT` | 產生 | 行為者鍵鹽（跨 `make init` 保留） |
-| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 僅這些對端可提供 `X-Forwarded-For` |
+| `MIRAGE_T4_POLICY` | 空 | `exploit_only`（預設）或 `volume`（空 = YAML） |
+| `MIRAGE_PIVOT_PREFIXES` | 空 | 觸發 T4 `pivot_attempt` 的逗號分隔正式路徑前綴（空 = YAML） |
+| `MIRAGE_ALLOWLIST_CIDRS` | loopback/範例 | 渲染進 edge 設定，並在執行期與檔案取聯集 |
+| `MIRAGE_CRAWLER_ALLOWLIST` / `MIRAGE_DISABLE_CRAWLER_ALLOWLIST` | YAML 預設 | 覆寫爬蟲 UA 清單（`none` 或 `DISABLE=true` 徹底停用 UA 繞過） |
+| `MIRAGE_SESSION_SALT` | 產生 | 行為者鍵鹽（跨 `make init`/`make rotate-secrets` 保留） |
+| `MIRAGE_TRUST_PROXY_CIDRS` | 空 | 僅這些對端可提供 `X-Forwarded-For` / JA4 標頭；渲染並在執行期取聯集 |
+| `MIRAGE_IPV6_PREFIX_LEN` | 空 | IPv6 IP 下限聚合前綴長度（1–128；空 = YAML，預設 `64`） |
+| `MIRAGE_JA4_HEADER` | 空 | 可信代理傳遞的 TLS/JA4 指紋標頭名（如 `X-JA4`；空 = 停用） |
+| `MIRAGE_TLS_STRICT_SNI` | 空 | `true` 在 `HOST_GUARD=enforce` 時中止 `:8443` 上未知/缺失 SNI 的 TLS 交握 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的影子世界數量 |
+| `MIRAGE_IOC_TTL_HOURS` | 空 | 最後一次請求後 EDL/API/STIX 的保留時間（空 = YAML，預設 24；1–8760） |
+| `MIRAGE_SESSION_TTL_SECONDS` | 空 | 閒置後邊緣層級/種子/IP 下限的記憶時間（空 = YAML，預設 3600；執行期讀取 + 渲染） |
+| `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 條目上限（空 = YAML，預設 10000） |
+| `MIRAGE_IP_COOLDOWN_MINUTES` | 空 | 每 IP webhook 冷卻；不是層級保留 |
+| `MIRAGE_EVIDENCE_RETENTION_DAYS` / `MIRAGE_EVIDENCE_MAX_ROWS` | 空 | `ioc_events` 保留天數（1–3650，預設 30）與列數上限（預設 1000000） |
 | `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.mirage.invalid`）；請設定你擁有的網域 |
 | `WORLD_ORGANIZATION` | 空 | 誘餌頁面/主機名中的品牌（空 = 虛構）；含空格的值請加引號 |
+| `WORLD_THEME` | 空 | 影子世界主題/外觀：`deploy_console`（預設）、`api_gateway`、`ci_runner`、`saas_admin` 或 `auto` |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | 可選的逐種子路由葉名隨機化；需要重新烘焙 |
+
+細粒度評分/泥沼微調門檻留在 `configs/miragegate.yaml`，多管道通知路由留在
+`configs/notify.toml`，Vector 管線定義留在 `configs/vector.yaml`（SIEM sink
+密鑰如 `SPLUNK_HEC_TOKEN`、`ELASTIC_*`、`AZURE_*`、`CHRONICLE_TOKEN` 從
+`.env` 透傳）。
 
 可選逐種子路由隨機化是**烘焙期**功能：設定
 `WORLD_ROUTE_RANDOMIZATION=true`（或 `configs/world.json` 中的
@@ -417,6 +525,12 @@ make bake && make recreate
 
 首次 `make init` 時從 `configs/miragegate.example.yaml` 複製。
 
+`.env` 的部署覆寫在設定時優先：`BASE_PATH`、`EXIT_URL`、
+`HOST_GUARD`/`ALLOWED_HOSTS` 與 CIDR 清單由渲染器套用（執行期再次生效）；
+空值保留 YAML。`MIRAGE_IOC_TTL_HOURS`、`MIRAGE_EDL_MAX_ENTRIES` 與
+`MIRAGE_IP_COOLDOWN_MINUTES` 覆寫引擎的對應 `feeds`/`thresholds` 欄位；
+`MIRAGE_SESSION_TTL_SECONDS` 渲染進 edge JSON。其他進階閾值僅限 YAML。
+
 | 區段 | 可調項 |
 | :--- | :--- |
 | `thresholds` | 層級分值/訊號下限/回合預算、工作階段 TTL、節奏、泥沼時間、Webhook 冷卻 |
@@ -424,6 +538,7 @@ make bake && make recreate
 | `pivot_prefixes` | 應觸發 T4 的正式環境路徑前綴 |
 | `exit_url` | 對人類安全的退出連結目標（`/` = 誘餌根） |
 | `base_path` | `/` = 專用主機名；乾淨前綴 = 正式環境路徑下的完整影子世界 |
+| `host_guard` / `allowed_hosts` | `.env` `HOST_GUARD`/`ALLOWED_HOSTS` 的後備（非空的環境清單優先） |
 | `allowlist_cidrs` | 繞過評分與遙測的用戶端 |
 | `crawler_allowlist` | 在非探測路徑豁免的 UA token（可偽造） |
 | `trust_proxy_cidrs` | 其 `X-Forwarded-For` 被接受的對端 |
@@ -440,10 +555,13 @@ make bake && make recreate
 
 ## 6. 密鑰、TLS 與狀態
 
-- `make init` 會輪換所有產生的密鑰，**工作階段鹽除外**（保留它，以免重新初始化
-  使行為者層級/種子變成孤兒；刪除 `MIRAGE_SESSION_SALT` 可明確輪換）。請以
-  `make recreate`（保留資料卷）或 `make setup`（完全重設）套用。懷疑主機遭入侵
-  後，請完全重設並重新簽發密鑰。
+- `make init` / `make render` 僅產生缺失/佔位密鑰並重新渲染
+  `configs/valkey.acl` 與 `configs/edge-config.json`，**不會輪換既有強密鑰**，
+  因此日常修改設定不會中斷 SIEM 輪詢器或 `notify-relay`。需要輪換憑證時明確
+  執行 `make rotate-secrets`（`./scripts/init-secrets.sh --rotate`，除非附加
+  `--rotate-salt` 仍保留 `MIRAGE_SESSION_SALT`），再以 `make recreate`（保留
+  資料卷）或 `make setup`（完全重設）生效。懷疑主機遭入侵後，請執行完全重設並
+  重新簽發密鑰。
 - TLS：`make init` 會為 `TLS_HOSTNAME` 建立自簽憑證。請在
   `certs/tls.crt|tls.key` 安裝真實憑證並執行 `make recreate`；主機名變更時請
   重新執行 `make init`。主機金鑰維持 0600；資料卷引導程序會將它複製為由
@@ -471,7 +589,19 @@ docker run --rm -v miragegate_ocsf_logs:/data:ro -v "$PWD":/backup \
 | 影子世界 / 憑證 | `worlds/` / `certs/` | 直到 `make clean` / 被替換 |
 
 預設值可在 `configs/miragegate.example.yaml` 與 `configs/vector.yaml` 中設定；
-邊緣工作階段 TTL 會渲染進 `configs/edge-config.json`。
+邊緣工作階段 TTL 會渲染進 `configs/edge-config.json`。保留期相關開關也可在
+`.env` 設定（非空值優先）：`MIRAGE_IOC_TTL_HOURS`、
+`MIRAGE_SESSION_TTL_SECONDS`、`MIRAGE_EDL_MAX_ENTRIES` 與
+`MIRAGE_IP_COOLDOWN_MINUTES`。
+
+**為什麼是 24 小時？** 面對網際網路的誘捕面上，每個來源 IP 只保留一列 IOC。
+無限期保留會持續成長 SQLite 與 EDL 饋送，並讓來源 IP（在許多司法管轄區屬於
+個人資料）留存超過所需。24 小時涵蓋一天的取證與 SIEM 攝取，隨後讓
+NAT/CGNAT 對端與回收的雲端位址自然衰減，而不是被永久封鎖；
+`feeds.ioc_ttl_hours` 接受 1–8760（一年）。1 小時的工作階段 TTL 是另一回事，
+且刻意更短：它是邊緣的易失記憶體（層級、種子、IP 下限），不是歸檔。若希望
+返回的行為者保留層級，請同時調高 `MIRAGE_SESSION_TTL_SECONDS` 與
+`MIRAGE_IOC_TTL_HOURS`；若要長期封鎖，請在 WAF/防火牆側執行 EDL。
 
 ---
 
@@ -501,15 +631,22 @@ DNS 允許）。內部 SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 
 | 端點 | 說明 |
 | :--- | :--- |
 | `GET /healthz` | 管理 API 存活探針（loopback） |
+| `GET /metrics` | Prometheus 指標（層級、用戶端分類、事件、webhook 佇列、串流計數；Bearer 驗證） |
 | `GET /api/v1/iocs` | JSON IoC，可篩選 |
 | `GET /api/v1/iocs?format=stix` | STIX 2.1 bundle |
 | `GET /api/v1/iocs/{ip}` | 單一 IoC 與累計證據 |
-| `GET /api/v1/iocs/{ip}/events?limit=100` | 僅附加的請求證據，最新優先 |
-| `GET /api/v1/feeds/edl.txt` | 作用中 IP，每行一個 |
+| `DELETE /api/v1/iocs/{ip}` | 解封/重設誤報 IP（刪除 SQLite 狀態並清除 Valkey `sess:ip:`/`sess:` 鍵） |
+| `GET /api/v1/iocs/{ip}/events?limit=100` | 僅附加的請求證據，最新優先（`limit` 1–500，預設 100） |
+| `GET /api/v1/feeds/edl.txt` | 作用中 T3/T4 IP，每行一個（上限 `edl_max_entries`） |
+
+日常主機端排查可使用 [scripts/mgctl.py](../scripts/mgctl.py)（`make status`、
+`make unban IP=203.0.113.7` 或 `python3 scripts/mgctl.py inspect <ip>`）。
 
 `/api/v1/iocs` 查詢參數：`min_tier`（T0–T4，預設全部）、`since`（RFC3339，預設
 24 小時前）、`active`（`true`/`false`，預設 false）、`format`（`json`/`stix`，
-預設 JSON）、`limit`（1–1000，預設 500）。
+預設 JSON）、`limit`（1–1000，預設 500）。`/api/v1/feeds/edl.txt` 僅匯出作用
+中的 T3/T4 IP 且不接受查詢參數；若需一併包含 T2 行為者，請查詢
+`/api/v1/iocs?min_tier=T2&active=true`。
 
 ```sh
 TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
@@ -536,6 +673,9 @@ JSON 結構：
    "evidence": {"event_count": 12, "max_score": 7, "max_independent": 3,
      "distinct_signal_classes": 5, "ip_floor_only": false,
      "last_event_age_s": 180},
+   "client_class": "agent_like", "class_confidence": 72,
+   "class_factors": {"revisit": 28, "think": 32, "write": 12, "archive": 0},
+   "class_method": "heuristic_v1",
    "rotation_hint": true,
    "first_tier": "T1", "tier_since": "2026-12-06T10:02:57Z",
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
@@ -558,7 +698,14 @@ JSON 結構：
 `low`/`medium`/`high`（`< 35`、`< 70`，其餘 high），OCSF 的 `confidence_id`
 即取自該帶。`request_confidence` 只評估最近一次請求，`evidence` 彙總行為者
 分數背後的計數器。信賴度在讀取時重算，因此閒置行為者會衰減；層級永不下降。
-見 ARCHITECTURE §信賴度模型。
+見 [ARCHITECTURE.zh-TW.md §信賴度模型](ARCHITECTURE.zh-TW.md#信賴度模型)。
+
+`client_class`（`agent_like`、`scanner_like` 或 `unknown`）是依據行為者
+最近請求視窗產生的行為歸因（重訪、思考間隔、寫入動詞、歸檔探測懲罰；絕不
+使用 User-Agent），每次事件後與 `class_confidence`、`class_factors`、
+`class_method` 一併持久化。可透過 `ioc-engine` 上的部分 JSON 環境變數
+`IOC_CLASS_THRESHOLDS` 在執行期微調門檻。見
+[ARCHITECTURE.zh-TW.md §用戶端分類](ARCHITECTURE.zh-TW.md#用戶端分類)。
 
 ### Webhook
 
@@ -587,6 +734,50 @@ ok = hmac.compare_digest(expected, received_signature)
 
 接收端應以恆定時間比較進行驗證，並拒絕過舊的時間戳記。
 
+### 通知中繼
+
+聊天與值班渠道的報文格式化維持在核心堆疊之外。
+[scripts/notify_relay.py](../scripts/notify_relay.py) 接收同一份已簽章的狀態
+轉移 POST，並分送到 Telegram、Discord、Slack、Microsoft Teams、Google Chat、
+Mattermost、Rocket.Chat、Matrix、飛書、釘釘、企業微信、ntfy、Gotify、
+Pushover、PagerDuty、SMTP 或任意 HTTP 端點，邊緣負載與 HMAC 約定維持不變。
+
+**容器 overlay（建議）：** `compose.notify.yaml` 在 `siem_egress` 上以非
+root、唯讀容器執行中繼。`make up` 不會啟動它。
+
+```sh
+cp configs/notify.example.toml configs/notify.toml   # 設定管道與 secret = "env:WEBHOOK_HMAC_SECRET"
+make notify-check                                    # 驗證設定與 env:/file: 參照
+make notify-up                                       # 建置並啟動 notify-relay
+```
+
+接著在 `.env`（`MIRAGE_WEBHOOK_TARGETS=http://notify-relay:9099/hook` 與
+`MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS=notify-relay:9099`）或
+`configs/miragegate.yaml` 指向它，並執行 `make recreate`：
+
+```yaml
+webhooks:
+  targets: ["http://notify-relay:9099/hook"]         # 主機模式改用 http://172.30.40.1:9099/hook
+  allowed_private_hosts: ["notify-relay:9099"]       # 僅對該目標放行私有 IP（優於全域 allow_private_targets）
+```
+
+**主機模式：** 執行 `python3 scripts/notify_relay.py --config configs/notify.toml`
+（可用 `--check` 驗證，或 `--test` 向所有啟用管道傳送一筆範例 T4 告警），
+目標指向 `siem_egress` 主機閘道（`http://172.30.40.1:9099/hook`，搭配
+`allowed_private_hosts: ["172.30.40.1:9099"]`）。
+
+請在 `configs/notify.toml` 中設定 `secret = "env:WEBHOOK_HMAC_SECRET"` 以驗
+證 `X-MirageGate-Signature-256`。除攻擊者 `miragegate.state_transition`
+事件（含 `client_class` 與 `class_confidence`）外，中繼也接受來自
+[scripts/waf_sync.py](../scripts/waf_sync.py) 的批次 `miragegate.waf_sync`
+更新/錯誤，以及來自 [scripts/health_watch.py](../scripts/health_watch.py) 的
+邊緣觸發 `miragegate.system_status` 告警；可在 `configs/notify.toml` 依管道
+設定 `events = ["state_transition"]` 或 `events = ["waf_sync", "system_status"]`
+分流 SOC 與維運通知。容器模式下 `compose.notify.yaml` 僅逐項傳遞管道憑證，
+不會傳入 Pull API Bearer Token 或 Valkey 密碼。優先使用
+`allowed_private_hosts` 而非全域 `allow_private_targets: true`，以維持對其
+他目標的撥號期 SSRF 防護。
+
 ---
 
 ## 9. SIEM 與下游封鎖
@@ -603,7 +794,18 @@ ok = hmac.compare_digest(expected, received_signature)
   （`spec_version 2.1`、位址族正確的 `ipv4-addr`/`ipv6-addr` 模式、毫秒時間
   戳記）；過期 IoC 會被排除，而不是重新活化。
 - 封鎖與路由分離：拉取 EDL 或消費 T3/T4 Webhook，並呼叫你的 WAF/防火牆 API。
-  MirageGate 僅在自己的邊緣中斷（T4）。
+  MirageGate 僅在自己的邊緣中斷（T4）。如需開箱即用的下游同步，可設定
+  [configs/waf-sync.example.toml](../configs/waf-sync.example.toml) 並執行
+  [scripts/waf_sync.py](../scripts/waf_sync.py)（`--check`、`--once --dry-run`），
+  將篩選後的作用中 IP 同步至 Cloudflare IP 清單、CrowdSec LAPI、主機
+  `nftables` 集合、原子 Nginx `deny`/CSV/純文字檔或 SOAR webhook。API 目標
+  （`cloudflare`/`crowdsec`/`webhook`）可執行獨立的強化 `compose.waf-sync.yaml`
+  overlay（`make waf-sync-up`，與 `notify-relay` 隔離）；主機 `nftables`/Nginx
+  檔案目標請使用 [deploy/miragegate-waf-sync.timer](../deploy/miragegate-waf-sync.timer)。
+  可選 `[notify]` 會向 `notify-relay` 傳送批次封鎖/解封摘要與邊緣觸發錯誤/恢復
+  告警；獨立 VPS 的系統健康監控（死信、Valkey fail-open 錯誤、憑證到期）可
+  透過 [deploy/miragegate-health-watch.timer](../deploy/miragegate-health-watch.timer)
+  執行 [scripts/health_watch.py](../scripts/health_watch.py)。
 
 ---
 
@@ -613,18 +815,28 @@ ok = hmac.compare_digest(expected, received_signature)
 | :--- | :--- |
 | `make setup` | 全新安裝：init + bake + up + info（重設資料卷） |
 | `make info` | 有效 URL、DNS 步驟、試跑狀態與指紋警告 |
-| `make init` | 產生/輪換密鑰、ACL、邊緣 JSON 與 TLS 憑證 |
+| `make init` / `make render` | 初始化缺失密鑰並渲染 ACL、邊緣 JSON 與 TLS 憑證（保留既有強密鑰） |
+| `make rotate-secrets` | 明確輪換 Valkey、API 與 webhook HMAC 密鑰（隨後 `make recreate`） |
+| `make status` / `make unban IP=<ip>` | 檢視即時 IoC/指標摘要 / 從 SQLite + Valkey 移除誤報 IP |
 | `make pull` | 預先拉取所有固定的公開映像（無需登入倉庫） |
+| `make build` | 逐一建置 `edge` 與 `ioc-engine`（低記憶體安全） |
 | `make recreate` | 套用新密鑰/設定，保留資料卷 |
 | `make up` / `make down` | 啟動 / 停止（**down 會保留資料卷**） |
 | `make down-v` | 停止並刪除資料卷（破壞性） |
 | `make logs` | 追蹤所有即時日誌 |
-| `make bake` / `make bake-slm` | 確定性 / llama.cpp 影子世界 |
+| `make notify-up` / `make notify-down` | 啟動 / 停止可選通知中繼 overlay |
+| `make notify-check` / `make notify-logs` | 驗證 `configs/notify.toml` / 追蹤中繼日誌 |
+| `make waf-sync-up` / `make waf-sync-down` | 啟動 / 停止可選 WAF 同步 overlay（API 目標） |
+| `make waf-sync-check` / `make waf-sync-logs` | 驗證 `configs/waf-sync.toml` / 追蹤 WAF 同步日誌 |
+| `make bake` | 建置並執行確定性離線 baker |
+| `make openui-prompt` / `make openui-render` / `make openui-check` | 輸出 AI OpenUI 世界設計提示詞（可傳 `SCENARIO=...`）/ 渲染並驗證範本 |
 | `make test` | Go、Python、Lua 語法 + 單元測試、Vector 與 OpenResty 檢查 |
+| `make validate` | 驗證全部 Compose 檔案並執行 `make test` |
 | `make e2e` / `make e2e-base-path` | 完整容器測試套件（根 / 路徑前綴） |
 | `make verify-isolation` | 執行期邊界檢查 |
 | `make benchmark` / `make loadtest` | 記憶體/延遲與持續並行 |
 | `make firewall-apply` / `make firewall-check` | 主機 DMZ 出口鎖（root） |
+| `make clean` | 停止堆疊並刪除資料卷、烘焙世界、憑證與產生設定（破壞性） |
 
 測試細節與目前證據：[TESTING.zh-TW.md](TESTING.zh-TW.md)。
 
@@ -650,6 +862,10 @@ ok = hmac.compare_digest(expected, received_signature)
 | Edge 重啟迴圈：`open() "/var/run/openresty/nginx.pid" failed (13: Permission denied)` | 某些 Docker/runc 版本會在 `docker inspect` 中列出 `tmpfs`，卻沒有在 `/var/run` 符號連結處真正掛載，UID 10001 無法寫入 | 目前映像把 pid 寫到 `/tmp/nginx.pid`（與 nginx 暫存檔同一個可寫 `/tmp` tmpfs）；執行 `make build` 和 `make recreate` |
 | `! Your kernel does not support swap limit capabilities ... Memory limited without swap.` | cgroup v1 未啟用 swap 記帳（核心 4.x / 舊版 Ubuntu） | 無害：`mem_limit` 仍生效，只是 swap 不受限。可在核心 cmdline 加 `swapaccount=1` 並重啟啟用，或忽略 |
 | `error getting credentials` / `Cannot autolaunch D-Bus` | 憑證輔助程式（`credsStore`/`credHelpers`）需要桌面工作階段 | compose 包裝腳本會自動回退至中性輔助程式；修復鑰匙圈/輔助程式即可永久解決 |
+| `base_path` 在 `make setup` 後變回 `/` | 只改了 `configs/miragegate.yaml`（或 e2e basepath 檔案），`.env` 的 `BASE_PATH`/`DEPLOY_MODE` 為空 | 在 `.env` 設定 `DEPLOY_MODE=base_path` 與 `BASE_PATH=/staging`，然後 `make init && make recreate`（或 `make setup`） |
+| `MIRAGE_TRUST_PROXY_CIDRS` 修改不生效 | 未重新渲染 `edge-config.json`，或 edge 容器未重建 | `make init && make recreate`；執行期也會併入環境值 |
+| T4 IP 離開 EDL / 回來變成 T0 | IOC 列保留期（`feeds.ioc_ttl_hours`，24 小時）與邊緣工作階段/IP 下限 TTL（`session_ttl_seconds`，1 小時）都已過期 | 在 `.env` 調高 `MIRAGE_IOC_TTL_HOURS` / `MIRAGE_SESSION_TTL_SECONDS` 並執行 `make init && make recreate`（`make init` 會重新渲染 `edge-config.json`）；長期封鎖請在 WAF 執行（§6） |
+| 通知中繼收不到訊息 / Webhook 因私有 IP 報錯進入死信 | `allow_private_targets` 預設為 `false`（SSRF 攔截），或中繼 HMAC 密鑰/管道設定失敗 | 在 `configs/miragegate.yaml` 設定 `allow_private_targets: true` 並 `make recreate`；用 `make notify-check` 與 `make notify-logs` 排查（§8） |
 | `make down` 遺失資料 | 使用了 `down -v` / `make down-v` | 設計上即具破壞性；請從備份還原 |
 
 ---
@@ -657,14 +873,14 @@ ok = hmac.compare_digest(expected, received_signature)
 ## 12. 正式環境上線檢查清單
 
 - [ ] 專用 DMZ VM/VLAN；不與正式環境共置。
-- [ ] 專用誘捕主機名與真實 TLS 憑證。
+- [ ] 專用誘捕主機名、真實 TLS 憑證，以及 `HOST_GUARD=enforce` 且 `ALLOWED_HOSTS` 僅保留公開網域（移除 `localhost`/`127.0.0.1`）。
 - [ ] `EDGE_BIND_IP` = DMZ 介面；`MGMT_BIND_IP` 為 loopback 或管理 VLAN。
 - [ ] 授權掃描器/監控納入允許清單；絕不包含代理。
 - [ ] 代理覆寫 `X-Forwarded-For`；`trust_proxy_cidrs` 僅設為該代理。
-- [ ] 前面是 Cloudflare 時：realip include 放在 `http {}` 內；`$remote_addr` 是用戶端而非邊緣 IP（§2.3）。
+- [ ] 前面是 Cloudflare 或任意 WAF/CDN 時：realip include 放在 `http {}` 內、`$remote_addr` 是用戶端而非邊緣 IP，且略過回應快取（§2.3–§2.4）。
 - [ ] 已套用主機 `DOCKER-USER` 出口鎖（Docker 重新啟動後須再次套用）。
-- [ ] 專用 SIEM sink；如有需要，設定 EDL/Webhook 封鎖接收端。
+- [ ] 專用 SIEM sink；如有需要，設定 EDL/Webhook 接收端（或啟用帶 HMAC 驗證的可選 `notify-relay`）。
 - [ ] 以試跑模式啟動；驗證 T0/T1/T2 與真實用戶端 IP。
 - [ ] 設定 `MIRAGE_DRY_RUN=false`；在受控測試中驗證 T3/T4。
-- [ ] 設定 `configs/world.json`（自有網域/品牌）並重新烘焙。
+- [ ] 在 `.env` 設定 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`（或設定 `configs/world.json`）並重新烘焙。
 - [ ] 備份 `sqlite_data`/`ocsf_logs`；安排密鑰與憑證輪換。

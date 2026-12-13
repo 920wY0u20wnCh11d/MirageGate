@@ -1,0 +1,176 @@
+# MirageGate notification relay configuration (copy to configs/notify.toml).
+#
+#   cp configs/notify.example.toml configs/notify.toml
+#   python3 scripts/notify_relay.py --config configs/notify.toml --check
+#   python3 scripts/notify_relay.py --config configs/notify.toml --test
+#   python3 scripts/notify_relay.py --config configs/notify.toml
+#
+# Then point MirageGate at it in configs/miragegate.yaml and run `make recreate`:
+#
+#   webhooks:
+#     targets: ["http://172.30.40.1:9099/hook"]   # host gateway from siem_egress
+#     allow_private_targets: true                 # only because the relay is private
+#
+# To run the relay as a container instead (optional overlay; `make up` does not
+# start it), use `make notify-up` and target the service name:
+#
+#   webhooks:
+#     targets: ["http://notify-relay:9099/hook"]
+#     allow_private_targets: true
+#
+# Any string value accepts `env:NAME` or `file:/path` instead of a literal, so
+# secrets can stay out of this file (e.g. bot_token = "env:TELEGRAM_BOT_TOKEN").
+# Every channel accepts `min_tier = "T3"` (default T1; applies to attacker
+# state_transition events), `events = ["state_transition", "waf_sync", "system_status"]`
+# (default all; use e.g. `events = ["state_transition"]` for SOC-only channels
+# or `events = ["waf_sync", "system_status"]` for ops-only channels), and
+# `enabled = false`.
+
+[relay]
+bind = "0.0.0.0"            # 127.0.0.1 if nothing outside the host posts to it
+port = 9099
+path = "/hook"
+# Set this to the same value as WEBHOOK_HMAC_SECRET in .env to verify
+# X-MirageGate-Signature-256. Empty disables verification.
+secret = ""
+# secret = "env:WEBHOOK_HMAC_SECRET"
+max_skew_seconds = 300
+timeout_seconds = 4
+
+# --- Telegram ---------------------------------------------------------------
+# Token from @BotFather. chat_id: message the bot, then GET
+# https://api.telegram.org/bot<token>/getUpdates (group IDs are negative).
+[[channels]]
+name = "telegram-soc"
+type = "telegram"
+bot_token = "123456789:REPLACE_ME"
+chat_id = "-1000000000000"
+# thread_id = 42            # forum topic
+# min_tier = "T3"
+
+# --- Discord ----------------------------------------------------------------
+# Server Settings -> Integrations -> Webhooks -> Copy Webhook URL.
+[[channels]]
+name = "discord-soc"
+type = "discord"
+url = "https://discord.com/api/webhooks/REPLACE/ME"
+# username = "MirageGate"
+# min_tier = "T4"
+
+# --- Slack (also Mattermost and Rocket.Chat, same URL style) ----------------
+# [[channels]]
+# name = "slack-soc"
+# type = "slack"
+# url = "env:SLACK_WEBHOOK_URL"
+#
+# [[channels]]
+# name = "mattermost-soc"
+# type = "mattermost"
+# url = "env:MATTERMOST_WEBHOOK_URL"
+#
+# [[channels]]
+# name = "rocketchat-soc"
+# type = "rocketchat"
+# url = "env:ROCKETCHAT_WEBHOOK_URL"
+
+# --- Matrix -----------------------------------------------------------------
+# Access token from Element (Settings -> Help & About) or a bot account.
+# [[channels]]
+# name = "matrix-soc"
+# type = "matrix"
+# homeserver = "https://matrix.example.org"
+# access_token = "env:MATRIX_ACCESS_TOKEN"
+# room_id = "!abcdef:example.org"
+
+# --- Microsoft Teams --------------------------------------------------------
+# Default expects a Power Automate "When a Teams webhook request is received"
+# workflow URL (adaptive card). For the retired Office 365 connector, add
+# style = "messagecard".
+# [[channels]]
+# name = "teams-soc"
+# type = "teams"
+# url = "env:TEAMS_WORKFLOW_URL"
+# style = "workflow"        # or "messagecard"
+
+# --- Google Chat ------------------------------------------------------------
+# Space -> Apps & integrations -> Webhooks -> Copy link.
+# [[channels]]
+# name = "gchat-soc"
+# type = "googlechat"
+# url = "env:GCHAT_WEBHOOK_URL"
+
+# --- Feishu / Lark custom bot ----------------------------------------------
+# Optional `secret` enables the bot's signature verification.
+# [[channels]]
+# name = "feishu-soc"
+# type = "feishu"
+# url = "env:FEISHU_WEBHOOK_URL"
+# secret = "env:FEISHU_SIGN_SECRET"
+
+# --- DingTalk custom robot --------------------------------------------------
+# Optional `secret` appends timestamp/sign query parameters.
+# [[channels]]
+# name = "dingtalk-soc"
+# type = "dingtalk"
+# url = "env:DINGTALK_WEBHOOK_URL"
+# secret = "env:DINGTALK_SIGN_SECRET"
+
+# --- WeCom (企业微信) group robot -------------------------------------------
+# msgtype = "markdown" (default) or "text".
+# [[channels]]
+# name = "wecom-soc"
+# type = "wecom"
+# url = "env:WECOM_WEBHOOK_URL"
+
+# --- ntfy -------------------------------------------------------------------
+# Self-hosted: url is the server root, topic is the topic name.
+# [[channels]]
+# name = "ntfy-phone"
+# type = "ntfy"
+# url = "https://ntfy.sh"
+# topic = "miragegate-REPLACE-ME"
+# token = "env:NTFY_TOKEN"      # only for protected topics
+# priority = 4                  # optional, else derived from tier
+
+# --- Gotify -----------------------------------------------------------------
+# [[channels]]
+# name = "gotify-soc"
+# type = "gotify"
+# url = "https://gotify.example.com"
+# token = "env:GOTIFY_TOKEN"
+
+# --- Pushover ---------------------------------------------------------------
+# [[channels]]
+# name = "pushover-oncall"
+# type = "pushover"
+# token = "env:PUSHOVER_TOKEN"
+# user = "env:PUSHOVER_USER"
+
+# --- PagerDuty Events API v2 -------------------------------------------------
+# [[channels]]
+# name = "pagerduty-soc"
+# type = "pagerduty"
+# routing_key = "env:PAGERDUTY_ROUTING_KEY"
+
+# --- Email (SMTP) -----------------------------------------------------------
+# to = ["soc@example.com"]; tls = "starttls" (default) or "ssl"; set
+# starttls = false for a plain internal relay.
+# [[channels]]
+# name = "email-soc"
+# type = "smtp"
+# host = "smtp.example.com"
+# port = 587
+# from = "miragegate@example.com"
+# to = ["soc@example.com"]
+# username = "env:SMTP_USER"
+# password = "env:SMTP_PASSWORD"
+
+# --- Generic HTTP endpoint --------------------------------------------------
+# Posts normalized JSON (MirageGate fields plus title/text) with optional
+# headers; use this for SOAR tickets, n8n, Node-RED, or an internal bus.
+# [[channels]]
+# name = "soar"
+# type = "generic"
+# url = "https://soar.example.com/api/incidents"
+# headers = { Authorization = "Bearer ${SOAR_TOKEN}" }
+# min_tier = "T3"

@@ -24,6 +24,8 @@ services:
       # World defaults from .env (configs/world.json still wins when set).
       WORLD_DOMAIN: ${WORLD_DOMAIN:-}
       WORLD_ORGANIZATION: ${WORLD_ORGANIZATION:-}
+      WORLD_THEME: ${WORLD_THEME:-}
+      WORLD_ROUTE_RANDOMIZATION: ${WORLD_ROUTE_RANDOMIZATION:-}
     volumes:
       - ./worlds:/out/worlds:rw
       - ./configs/world.json:/etc/miragegate/world.json:ro
@@ -34,41 +36,5 @@ services:
       - bake.py
       - --mode=deterministic
       - --out=/out/worlds
-      - --seeds=4
-      - --clean
-
-  baker-slm:
-    profiles: ["slm"]
-    build:
-      context: ./baker
-      target: slm
-    image: miragegate-baker-slm:local
-    user: "10002:10002"
-    read_only: true
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    network_mode: none
-    mem_limit: 4g
-    cpus: 4.0
-    pids_limit: 64
-    environment:
-      PYTHONDONTWRITEBYTECODE: "1"
-      PYTHONUNBUFFERED: "1"
-      HOME: /tmp
-      # World defaults from .env (configs/world.json still wins when set).
-      WORLD_DOMAIN: ${WORLD_DOMAIN:-}
-      WORLD_ORGANIZATION: ${WORLD_ORGANIZATION:-}
-    volumes:
-      - ./worlds:/out/worlds:rw
-      - ./models:/models:ro
-      - ./configs/world.json:/etc/miragegate/world.json:ro
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=64m
-    command:
-      - python
-      - bake.py
-      - --mode=slm
-      - --out=/out/worlds
-      - --models=/models
       - --seeds=4
       - --clean

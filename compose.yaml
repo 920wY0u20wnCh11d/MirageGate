@@ -80,6 +80,14 @@ services:
       MIRAGE_DRY_RUN: ${MIRAGE_DRY_RUN:-true}
       MIRAGE_ALLOWLIST_CIDRS: ${MIRAGE_ALLOWLIST_CIDRS:-}
       MIRAGE_TRUST_PROXY_CIDRS: ${MIRAGE_TRUST_PROXY_CIDRS:-}
+      MIRAGE_SESSION_TTL_SECONDS: ${MIRAGE_SESSION_TTL_SECONDS:-}
+      MIRAGE_T4_POLICY: ${MIRAGE_T4_POLICY:-}
+      MIRAGE_PIVOT_PREFIXES: ${MIRAGE_PIVOT_PREFIXES:-}
+      MIRAGE_CRAWLER_ALLOWLIST: ${MIRAGE_CRAWLER_ALLOWLIST:-}
+      MIRAGE_DISABLE_CRAWLER_ALLOWLIST: ${MIRAGE_DISABLE_CRAWLER_ALLOWLIST:-}
+      MIRAGE_IPV6_PREFIX_LEN: ${MIRAGE_IPV6_PREFIX_LEN:-}
+      MIRAGE_JA4_HEADER: ${MIRAGE_JA4_HEADER:-}
+      MIRAGE_TLS_STRICT_SNI: ${MIRAGE_TLS_STRICT_SNI:-}
       # Host guard mode and exact hostnames, chosen in .env. Empty env falls
       # back to the rendered edge JSON; enforce + no valid host fails closed.
       MIRAGE_HOST_GUARD: ${HOST_GUARD:-enforce}
@@ -160,10 +168,23 @@ services:
       WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET}
       CONFIG_PATH: /etc/miragegate/config.yaml
       SQLITE_PATH: /var/lib/miragegate/iocs.db
+      # Retention and policy knobs from .env; empty keeps configs/miragegate.yaml.
+      MIRAGE_IOC_TTL_HOURS: ${MIRAGE_IOC_TTL_HOURS:-}
+      MIRAGE_EDL_MAX_ENTRIES: ${MIRAGE_EDL_MAX_ENTRIES:-}
+      MIRAGE_IP_COOLDOWN_MINUTES: ${MIRAGE_IP_COOLDOWN_MINUTES:-}
+      MIRAGE_EVIDENCE_RETENTION_DAYS: ${MIRAGE_EVIDENCE_RETENTION_DAYS:-}
+      MIRAGE_EVIDENCE_MAX_ROWS: ${MIRAGE_EVIDENCE_MAX_ROWS:-}
+      MIRAGE_T4_POLICY: ${MIRAGE_T4_POLICY:-}
+      MIRAGE_PIVOT_PREFIXES: ${MIRAGE_PIVOT_PREFIXES:-}
+      MIRAGE_IPV6_PREFIX_LEN: ${MIRAGE_IPV6_PREFIX_LEN:-}
+      MIRAGE_WEBHOOK_TARGETS: ${MIRAGE_WEBHOOK_TARGETS:-}
+      MIRAGE_WEBHOOK_ALLOW_PRIVATE: ${MIRAGE_WEBHOOK_ALLOW_PRIVATE:-}
+      MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS: ${MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS:-}
+      IOC_CLASS_THRESHOLDS: ${IOC_CLASS_THRESHOLDS:-}
       OCSF_PATH: /var/log/miragegate/ocsf-findings.ndjson
       IOC_HEALTH_URL: http://127.0.0.1:9090/healthz
     ports:
-      - "${MGMT_BIND_IP:-127.0.0.1}:9090:9090"
+      - "${MGMT_BIND_IP:-127.0.0.1}:${MGMT_PORT:-9090}:9090"
     volumes:
       - ./configs/miragegate.yaml:/etc/miragegate/config.yaml:ro
       - sqlite_data:/var/lib/miragegate
@@ -192,6 +213,15 @@ services:
     restart: unless-stopped
     mem_limit: 128m
     pids_limit: 32
+    environment:
+      # Optional SIEM sink credentials referenced in configs/vector.yaml.
+      SPLUNK_HEC_TOKEN: ${SPLUNK_HEC_TOKEN:-}
+      ELASTIC_USER: ${ELASTIC_USER:-}
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-}
+      AZURE_DCE: ${AZURE_DCE:-}
+      AZURE_DCR: ${AZURE_DCR:-}
+      AZURE_TOKEN: ${AZURE_TOKEN:-}
+      CHRONICLE_TOKEN: ${CHRONICLE_TOKEN:-}
     # No exec-based healthcheck is possible in the distroless image (no shell
     # or HTTP client); restart policy + OCSF flow monitoring cover liveness.
     command: ["--config", "/etc/vector/vector.yaml"]

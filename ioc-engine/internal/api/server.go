@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,18 +18,22 @@ import (
 )
 
 type Server struct {
-	Store   *store.Store
-	Token   string
-	Version string
-	MaxEDL  int
-	IOCTTL  time.Duration
+	Store          *store.Store
+	Token          string
+	Version        string
+	MaxEDL         int
+	IOCTTL         time.Duration
+	SessionCleaner func(ctx context.Context, ip, actorKey string) error
+	StreamMetrics  func() (processed, errors uint64)
 }
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.healthz)
+	mux.HandleFunc("/metrics", s.metrics)
 	mux.HandleFunc("/api/v1/iocs", s.iocs)
 	mux.HandleFunc("GET /api/v1/iocs/{ip}", s.ioc)
+	mux.HandleFunc("DELETE /api/v1/iocs/{ip}", s.deleteIOC)
 	mux.HandleFunc("GET /api/v1/iocs/{ip}/events", s.iocEvents)
 	mux.HandleFunc("/api/v1/feeds/edl.txt", s.edl)
 	return mux
@@ -148,6 +153,90 @@ func (s *Server) ioc(w http.ResponseWriter, r *http.Request) {
 	ioc = single[0]
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"ioc": ioc})
+}
+
+func (s *Server) deleteIOC(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	ip, ok := sanitize.CleanIP(r.PathValue("ip"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid ip")
+		return
+	}
+	actorKey, found, err := s.Store.DeleteIOC(r.Context(), ip)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	valkeyCleared := false
+	if s.SessionCleaner != nil {
+		if err := s.SessionCleaner(r.Context(), ip, actorKey); err == nil {
+			valkeyCleared = true
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":        found,
+		"ip":             ip,
+		"valkey_cleared": valkeyCleared,
+	})
+}
+
+func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) {
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	stats, err := s.Store.Stats(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "metrics query failed")
+		return
+	}
+	var b strings.Builder
+	b.WriteString("# HELP miragegate_up MirageGate IoC engine availability.\n")
+	b.WriteString("# TYPE miragegate_up gauge\n")
+	b.WriteString("miragegate_up 1\n")
+	b.WriteString("# HELP miragegate_iocs_total Stored IoCs by tier.\n")
+	b.WriteString("# TYPE miragegate_iocs_total gauge\n")
+	for _, tier := range store.Tiers() {
+		fmt.Fprintf(&b, "miragegate_iocs_total{tier=%q} %d\n", tier, stats.IOCsByTier[tier])
+	}
+	b.WriteString("# HELP miragegate_iocs_active Active IoCs eligible for EDL by tier.\n")
+	b.WriteString("# TYPE miragegate_iocs_active gauge\n")
+	for _, tier := range store.Tiers() {
+		fmt.Fprintf(&b, "miragegate_iocs_active{tier=%q} %d\n", tier, stats.ActiveByTier[tier])
+	}
+	b.WriteString("# HELP miragegate_iocs_by_class Stored IoCs by behavioral client class.\n")
+	b.WriteString("# TYPE miragegate_iocs_by_class gauge\n")
+	for _, class := range []string{"agent_like", "scanner_like", "unknown"} {
+		fmt.Fprintf(&b, "miragegate_iocs_by_class{client_class=%q} %d\n", class, stats.IOCsByClass[class])
+	}
+	b.WriteString("# HELP miragegate_ioc_events_stored Total stored per-request evidence rows.\n")
+	b.WriteString("# TYPE miragegate_ioc_events_stored gauge\n")
+	fmt.Fprintf(&b, "miragegate_ioc_events_stored %d\n", stats.EventCount)
+	b.WriteString("# HELP miragegate_webhook_queue_jobs Webhook queue rows by status.\n")
+	b.WriteString("# TYPE miragegate_webhook_queue_jobs gauge\n")
+	for _, status := range []string{"pending", "sending", "sent", "dead"} {
+		fmt.Fprintf(&b, "miragegate_webhook_queue_jobs{status=%q} %d\n", status, stats.WebhookStatus[status])
+	}
+	if s.StreamMetrics != nil {
+		processed, errs := s.StreamMetrics()
+		b.WriteString("# HELP miragegate_stream_events_processed_total Valkey stream events processed.\n")
+		b.WriteString("# TYPE miragegate_stream_events_processed_total counter\n")
+		fmt.Fprintf(&b, "miragegate_stream_events_processed_total %d\n", processed)
+		b.WriteString("# HELP miragegate_stream_events_errors_total Valkey stream event processing errors.\n")
+		b.WriteString("# TYPE miragegate_stream_events_errors_total counter\n")
+		fmt.Fprintf(&b, "miragegate_stream_events_errors_total %d\n", errs)
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(b.String()))
 }
 
 func (s *Server) iocEvents(w http.ResponseWriter, r *http.Request) {

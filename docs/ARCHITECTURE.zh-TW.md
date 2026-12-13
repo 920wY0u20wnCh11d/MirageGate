@@ -2,8 +2,6 @@
 
 > 繁體中文版 · [English](ARCHITECTURE.md) · [简体中文](ARCHITECTURE.zh-CN.md)
 
-> 繁體中文版 · [English](ARCHITECTURE.md)
-
 本文件描述已實作的系統。原始藍圖見
 [archive/design-blueprint.md](archive/design-blueprint.md)；
 策略決策與理由見 [DECISIONS.zh-TW.md](DECISIONS.zh-TW.md)。
@@ -62,11 +60,13 @@ Offline: baker (network_mode=none) -> worlds/seed_XX + manifest.json
 | `ingress_net` | 172.30.10.0/24 | edge（+ E2E 探針） | 否 | 僅發佈入口（Docker 在內部網路上會丟棄發佈的連接埠）；出口由主機防火牆鎖定 |
 | `edge_net` | 172.30.20.0/24 | edge、valkey | 是 | 工作階段/事件流匯流排 |
 | `ioc_net` | 172.30.30.0/24 | valkey、ioc-engine | 是 | 事件消費 |
-| `siem_egress` | 172.30.40.0/24 | ioc-engine、vector | 否 | 下游 SIEM 出口 |
+| `siem_egress` | 172.30.40.0/24 | ioc-engine、vector（+ 可選 `notify-relay`） | 否 | 下游 SIEM 與 webhook 出口 |
 
 沒有任何服務同時屬於全部四個網路。edge 無法解析或到達
 `ioc-engine:9090`；Go API 僅發佈於 loopback。四個即時服務都使用
-`restart: unless-stopped`。
+`restart: unless-stopped`。可選的通知中繼（`compose.notify.yaml`，UID
+65532，唯讀）透過 `make notify-up` 啟動時僅加入 `siem_egress`，`make up`
+不會啟動它。
 
 ### 資料卷與擁有權
 
@@ -141,13 +141,17 @@ T2/T3 需要**先前已持久化的層級**，因此階梯每個請求至多前�
   canary/cadence/trap_probe/exploit/pivot 其中之一（防止 UA + 路徑深度的誤報）。
 - **T2**：先前層級 T1+ `AND trap_probe AND independent >= 2 AND score >= 3`。
 - **T3**：先前層級 T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`。
-- **T4**：在預設 `t4_policy: exploit_only` 下，`exploit_attempt OR
-  pivot_attempt` 會直接跳到 T4；僅憑量能則停留在 T3。舊版
+- **T4**：在預設 `t4_policy: exploit_only` 下，
+  `exploit_attempt OR pivot_attempt` 會直接跳到 T4；僅憑量能則停留在 T3。舊版
   `t4_policy: volume` 路徑使用先前層級 T3 `AND turns >= 16`。
 
 `turns` 是行為者的請求計數。只要行為者持續活躍，層級與鎖定種子絕不降級：
-狀態 TTL（3600 秒）隨每個請求滑動，且以 `sess:ip:<ip>` 持久化的 IP 層級
-下限可在 cookie/UA 重置與 edge 重啟後存活。靜默一小時即令工作階段過期。
+狀態 TTL（3600 秒，可透過 `MIRAGE_SESSION_TTL_SECONDS` 設定）隨每個請求滑動，
+且以 `sess:ip:<key>` 持久化的 IP 層級下限（IPv4 為精確位址，IPv6 預設依
+`ipv6_prefix_len` 聚合為 `/64` 前綴，防止 `/64` 輪換繞過）可在 cookie/UA 重置
+與 edge 重啟後存活。設定 `ja4_header` 且直連對端在 `trust_proxy_cidrs` 內
+時，清理後的 JA4 指紋會納入行為者身分並寫入串流遙測。靜默一小時即令工作階段
+過期。
 
 通用 cachebuster 參數（`_`、`check`）在良性瀏覽器流量中隨處可見；它們僅在
 誘餌路徑上計為陷阱探測，絕不在任意 URI 上計分。T0 登入頁僅供展示（沒有可提交
@@ -169,9 +173,11 @@ T2/T3 需要**先前已持久化的層級**，因此階梯每個請求至多前�
 | `/config/appsettings.json` | 404 JSON | 403 通用 | 403 通用 | 200 合成設定 | 丟棄 |
 
 T2 回應主體依固定欄位順序從鎖定帳本組裝，因此重複探測會逐位元組一致（由 E2E
-驗證）。死路措辭、泥沼註解與試跑 T4 原因會**依鎖定種子**而異——在世界內部是
-確定的，世界之間則不同——因此沒有任何單一回應主體會成為全域指紋。此處刻意不
-公開精確的回應主體。
+驗證）。在 T3，向驗證端點提供 Bearer 權杖或 `?token=` 會回傳確定性的狀態化
+驗證錯誤（對本世界合成 JWT 回傳 `token_expired_in_grace_window`，其他權杖回傳
+`signature_verification_failed`），同時不影響 T2 一致性。死路措辭、泥沼註解
+與試跑 T4 原因會**依鎖定種子**而異——在世界內部是確定的，世界之間則不同——因
+此沒有任何單一回應主體會成為全域指紋。此處刻意不公開精確的回應主體。
 
 ### 主機名守衛（隱藏頁面）
 
@@ -187,6 +193,9 @@ T2 回應主體依固定欄位順序從鎖定帳本組裝，因此重複探測�
 - `HOST_GUARD=enforce` 為預設；`HOST_GUARD=disabled` 僅供開發，啟動時告警。
   enforce 且清單為空時 fail-closed（所有請求得到 `ok`）並記錄錯誤。
 - 未知主機命中只計入內部 `/metrics` 的 `host_guard_hits`，絕不進入 IOC 流。
+  當 `MIRAGE_TLS_STRICT_SNI=true`（`tls_strict_sni: true`）且
+  `HOST_GUARD=enforce` 時，`ssl_certificate_by_lua_block` 還會在出示誘捕憑證
+  SAN 之前中止 `:8443` 上缺失或未列入的 SNI 交握（`tls_sni_rejects`）。
 - 這是隱蔽而非認證：已知道主機名的客戶端仍可送出該 `Host`。它能擋住僅按 IP
   的掃描與隨機 vhost 枚舉，但擋不住憑證透明日誌或 DNS 發現。
 
@@ -265,8 +274,11 @@ worlds/manifest.json                  aggregate world hashes
 區域內（`world_zone`；預設為保留的 `.mirage.invalid`，或來自
 `configs/world.json` 的操作者自有網域）、合成權杖形態與檔案層級的中繼資料。
 確定性產生器對給定的（種子、烘焙日期）可重現：世界會錨定到烘焙當天，使
-「活躍部署」看起來是最新的，同時所有合成憑證都維持過期。`--mode=slm` 使用
-llama.cpp（固定版本）的 JSON 文法槽位，搭配 schema 驗證與確定性回退。
+「活躍部署」看起來是最新的，同時所有合成憑證都維持過期。若需使用 AI 設計
+自訂誘餌介面與文案，可透過 `make openui-prompt` 產生基於元件 schema 的 OpenUI
+提示詞（或直接複製
+[baker/openui/WORLD_DESIGN_PROMPT.md](../baker/openui/WORLD_DESIGN_PROMPT.md)），
+離線渲染 `.openui` 程式（`make openui-render`）後再進行確定性烘焙。
 
 ### 可選的葉名路由隨機化
 
@@ -286,8 +298,9 @@ edge 在啟動時把每個產物預載入 `ngx.shared.mirage_worlds`（這是唯
 （`baker/openui/programs/*.openui`），並由一個小型誘餌元件庫
 （`baker/openui/library.mjs`）離線做伺服器端渲染。只有產生出來的靜態
 `.html.tpl` 檔案會進入 baker 映像與 edge：渲染後的頁面不含 JavaScript、圖片、
-外部字型或網路請求，而 OpenUI 本身只是建置期工具，絕不屬於即時堆疊。在
-`baker/openui` 中以 `npm run render` 重新產生；見
+外部字型或網路請求，而 OpenUI 本身只是建置期工具，絕不屬於即時堆疊。可用
+`make openui-prompt` 產生 AI 世界設計提示詞，並以 `make openui-render`（或
+`baker/openui` 中的 `npm run render`）重新產生範本；見
 [baker/openui/README.md](../baker/openui/README.md)。
 
 在任何世界被鎖定之前，T0 頁面來自 `edge/lua/content.lua`，而非烘焙產物。
@@ -324,9 +337,11 @@ Go 中清洗（`netip.ParseAddr`、rune 邊界截斷、HTML 轉義）。
 
 - `iocs`：以 IP 為鍵的行為者紀錄，含層級、先前層級、首次/最近出現、是否活躍、
   種子、工作階段、訊號、URI、信賴度、輪替提示、首個層級、層級起始時間、累計
-  訊號計數、最近一次升級觸發，以及證據計數器（`event_count`、`max_score`、
-  `max_independent`、`own_tier`、最近請求的分數與獨立訊號數）。資料列會在最後
-  一次出現後滿一個 IOC TTL（24 小時）時被**刪除**。
+  訊號計數、最近一次升級觸發、證據計數器（`event_count`、`max_score`、
+  `max_independent`、`own_tier`、最近請求的分數與獨立訊號數），以及用戶端
+  歸因（`client_class`、`class_confidence`、`class_factors`、
+  `class_method`）。資料列會在最後一次出現後滿一個 IOC TTL（預設 24 小時，可
+  透過 `MIRAGE_IOC_TTL_HOURS` 設定）時被**刪除**。
 - `ioc_events`：僅追加的逐請求證據（IP、請求 ID、時間戳、層級轉移、分數、
   獨立訊號、回合、URI、方法、UA、行為者、工作階段與種子），保留 30 天，
   **且上限為 100 萬列**，使掃描洪泛無法讓資料庫無限成長。
@@ -339,7 +354,9 @@ Go 中清洗（`netip.ParseAddr`、rune 邊界截斷、HTML 轉義）。
 
 Webhook worker 會在 10 分鐘後回收停滯的 `sending` 資料列，以指數退避重試
 （基數可設定、上限 5 分鐘、最多 5 次；明確設定 `max_retries: 0` 會停用重試），
-並在耗盡後送入死信。OCSF 發現會按 (IP, 層級) 去重，使用持久化的 1 小時滑動
+並在耗盡後送入死信。聊天與值班渠道的報文格式化留在 `ioc-engine` 之外的可選
+通知中繼（`scripts/notify_relay.py` / `compose.notify.yaml`），消費同一份已
+簽章 POST。OCSF 發現會按 (IP, 層級) 去重，使用持久化的 1 小時滑動
 視窗與行程內的 10 分鐘視窗（會清理、有上限），並依大小做 NDJSON 輪替
 （10 MB，3 個檔案）。
 
@@ -347,8 +364,8 @@ Webhook worker 會在 10 分鐘後回收停滯的 `sending` 資料列，以指�
 
 每個 T1–T4 發現都是一條 OCSF v1.10.0 `Detection Finding`：
 `class_uid 2004`、`category_uid 2`、`type_uid 200401`、
-`activity_id 1`、嚴重度 Informational/Low/Medium/High、`metadata.version
-"1.10.0"`、**穩定的** `finding_info.uid`（IP+層級的 UUIDv5，使重複發出可關聯
+`activity_id 1`、嚴重度 Informational/Low/Medium/High、
+`metadata.version "1.10.0"`、**穩定的** `finding_info.uid`（IP+層級的 UUIDv5，使重複發出可關聯
 到同一筆發現）、由證據信賴度帶衍生的 `confidence_id`（Low/Medium/High，而非
 按層級固定）、
 毫秒時間戳、`src_endpoint.ip`、帶 `type_id` 的可觀測項（2 IP Address、
@@ -375,6 +392,35 @@ sink 及任何已啟用的磁碟緩衝 sink。
 各因子之和等於最終值（飽和時帶有明確的 `clamp` 因子），因此每個數字都可
 解釋、可測試。信賴度在 Pull API/STIX 讀取時重算（閒置行為者會衰減），在
 OCSF/webhook 時依事件計算。分段：`< 35` low、`< 70` medium，其餘 high。
+
+---
+
+### 用戶端分類
+
+威脅層級只說明行為者有多危險，並不說明它是**哪一類**用戶端。
+`internal/clientclass`（方法 `heuristic_v1`）在最近請求的有界視窗（預設
+最近 200 筆，最少 20 筆）內，把每個行為者標記為 `agent_like`、
+`scanner_like` 或 `unknown`。四個證據因子以 0–99 計分並寫入
+`class_factors`，其和即 `class_confidence`（飽和時帶 `clamp` 因子）：
+
+| 因子 | 證據 | Agent | Scanner |
+| :--- | :--- | :--- | :--- |
+| `revisit` | 重新請求已知路由 | 重新規劃後返回 | 依清單繼續前進 |
+| `think` | 超過 `think_gap_seconds`（2 秒）的間隔占比 | 停下來閱讀 | 固定的約 1 秒間隔低於閾值 |
+| `write` | 寫入方法占比 | 提交表單 | 只用 GET |
+| `archive` | 備份/封存路徑懲罰 | 少見 | 占主導 |
+
+標籤持久化在 IoC 列（`client_class`、`class_confidence`、`class_factors`、
+`class_method`），在每個事件上重算，並輸出至 OCSF `unmapped` 發現、webhook
+負載、Prometheus `/metrics` 與 `notify_relay.py` 告警。它是歸因而非存取控制，
+且從不使用 User-Agent（極易偽造）。所有可調項位於 `clientclass.Thresholds`；
+`IOC_CLASS_THRESHOLDS`（由 Compose 從 `.env` 透傳）接受部分 JSON 覆寫（省略
+欄位保留預設值），因此部署無需重新建置即可調整視窗、權重與門檻。預設值基於同
+一邊緣的兩次記錄執行校準——一次大規模掃描器（904 個事件）與一次自主滲透代理
+（246 個事件，其首個憑證 POST 即觸發 T4 圍堵）——兩者都保留為回歸夾具。
+
+誠實的局限：只出現一次的行為者保持 `unknown`；模仿任一畫像的用戶端可繞過
+啟發式；秒級時間戳會抹平亞秒結構。
 
 ---
 

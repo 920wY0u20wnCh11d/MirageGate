@@ -7,5 +7,7 @@
   "_staging_host_help": "Optional staging host prefix override (default: staging-NN/preprod-NN/stage-NN).",
   "staging_host": null,
   "_service_help": "Optional service name: gateway, portal-api, release-api or orders-api.",
-  "service": null
+  "service": null,
+  "_theme_help": "Optional visual/persona theme: deploy_console (default), api_gateway, ci_runner, saas_admin, or auto (rotates across seeds).",
+  "theme": null
 }

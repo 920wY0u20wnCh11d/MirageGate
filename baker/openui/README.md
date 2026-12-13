@@ -24,17 +24,50 @@ OpenUI runs **only at template build time**, on a developer machine or CI. The
 live stack and `make bake` never call a model or execute JavaScript: they read
 the committed `.html.tpl` files exactly as before.
 
+## AI-assisted world design (OpenUI prompt)
+
+Instead of running a heavy local `llama.cpp` container, MirageGate ships a
+schema-backed AI design prompt generated directly from `library.mjs`:
+
+- Ready-to-paste prompt: [`WORLD_DESIGN_PROMPT.md`](WORLD_DESIGN_PROMPT.md)
+- Print from the repo root (optionally customized for a persona/industry):
+  ```sh
+  make openui-prompt
+  make openui-prompt SCENARIO="Fintech payments staging portal for Northstar Pay on northstar.example"
+  ```
+- Emit a strict single-page OpenUI Lang system prompt (for OpenUI Gateway or
+  any LLM API) with:
+  ```sh
+  cd baker/openui
+  node prompt.mjs --page portal   # portal | login | 404
+  ```
+  If you automate page generation via an API, routing model calls through
+  [OpenUI Gateway](https://www.openui.com/docs) adds streaming OpenUI Lang
+  validation/autofix, BYOK support, and automatic provider fallbacks.
+
+Workflow:
+1. Paste the prompt into your AI assistant (or run it via OpenUI Gateway) to
+   generate `configs/world.json` and `baker/openui/programs/*.openui`.
+2. Render and validate offline:
+   ```sh
+   make openui-render
+   make openui-check
+   make bake
+   python3 -m unittest tests/test_openui_baker_templates.py tests/test_baker.py
+   ```
+
 ## Edit and render
 
 ```sh
 cd baker/openui
-npm ci          # once; pins OpenUI 1.2.1 / React 19.3.1 via package-lock.json
-npm run render  # rewrite ../templates/*.html.tpl
-npm run check   # exit 1 if the committed templates drift from the programs
+npm ci               # once; pins OpenUI 1.2.1 / React 19.3.1 via package-lock.json
+npm run render       # rewrite ../templates/*.html.tpl
+npm run prompt:write # regenerate WORLD_DESIGN_PROMPT.md after library.mjs changes
+npm run check        # exit 1 if templates or WORLD_DESIGN_PROMPT.md drifted
 ```
 
-Commit both the program change and the regenerated templates. `npm run check`
-is the guard against editing a rendered template by hand.
+Commit both the program/library change and the regenerated templates and prompt.
+`npm run check` is the guard against editing rendered artifacts by hand.
 
 ## Placeholders
 

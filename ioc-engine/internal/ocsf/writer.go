@@ -42,6 +42,12 @@ type Finding struct {
 	RequestConfidence int
 	ConfidenceFactors map[string]int
 	ConfidenceMethod  string
+
+	// Behavioral client-class attribution (see internal/clientclass).
+	ClientClass     string
+	ClassConfidence int
+	ClassFactors    map[string]int
+	ClassMethod     string
 }
 
 type Options struct {
@@ -225,6 +231,10 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 			"request_confidence": f.RequestConfidence,
 			"confidence_factors": f.ConfidenceFactors,
 			"confidence_method":  f.ConfidenceMethod,
+			"client_class":       f.ClientClass,
+			"class_confidence":   f.ClassConfidence,
+			"class_factors":      f.ClassFactors,
+			"class_method":       f.ClassMethod,
 		},
 	}
 	line, err := json.Marshal(record)

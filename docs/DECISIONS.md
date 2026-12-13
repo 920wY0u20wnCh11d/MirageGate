@@ -50,8 +50,8 @@ are 0755/0644 (baker) so the edge can read them read-only.
 ## 4. Failure behavior
 
 - Edge hot state is `ngx.shared`; Valkey is a durable mirror only. Hydration
-  and telemetry are bounded to 100 ms **including DNS** (`resolver_timeout
-  100ms`) and fail open.
+  and telemetry are bounded to 100 ms **including DNS**
+  (`resolver_timeout 100ms`) and fail open.
 - Hydration **merges** (max tier/turns/probes; seed/first-seen only if absent)
   so a stale snapshot can never downgrade a concurrent escalation or switch a
   locked seed.
@@ -164,7 +164,9 @@ in `configs/world.json`, file wins) so worlds read as a leak of their own
 staging setup. Validation refuses hosts outside the
 configured zone, the bare zone, and third-party lookalikes; the zone is
 recorded in each ledger (`world_zone`); credentials stay synthetic. Precedence:
-operator config > SLM slot > procedural default. Default output is unchanged.
+`configs/world.json` > `.env` (`WORLD_*`) > procedural default. Default output
+is unchanged. For AI-assisted UI/copy customization, use the build-time OpenUI
+world-design prompt (`make openui-prompt`) rather than a local LLM container.
 
 ## 13. Deception fingerprints
 
@@ -222,9 +224,9 @@ evidence:
   normalized `evidence` block; webhooks carry `confidence`/`confidence_band`/
   `request_confidence`. E2E asserts the bands (T0 low, T3 medium/high, T4
   high, IP-floor-only ≤ 60).
-- The model is explicitly heuristic, not a calibrated probability; `method:
-  heuristic_v1` makes that machine-readable so weights can evolve without
-  silently changing consumer semantics. The edge sends `own_tier` (tier
+- The model is explicitly heuristic, not a calibrated probability;
+  `method: heuristic_v1` makes that machine-readable so weights can evolve
+  without silently changing consumer semantics. The edge sends `own_tier` (tier
   earned without the shared IP floor) so the floor penalty is real, not
   inferred.
 - Rows written before the evidence columns existed (`event_count == 0`) have
@@ -254,6 +256,7 @@ evidence:
   sample multiple worlds. It does not help a single actor that sees only one
   locked seed, and it does not vary page layout, CSS or route prefixes.
 - Full design and limits: [ROUTE_RANDOMIZATION.md](ROUTE_RANDOMIZATION.md).
+
 ---
 
 ## 17. Edge host guard (vhost concealment)
@@ -290,3 +293,67 @@ evidence:
   authentication. A known hostname remains reachable; DNS, CT logs, passive
   DNS and differential response sizes can confirm a guessed name. The guard
   is also only as good as the front proxy's Host preservation.
+
+---
+
+## 18. Client-class attribution (`heuristic_v1`)
+
+- **Decision**: `ioc-engine` labels each actor `agent_like`, `scanner_like`
+  or `unknown` from a bounded window of recent requests (default 200, minimum
+  20) using four explainable factors (`revisit`, `think`, `write`, `archive`)
+  that sum to `class_confidence` (0–99). The label is persisted on the IoC row
+  and recomputed on each event.
+- **Why**: Threat tier measures aggressiveness, not *client type*. Autonomous
+  agents revisit routes after re-planning, pause to read (`think_gap_seconds`),
+  and submit forms, whereas mass scanners sweep sequentially at fixed intervals
+  and probe archive/backup paths. User-Agent is deliberately ignored because
+  it is trivially forged.
+- **Attribution only**: `client_class` never alters edge routing, tiering or
+  tarpitting — it informs SOC triage and SIEM correlation. Defaults are
+  calibrated on recorded scanner and agent runs kept as regression fixtures,
+  and operators can retune cutoffs via a partial JSON `IOC_CLASS_THRESHOLDS`
+  override without rebuilding.
+- **Limits**: Single-request actors stay `unknown`, deliberate mimicry defeats
+  the heuristic, and one-second timestamp granularity flattens sub-second
+  cadence.
+
+---
+
+## 19. Out-of-process notification relay
+
+- **Decision**: Chat and on-call formatting lives in an optional relay
+  ([scripts/notify_relay.py](../scripts/notify_relay.py) and
+  `compose.notify.yaml`), not inside `ioc-engine`. The core stack keeps one
+  fixed, HMAC-signed JSON webhook contract, and `make up` never starts the
+  relay.
+- **Why**: Supporting 17 chat/incident providers inside the core Go engine
+  would expand its attack surface, dependency set and secret scope. Isolating
+  the relay on `siem_egress` (non-root, read-only) lets `compose.notify.yaml`
+  pass only individual channel credentials — never the Pull API bearer token
+  or Valkey passwords — and lets operators run the same script on the host
+  without Docker if preferred.
+- **Delivery and security**: The relay verifies `X-MirageGate-Signature-256`
+  with clock-skew checks when `secret` is set, refuses redirects and proxies,
+  strips control characters and escapes per channel, and keeps a bounded
+  retry-safe dedup log so `ioc-engine` retries only re-send to failed
+  channels. Targeting a private relay requires `allow_private_targets: true`
+  in the read-only `configs/miragegate.yaml`.
+
+---
+
+## 20. Configurable retention and `.env` deployment modes
+
+- **Decision**: Deployment-level switches (`DEPLOY_MODE`, `BASE_PATH`,
+  `EXIT_URL`, `HOST_GUARD`, `ALLOWED_HOSTS`, allowlist/trust-proxy CIDRs) and
+  retention knobs (`MIRAGE_IOC_TTL_HOURS`, `MIRAGE_SESSION_TTL_SECONDS`,
+  `MIRAGE_EDL_MAX_ENTRIES`, `MIRAGE_IP_COOLDOWN_MINUTES`) are driven from
+  `.env` with empty values preserving `configs/miragegate.yaml`.
+- **Why**: Operators expect `make setup` / `make recreate` to reproduce their
+  deployment shape from `.env` without silently reverting to YAML defaults,
+  while existing YAML-tuned installs must not be clobbered on upgrade.
+- **24 h IoC TTL vs. 1 h session TTL**: The 24 h IoC default bounds SQLite
+  and EDL growth, minimizes retention of source IPs (personal data in many
+  jurisdictions), covers a full triage/SIEM window, and lets NAT/CGNAT and
+  recycled cloud IPs age out (`1–8760` h configurable). The 1 h edge session
+  TTL is intentionally shorter volatile runtime memory (tier, seed, IP floor);
+  long-term blocking belongs in the downstream WAF/firewall via EDL.

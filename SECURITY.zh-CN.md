@@ -31,8 +31,9 @@ MirageGate 是一个**敌对 DMZ 诱捕边界**。把主机、Docker socket 与�
 ## 2. 不可协商的安全不变量
 
 1. **绝不指向真实基础设施。** 诱捕主机留在操作者控制的区域内：默认是保留的
-   `.mirage.invalid` 区域，或经 `configs/world.json` 指定的自有域名。第三方
-   域名在烘焙时被拒绝，每个合成凭据都显式无效。
+   `.mirage.invalid` 区域，或经 `.env` 的 `WORLD_DOMAIN`（或
+   `configs/world.json`）指定的自有域名。第三方域名在烘焙时被拒绝，每个合成
+   凭据都显式无效。
 2. **绝不仅凭单一弱信号升级。** T1 需要 ≥ 2 个独立信号且至少一个强信号
    （canary/cadence/trap probe）。
 3. **绝不改变 T2 账本。** T2 响应体按固定字段顺序从锁定账本构建；重复探测
@@ -66,14 +67,21 @@ MirageGate 是一个**敌对 DMZ 诱捕边界**。把主机、Docker socket 与�
 `ioc_net`；ioc-engine ↔ vector 在 `siem_egress`。edge 无到 Pull API 或 SIEM
 网络的路由。运行时套件按名称与按 IP 验证这一点。
 
+可选的 `notify-relay` overlay（`compose.notify.yaml`，仅通过 `make notify-up`
+启动）遵循相同的容器加固基线：UID 65532、只读根文件系统、`cap_drop: [ALL]`、
+`no-new-privileges`、64 MiB 内存 / 32 pids 上限，且仅接入 `siem_egress`。
+Compose 仅从 `.env` 逐项传递渠道凭据，绝不传入 Pull API Bearer Token 或
+Valkey 密码。
+
 ---
 
 ## 4. 密钥与 TLS
 
-- `make init` 生成 48 位十六进制密钥并原子改写 `.env`、
-  `configs/valkey.acl`、`configs/edge-config.json` 与 `certs/tls.{crt,key}`。
-  会话盐跨重新初始化保留，使行为者状态不成孤儿；删除
-  `MIRAGE_SESSION_SALT` 行可显式轮换它（例如怀疑被攻陷后）。
+- `make init` / `make render` 仅初始化缺失或占位的 48 位十六进制密钥并原子改写
+  `.env`、`configs/valkey.acl`、`configs/edge-config.json` 与
+  `certs/tls.{crt,key}`，**不会轮换已有强密钥**。需要显式轮换 Valkey、API 与
+  HMAC 密钥时请运行 `make rotate-secrets`（`./scripts/init-secrets.sh --rotate`；
+  会话盐默认保留，除非附加 `--rotate-salt` 或删除 `MIRAGE_SESSION_SALT` 行）。
 - `.env` 与 `configs/valkey.acl` 在主机上为 0600。
 - ACL 与 TLS 密钥由 `init-volumes` 复制进命名卷，属主/模式分别为
   999:999 0440 与 10001:10001 0400。主机密钥无需对容器 UID 可读。
@@ -89,8 +97,9 @@ MirageGate 是一个**敌对 DMZ 诱捕边界**。把主机、Docker socket 与�
 
 - 默认用户禁用；每个客户端都需认证。
 - `edge_user`：仅 `sess:*` / `ioc:events` 键，`get/set/incr/expire/xadd`。
-- `ioc_user`：仅 `ioc:events`，消费者组命令（含用于待处理条目恢复的
-  `xautoclaim`/`xclaim`/`xpending`）。
+- `ioc_user`：`ioc:events` 消费者组命令（含用于待处理条目恢复的
+  `xautoclaim`/`xclaim`/`xpending`），以及仅用于已认证运维解封
+  （`DELETE /api/v1/iocs/{ip}`）的 `~sess:* +del`（无读写/配置权限）。
 - `health_user`：`PING` 加只读 `INFO`，用于驱逐/内存监控。
 - `FLUSHALL`、`FLUSHDB`、`DEBUG`、`MODULE`、`EVAL`、`SCRIPT`、`CONFIG`、
   `SHUTDOWN`、`SLAVEOF`/`REPLICAOF` 均被重命名移除；ACL 文件不支持注释，
@@ -108,7 +117,8 @@ MirageGate 是一个**敌对 DMZ 诱捕边界**。把主机、Docker socket 与�
 
 - scheme 必须为 `http`/`https`；
 - URL 中无 userinfo；
-- 除非显式启用 `allow_private_targets`（仅测试），否则拒绝字面量私有/
+- 除非命中 `allowed_private_hosts`（针对受信任本地中继的限定 `host[:port]`
+  例外）或全局 `allow_private_targets`（测试逃生口），否则拒绝字面量私有/
   loopback/link-local/元数据地址。
 
 拨号期，自定义 `net.Dialer` 的 `Control` 钩子重新解析地址并拒绝 loopback、
@@ -123,7 +133,12 @@ RFC1918/ULA、link-local、CGNAT、元数据、多播、未指定、文档与保
 失效接收方绝不阻塞请求路径或 API。
 
 E2E 套件使用 `allow_private_targets: true` 的仅测试配置与本地 mock 接收器。
-生产配置出厂为空目标。
+生产配置出厂为空目标。对接本地通知中继（`http://notify-relay:9099/hook` 或
+`http://172.30.40.1:9099/hook`）时，请优先使用 `allowed_private_hosts`
+（`MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS=notify-relay:9099`）而非全局
+`allow_private_targets: true`，使其他目标继续受拨号期 SSRF 防护。在
+`configs/notify.toml` 中设置 `secret = "env:WEBHOOK_HMAC_SECRET"` 校验签名；
+中继自身亦执行出站加固（禁用代理、拒绝重定向、去除控制字符与按渠道转义）。
 
 ---
 

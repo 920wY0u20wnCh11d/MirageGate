@@ -13,6 +13,8 @@ CLEAN_IMAGE="busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2
 # Inline overrides (WORLD_DOMAIN=x make bake) win over .env.
 WORLD_DOMAIN_OVERRIDE="${WORLD_DOMAIN:-}"
 WORLD_ORGANIZATION_OVERRIDE="${WORLD_ORGANIZATION:-}"
+WORLD_THEME_OVERRIDE="${WORLD_THEME:-}"
+WORLD_ROUTE_RANDOMIZATION_OVERRIDE="${WORLD_ROUTE_RANDOMIZATION:-}"
 if [ -f "$ROOT_DIR/.env" ]; then
   set -a
   # shellcheck disable=SC1091
@@ -21,7 +23,9 @@ if [ -f "$ROOT_DIR/.env" ]; then
 fi
 [ -n "$WORLD_DOMAIN_OVERRIDE" ] && WORLD_DOMAIN="$WORLD_DOMAIN_OVERRIDE"
 [ -n "$WORLD_ORGANIZATION_OVERRIDE" ] && WORLD_ORGANIZATION="$WORLD_ORGANIZATION_OVERRIDE"
-export WORLD_DOMAIN WORLD_ORGANIZATION
+[ -n "$WORLD_THEME_OVERRIDE" ] && WORLD_THEME="$WORLD_THEME_OVERRIDE"
+[ -n "$WORLD_ROUTE_RANDOMIZATION_OVERRIDE" ] && WORLD_ROUTE_RANDOMIZATION="$WORLD_ROUTE_RANDOMIZATION_OVERRIDE"
+export WORLD_DOMAIN WORLD_ORGANIZATION WORLD_THEME WORLD_ROUTE_RANDOMIZATION
 WORLDS="$ROOT_DIR/worlds"
 SEEDS="${MIRAGE_WORLDS:-4}"
 MODE="${1:-deterministic}"
@@ -38,16 +42,9 @@ fi
 case "$MODE" in
   deterministic)
     SERVICE="baker"
-    PROFILE=""
-    EXTRA=""
-    ;;
-  slm)
-    SERVICE="baker-slm"
-    PROFILE="--profile slm"
-    EXTRA="--models=/models"
     ;;
   *)
-    echo "usage: $0 [deterministic|slm]" >&2
+    echo "usage: $0 [deterministic]" >&2
     exit 2
     ;;
 esac
@@ -96,10 +93,9 @@ restore() {
 }
 trap restore EXIT INT TERM
 
-# shellcheck disable=SC2086
-"$ROOT_DIR/scripts/compose.sh" -f "$ROOT_DIR/compose.baker.yaml" $PROFILE \
+"$ROOT_DIR/scripts/compose.sh" -f "$ROOT_DIR/compose.baker.yaml" \
   run --rm --no-deps --build "$SERVICE" \
   python bake.py --mode="$MODE" --out=/out/worlds --seeds="$SEEDS" --clean \
-  --config=/etc/miragegate/world.json $EXTRA
+  --config=/etc/miragegate/world.json
 
 printf 'Baked %s worlds into %s (mode=%s)\n' "$SEEDS" "$WORLDS" "$MODE"

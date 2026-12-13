@@ -148,7 +148,31 @@ end
 
 local family = ua_family(ua)
 local language = lang_family(ngx.var.http_accept_language)
-local actor_key = ngx.md5(salt .. "|actor|" .. ip .. "|" .. family .. "|" .. language)
+local ip_floor_key = iputils.floor_key(ip, cfg.ipv6_prefix_len or 64)
+
+-- Optional JA4 TLS fingerprint from a trusted proxy header (honoured only when
+-- the direct peer is in trust_proxy_cidrs, preventing client spoofing).
+local ja4 = ""
+local ja4_header = cfg.ja4_header or ""
+if ja4_header ~= "" then
+  local trusted = package.loaded["mirage_trusted_proxies"] or cfg.trust_proxy_cidrs or {}
+  if iputils.cidr_match_any(iputils.normalize(remote), trusted) then
+    local raw_ja4 = ngx.req.get_headers()[ja4_header]
+    if type(raw_ja4) == "table" then
+      raw_ja4 = raw_ja4[1]
+    end
+    if type(raw_ja4) == "string" then
+      raw_ja4 = raw_ja4:match("^%s*([A-Za-z0-9_]+)%s*$") or ""
+      ja4 = raw_ja4:sub(1, 48)
+    end
+  end
+end
+
+local actor_parts = salt .. "|actor|" .. ip_floor_key .. "|" .. family .. "|" .. language
+if ja4 ~= "" then
+  actor_parts = actor_parts .. "|" .. ja4
+end
+local actor_key = ngx.md5(actor_parts)
 
 local session_id = ngx.var.cookie_sid
 -- Crawler endpoints do not set cookies on real servers; issuing one from
@@ -178,13 +202,13 @@ if not cache:get("hydrated:" .. actor_key) then
   state.hydrate(actor_key, TTL)
 end
 
-if not cache:get("iphydrated:" .. ip) then
-  cache:set("iphydrated:" .. ip, true, TTL)
-  state.hydrate_ip(ip, TTL)
+if not cache:get("iphydrated:" .. ip_floor_key) then
+  cache:set("iphydrated:" .. ip_floor_key, true, TTL)
+  state.hydrate_ip(ip_floor_key, TTL)
 end
 
 local tier_local = num(cache:get("tier:" .. actor_key), 0)
-local ip_tier = num(cache:get("iptier:" .. ip), 0)
+local ip_tier = num(cache:get("iptier:" .. ip_floor_key), 0)
 local tier_prev = math.max(tier_local, ip_tier)
 -- Tier earned by this actor's own evidence, excluding the shared IP floor.
 -- It drives the confidence model's floor penalty (a NAT peer or a recycled
@@ -299,7 +323,7 @@ if own_tier > own_tier_prev then
   cache:set("owntier:" .. actor_key, own_tier, TTL)
 end
 if candidate > ip_tier then
-  cache:set("iptier:" .. ip, candidate, TTL)
+  cache:set("iptier:" .. ip_floor_key, candidate, TTL)
 end
 local first_seen = cache:get("first_seen:" .. actor_key)
 if not first_seen then
@@ -313,7 +337,7 @@ for _, key in ipairs({
   "turns:" .. actor_key, "tier:" .. actor_key, "seed:" .. actor_key,
   "probes:" .. actor_key, "first_seen:" .. actor_key, "hydrated:" .. actor_key,
   "owntier:" .. actor_key,
-  "iptier:" .. ip, "iphydrated:" .. ip,
+  "iptier:" .. ip_floor_key, "iphydrated:" .. ip_floor_key,
 }) do
   cache:expire(key, TTL)
 end
@@ -335,6 +359,8 @@ ngx.ctx.mirage = {
   probe_count = probe_count,
   rate = rate,
   ip = ip,
+  ip_floor_key = ip_floor_key,
+  ja4 = ja4,
   uri = uri,
   method = method,
   ua = ua,

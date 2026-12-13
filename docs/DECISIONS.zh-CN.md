@@ -135,8 +135,9 @@ Go、渲染器与 Lua 中以相同方式校验。由 `make e2e-base-path` 验证
 `organization`（部署默认在 `.env` 中为 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`，
 按检出的覆盖在 `configs/world.json`，文件优先），使世界看起来像其自身
 staging 环境的泄漏。校验拒绝配置区域之外、裸区域与第三方仿冒的主机；区域
-记录在每个账本（`world_zone`）；凭据保持合成。优先级：操作者配置 > SLM
-槽位 > 程序化默认。默认输出不变。
+记录在每个账本（`world_zone`）；凭据保持合成。优先级：`configs/world.json`
+> `.env`（`WORLD_*`）> 程序化默认。默认输出不变。如需 AI 辅助定制页面与文案，
+使用构建期 OpenUI 世界设计提示词（`make openui-prompt`），而非本地 LLM 容器。
 
 ## 13. 诱捕指纹
 
@@ -205,6 +206,7 @@ canary 探测达到的 T4 看起来完全相同。置信度现在衡量证据：
 - 该功能提升可采样多个世界的行为者的跨种子不可区分性；对只能看到一个锁定种子的
   单一行为者没有帮助，也不改变页面布局、CSS 或路由前缀。
 - 完整设计与限制见 [ROUTE_RANDOMIZATION.zh-CN.md](ROUTE_RANDOMIZATION.zh-CN.md)。
+
 ---
 
 ## 17. 边缘主机名守卫（vhost 遮蔽）
@@ -234,3 +236,57 @@ canary 探测达到的 T4 看起来完全相同。置信度现在衡量证据：
 - **限制**：`Host` 由客户端控制，这是隐蔽而非认证。已知主机名仍可访问；
   DNS、CT 日志、被动 DNS 与响应大小差异可确认猜测的名称。守卫效果也取决于
   前置代理是否保留 Host。
+
+---
+
+## 18. 客户端归因（`heuristic_v1`）
+
+- **决定**：`ioc-engine` 基于行为者最近请求窗口（默认 200 条、最少 20 条），
+  通过四个可解释因子（`revisit`、`think`、`write`、`archive`）计算总和为
+  `class_confidence`（0–99）的分数，将每个行为者标记为 `agent_like`、
+  `scanner_like` 或 `unknown`，持久化在 IoC 行并在每次事件后重算。
+- **理由**：威胁层级衡量的是攻击意图强度，而非*客户端类型*。自主代理会在
+  重新规划后重访路径、停顿阅读（`think_gap_seconds`）并提交表单；批量扫描器
+  则以固定间隔顺序扫过路径并高频探测归档/备份文件。刻意忽略 User-Agent，
+  因为其极易伪造。
+- **仅作归因**：`client_class` 绝不改变边缘路由、分层或泥沼行为，仅用于 SOC
+  分诊与 SIEM 关联。默认参数由同一边缘录制的扫描器与自主代理基线校准（均保
+  留为回归夹具），部署可通过部分 JSON 环境变量 `IOC_CLASS_THRESHOLDS` 免重
+  建微调阈值。
+- **限制**：单次请求行为者保持 `unknown`；刻意模仿对方特征可绕过启发式；秒级
+  时间戳会抹平亚秒级节奏结构。
+
+---
+
+## 19. 进程外通知中继
+
+- **决定**：聊天与值班渠道的报文格式化放在可选中继
+  （[scripts/notify_relay.py](../scripts/notify_relay.py) 与
+  `compose.notify.yaml`），而不内置于 `ioc-engine`。核心栈维持单一固定的
+  HMAC 签名 JSON webhook 约定，且 `make up` 永不启动中继。
+- **理由**：把 17 种聊天/告警平台的适配塞进 Go 核心会扩大攻击面、依赖面与密钥
+  暴露范围。将中继隔离在 `siem_egress` 上（非 root、只读）后，`compose.notify.yaml`
+  只传递各渠道所需凭据——绝不传递 Pull API Bearer Token 或 Valkey 密码——也
+  允许运维在主机上直接运行同一脚本。
+- **投递与安全**：配置 `secret` 后中继会校验 `X-MirageGate-Signature-256` 与
+  时钟偏移，拒绝重定向与代理，去除控制字符并按渠道转义，同时维护有界的重试安
+  全去重日志，使 `ioc-engine` 重试仅补发失败渠道。指向私有网络中的中继需要在
+  只读的 `configs/miragegate.yaml` 中开启 `allow_private_targets: true`。
+
+---
+
+## 20. 可配置保留期与 `.env` 驱动的部署模式
+
+- **决定**：部署级开关（`DEPLOY_MODE`、`BASE_PATH`、`EXIT_URL`、`HOST_GUARD`、
+  `ALLOWED_HOSTS`、allowlist/trust-proxy CIDR）与保留期旋钮
+  （`MIRAGE_IOC_TTL_HOURS`、`MIRAGE_SESSION_TTL_SECONDS`、
+  `MIRAGE_EDL_MAX_ENTRIES`、`MIRAGE_IP_COOLDOWN_MINUTES`）均由 `.env` 驱动，
+  空值保留 `configs/miragegate.yaml` 的配置。
+- **理由**：运维期望 `make setup` / `make recreate` 能从 `.env` 复现当前部署
+  形态，而不是静默退回 YAML 默认值；同时，已有仅调优 YAML 的旧部署在升级时
+  不应被覆盖。
+- **24 小时 IoC TTL 与 1 小时会话 TTL**：24 小时 IoC 默认值限制 SQLite 与
+  EDL 增长、减少源 IP（在许多司法辖区属个人数据）的过度留存、覆盖一天的分诊
+  与 SIEM 摄取窗口，并让 NAT/CGNAT 与回收云 IP 自然衰减（可配 1–8760 小时）。
+  1 小时边缘会话 TTL 刻意更短，仅作为易失运行时记忆（层级、种子、IP 下限）；
+  长期封锁应通过 EDL 在下游 WAF/防火墙执行。

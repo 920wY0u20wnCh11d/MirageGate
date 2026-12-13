@@ -1,0 +1,45 @@
+name: miragegate
+
+# Optional downstream WAF sync container for API targets (Cloudflare, CrowdSec,
+# SOAR webhook). Kept separate from notify-relay so chat-alerting never gets
+# IOC_API_BEARER_TOKEN or production WAF write credentials.
+#
+#   cp configs/waf-sync.example.toml configs/waf-sync.toml
+#   # Set [source].url = "http://ioc-engine:9090" for container mode
+#   make waf-sync-up
+#
+# For host nftables or /etc/nginx/miragegate-deny.conf targets, run on the host
+# via deploy/miragegate-waf-sync.timer instead of granting container privileges.
+services:
+  waf-sync:
+    build:
+      context: ./scripts
+      dockerfile: ../deploy/waf-sync/Dockerfile
+    image: miragegate-waf-sync:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 32
+    restart: unless-stopped
+    stop_grace_period: 10s
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      IOC_API_BEARER_TOKEN: ${IOC_API_BEARER_TOKEN:-}
+      WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:-}
+      CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
+      CF_LIST_ID: ${CF_LIST_ID:-}
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:-}
+      WAF_API_TOKEN: ${WAF_API_TOKEN:-}
+    volumes:
+      - ./configs/waf-sync.toml:/etc/miragegate/waf-sync.toml:ro
+    networks:
+      - siem_egress
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

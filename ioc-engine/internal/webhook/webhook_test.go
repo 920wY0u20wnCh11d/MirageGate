@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,5 +204,31 @@ func TestWorkerDelivers(t *testing.T) {
 	depth, _ := st.QueueDepth(ctx)
 	if depth["sent"] != 1 {
 		t.Fatalf("expected sent job, got %#v", depth)
+	}
+}
+
+func TestScopedAllowedPrivateHosts(t *testing.T) {
+	allowedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer allowedSrv.Close()
+
+	blockedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer blockedSrv.Close()
+
+	hostPort := strings.TrimPrefix(allowedSrv.URL, "http://")
+	sender := NewSenderWithOptions(Options{
+		Timeout:             time.Second,
+		Secret:              "secret",
+		AllowPrivateTargets: false,
+		AllowedPrivateHosts: []string{hostPort},
+	})
+	if err := sender.Send(context.Background(), allowedSrv.URL+"/hook", []byte(`{"tier":"T3"}`)); err != nil {
+		t.Fatalf("expected allowlisted private host %s to succeed: %v", hostPort, err)
+	}
+	if err := sender.Send(context.Background(), blockedSrv.URL+"/hook", []byte(`{"tier":"T3"}`)); err == nil {
+		t.Fatalf("expected non-allowlisted private host %s to be blocked", blockedSrv.URL)
 	}
 }
