@@ -221,6 +221,84 @@ class WafSyncTests(unittest.TestCase):
         self.assertEqual(len(notifies), 3)
         self.assertEqual(notifies[2][1]["status"], "recovered")
 
+    def test_skips_unchanged_targets_and_retries_only_failed_target(self) -> None:
+        state = {
+            "ips": [{"ip": "203.0.113.7", "tier": "T4", "confidence": 85}],
+            "fail_cf": False,
+        }
+
+        def handle(method, path, hdrs, body):
+            if path.startswith("/api/v1/iocs"):
+                return 200, {"Content-Type": "application/json"}, json.dumps({"iocs": state["ips"]}).encode()
+            if method == "PUT" and "/rules/lists/list1/items" in path:
+                if state["fail_cf"]:
+                    return 500, {}, b"cf error"
+                return 200, {"Content-Type": "application/json"}, b'{"success":true}'
+            if method == "POST" and path == "/hook":
+                return 200, {"Content-Type": "application/json"}, b'{"ok":true}'
+            return 404, {}, b""
+
+        srv = _MockServer(handle)
+        self.addCleanup(srv.close)
+
+        cfg = {
+            "source": {"url": srv.url, "token": "tok", "min_tier": "T3", "min_confidence": 0, "active_only": True, "timeout_seconds": 3},
+            "targets": [
+                {"name": "cf", "type": "cloudflare", "api_base": srv.url, "account_id": "a1", "list_id": "list1", "api_token": "t", "enabled": True},
+                {"name": "hook", "type": "webhook", "url": f"{srv.url}/hook", "enabled": True},
+            ],
+        }
+        synced: dict[str, set[str]] = {}
+        failed: set[str] = set()
+
+        # Cycle 1: initial sync pushes to both targets.
+        prev, res1 = waf_sync.sync_once(cfg, set(), failed_targets=failed, synced_targets=synced)
+        self.assertFalse(any(r.get("skipped") for r in res1))
+        cf_puts = lambda: [r for r in srv.requests if r[0] == "PUT"]
+        hook_posts = lambda: [r for r in srv.requests if r[0] == "POST" and r[1] == "/hook"]
+        self.assertEqual(len(cf_puts()), 1)
+        self.assertEqual(len(hook_posts()), 1)
+
+        # Cycle 2: no change -> zero outbound requests to Cloudflare or webhook.
+        prev, res2 = waf_sync.sync_once(cfg, prev, failed_targets=failed, synced_targets=synced)
+        self.assertTrue(all(r.get("skipped") for r in res2))
+        self.assertEqual(len(cf_puts()), 1)
+        self.assertEqual(len(hook_posts()), 1)
+
+        # Cycle 3: new IP added, Cloudflare fails while webhook succeeds.
+        state["ips"].append({"ip": "203.0.113.8", "tier": "T4", "confidence": 90})
+        state["fail_cf"] = True
+        with self.assertRaises(waf_sync.SyncError):
+            waf_sync.sync_once(cfg, prev, failed_targets=failed, synced_targets=synced)
+        self.assertEqual(len(cf_puts()), 2)
+        self.assertEqual(len(hook_posts()), 2)
+
+        # Cycle 4: Cloudflare recovers -> ONLY Cloudflare is retried; webhook is skipped!
+        state["fail_cf"] = False
+        prev, res4 = waf_sync.sync_once(cfg, prev, failed_targets=failed, synced_targets=synced)
+        by_name = {r["target"]: r for r in res4}
+        self.assertFalse(by_name["cf"].get("skipped", False))
+        self.assertTrue(by_name["hook"].get("skipped", False))
+        self.assertEqual(len(cf_puts()), 3)
+        self.assertEqual(len(hook_posts()), 2)
+
+        # Cycle 5: IP unbanned/expired -> both targets sync the removal.
+        state["ips"] = []
+        prev, res5 = waf_sync.sync_once(cfg, prev, failed_targets=failed, synced_targets=synced)
+        self.assertFalse(any(r.get("skipped") for r in res5))
+        self.assertEqual(len(cf_puts()), 4)
+        self.assertEqual(json.loads(cf_puts()[-1][3]), [])
+        self.assertEqual(len(hook_posts()), 3)
+        self.assertEqual(json.loads(hook_posts()[-1][3])["removed"], ["203.0.113.7", "203.0.113.8"])
+
+        # State file round-trip persists per-target synced sets for --once runs.
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "waf-state.json"
+            waf_sync.save_state_file(state_file, {"cf": {"203.0.113.7"}}, {"hook"})
+            loaded_synced, loaded_failed = waf_sync.load_state_file(state_file)
+            self.assertEqual(loaded_synced, {"cf": {"203.0.113.7"}})
+            self.assertEqual(loaded_failed, {"hook"})
+
 
 if __name__ == "__main__":
     unittest.main()

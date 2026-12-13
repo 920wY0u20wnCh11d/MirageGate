@@ -7,6 +7,11 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **Change-only WAF sync**: `scripts/waf_sync.py` tracks per-target synced IP
+  sets (and supports `--state-file` + `--force` for `--once` timer runs),
+  skipping outbound Cloudflare/CrowdSec/webhook/nftables/file writes when a
+  target's active IP set is unchanged while retrying only failed targets.
+
 - **AI OpenUI world-design prompt workflow (replacing `baker-slm`)**:
   - Removed the heavy `llama.cpp` `baker-slm` build target/service,
     `baker/grammar.gbnf`, `make bake-slm`, and `--mode=slm` slot-filling code.

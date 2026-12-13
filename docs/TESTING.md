@@ -155,7 +155,7 @@ Host: Kali Linux, kernel 6.10.9, x86_64, 8 vCPU / 16 GB, Docker 26.1.5.
 | Fingerprint probe | no `Server` header, no nginx/product markers, absolute cacheable cookie-free robots/sitemap, `h2` on TLS |
 
 The host-guard checks and subsequent test suites were added after the
-reference run above: a fresh `make test-python` runs 147 tests (covering the
+reference run above: a fresh `make test-python` runs 148 tests (covering the
 notification relay, env-driven config, image pulls, OpenUI templates and docs
 parity), and `make e2e` / `make e2e-base-path` report 30 and 18 checks
 respectively.

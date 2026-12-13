@@ -138,7 +138,7 @@ Valkey ACL 最小權限拒絕、未經驗證的存取遭拒、API 僅 loopback�
 | 指紋探測 | 無 `Server` 標頭、無 nginx/產品標記、絕對可快取且無 Cookie 的 robots/sitemap、TLS 上 `h2` |
 
 主機名守衛檢查及後續測試套件在參考執行之後加入：重新執行 `make test-python`
-會執行 147 項測試（涵蓋通知中繼、env 驅動設定、映像拉取、OpenUI 範本與文件
+會執行 148 項測試（涵蓋通知中繼、env 驅動設定、映像拉取、OpenUI 範本與文件
 一致性），`make e2e` / `make e2e-base-path` 將分別報告 30 與 18 項檢查。
 
 歷史驗證執行、建置前評審與完整實作複審保存在 [HISTORY.zh-TW.md](HISTORY.zh-TW.md) 中，

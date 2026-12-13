@@ -414,11 +414,58 @@ def sync_target(
     raise ConfigError(f"unsupported target type: {ttype}")
 
 
+def load_state_file(path: Path) -> tuple[dict[str, set[str]], set[str]]:
+    if not path.exists():
+        return {}, set()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}, set()
+    if not isinstance(raw, dict):
+        return {}, set()
+    synced: dict[str, set[str]] = {}
+    raw_targets = raw.get("targets")
+    if isinstance(raw_targets, dict):
+        for name, ips in raw_targets.items():
+            if isinstance(name, str) and isinstance(ips, list):
+                synced[name] = {str(ip) for ip in ips if isinstance(ip, str)}
+    failed: set[str] = set()
+    raw_failed = raw.get("failed_targets")
+    if isinstance(raw_failed, list):
+        failed = {str(name) for name in raw_failed if isinstance(name, str)}
+    return synced, failed
+
+
+def save_state_file(
+    path: Path,
+    synced_targets: dict[str, set[str]],
+    failed_targets: set[str],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "targets": {name: sorted(ips) for name, ips in sorted(synced_targets.items())},
+        "failed_targets": sorted(failed_targets),
+        "updated_at": int(time.time()),
+    }
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".wafsync-state-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp_name, path)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
 def sync_once(
     cfg: dict[str, Any],
     prev_ips: set[str],
     dry_run: bool = False,
     failed_targets: set[str] | None = None,
+    synced_targets: dict[str, set[str]] | None = None,
+    force: bool = False,
 ) -> tuple[set[str], list[dict[str, Any]]]:
     notify_cfg = cfg.get("notify")
     notify_on = set((notify_cfg or {}).get("on") or [])
@@ -457,17 +504,32 @@ def sync_once(
                 pass
 
     cur = set(ips)
-    added = sorted(cur - prev_ips)
-    removed = sorted(prev_ips - cur)
     results = []
     first_err: SyncError | None = None
     for target in cfg["targets"]:
         if not target.get("enabled", True):
             continue
         tname = target["name"]
+        has_synced = synced_targets is not None and tname in synced_targets
+        target_prev = synced_targets[tname] if has_synced else prev_ips
+        added = sorted(cur - target_prev)
+        removed = sorted(target_prev - cur)
+
+        if has_synced and not force and not added and not removed and tname not in failed_targets:
+            results.append({
+                "target": tname,
+                "type": target["type"],
+                "count": len(ips),
+                "skipped": True,
+                "dry_run": dry_run,
+            })
+            continue
+
         try:
-            res = sync_target(target, ips, prev_ips, dry_run=dry_run)
+            res = sync_target(target, ips, target_prev, dry_run=dry_run)
             results.append(res)
+            if synced_targets is not None and not dry_run:
+                synced_targets[tname] = set(cur)
             if tname in failed_targets:
                 failed_targets.discard(tname)
                 if "error" in notify_on and not dry_run:
@@ -522,6 +584,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="Validate config and exit")
     parser.add_argument("--once", action="store_true", help="Run a single sync cycle and exit")
     parser.add_argument("--dry-run", action="store_true", help="Fetch and compute updates without writing/pushing")
+    parser.add_argument("--force", action="store_true", help="Push to targets even if the active IP set is unchanged")
+    parser.add_argument(
+        "--state-file",
+        default=None,
+        help="Optional JSON file persisting per-target synced IP sets across --once runs",
+    )
     parser.add_argument("--interval", type=int, default=60, help="Poll interval in seconds (daemon mode)")
     args = parser.parse_args(argv)
 
@@ -536,15 +604,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"OK: {len(enabled)} enabled target(s): {', '.join(enabled)}")
         return 0
 
+    state_path = Path(args.state_file) if args.state_file else None
+    synced_targets, failed_targets = load_state_file(state_path) if state_path else ({}, set())
     prev: set[str] = set()
-    failed_targets: set[str] = set()
     while True:
         try:
             prev, results = sync_once(
-                cfg, prev, dry_run=args.dry_run, failed_targets=failed_targets
+                cfg,
+                prev,
+                dry_run=args.dry_run,
+                failed_targets=failed_targets,
+                synced_targets=synced_targets,
+                force=args.force,
             )
+            if state_path and not args.dry_run:
+                save_state_file(state_path, synced_targets, failed_targets)
             print(json.dumps({"ok": True, "results": results}))
         except SyncError as exc:
+            if state_path and not args.dry_run:
+                save_state_file(state_path, synced_targets, failed_targets)
             print(f"ERROR: {exc}", file=sys.stderr)
             if args.once:
                 return 1
