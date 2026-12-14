@@ -135,11 +135,12 @@ func main() {
 	go expireLoop(ctx, st, cfg.IOCTTL(), cfg.EvidenceRetention(), cfg.Feeds.EvidenceMaxRows, logger)
 
 	apiServer := &api.Server{
-		Store:   st,
-		Token:   token,
-		Version: version,
-		MaxEDL:  cfg.Feeds.EDLMaxEntries,
-		IOCTTL:  cfg.IOCTTL(),
+		Store:          st,
+		Token:          token,
+		Version:        version,
+		MaxEDL:         cfg.Feeds.EDLMaxEntries,
+		IOCTTL:         cfg.IOCTTL(),
+		IOCNeverExpire: cfg.IOCNeverExpire(),
 		SessionCleaner: func(ctx context.Context, ip, actorKey string) error {
 			keys := []string{"sess:ip:" + ip}
 			if addr, err := netip.ParseAddr(ip); err == nil {
@@ -167,7 +168,11 @@ func main() {
 		MaxHeaderBytes:    8 << 10,
 	}
 	go func() {
-		logger.Printf("listening on %s (version %s)", cfg.API.Listen, version)
+		if cfg.IOCNeverExpire() {
+			logger.Printf("listening on %s (version %s, ioc_ttl=never)", cfg.API.Listen, version)
+		} else {
+			logger.Printf("listening on %s (version %s, ioc_ttl=%dh)", cfg.API.Listen, version, cfg.Feeds.TTLHours())
+		}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Fatalf("listen: %v", err)
 		}
