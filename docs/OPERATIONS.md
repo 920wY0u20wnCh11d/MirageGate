@@ -456,7 +456,7 @@ still reach the edge get a plain, unscored 404.
 
 ## 4. World realism: your own domain and brand
 
-Worlds default to the RFC 2606-reserved `.mirage.invalid` zone with fictional
+Worlds default to the RFC 2606-reserved `.internal.invalid` zone with fictional
 branding (safe: never resolves, never points at third-party infrastructure,
 but a honeypot tell). Control the zone from `.env`:
 
@@ -504,7 +504,7 @@ unioned. Run `make init && make recreate` after editing either source.
 | :--- | :--- | :--- |
 | `EDGE_BIND_IP` | `0.0.0.0` | Edge publish address; restrict to the DMZ interface |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | Host port mappings (443 when direct) |
-| `TLS_HOSTNAME` | `miragegate.invalid` | Certificate hostname and setup summary |
+| `TLS_HOSTNAME` | `staging.invalid` | Certificate hostname and setup summary |
 | `DEPLOY_MODE` | `direct` | `direct`, `base_path` or `behind_proxy`; validated by `make init` (§1.5) |
 | `BASE_PATH` | empty | Path prefix for `base_path` mode (empty = YAML, default `/`) |
 | `EXIT_URL` | empty | Human exit-link target (empty = YAML, default `/`) |
@@ -535,7 +535,7 @@ unioned. Run `make init && make recreate` after editing either source.
 | `MIRAGE_EDL_MAX_ENTRIES` | empty | EDL size cap (empty = YAML, default 10000) |
 | `MIRAGE_IP_COOLDOWN_MINUTES` | empty | Per-IP webhook cooldown; not tier retention |
 | `MIRAGE_EVIDENCE_RETENTION_DAYS` / `MIRAGE_EVIDENCE_MAX_ROWS` | empty | `ioc_events` retention days (1–3650, default 30) and row cap (default 1000000) |
-| `WORLD_DOMAIN` | empty | Zone for baked worlds (empty = reserved `.mirage.invalid`); set a domain you own |
+| `WORLD_DOMAIN` | empty | Zone for baked worlds (empty = reserved `.internal.invalid`); set a domain you own |
 | `WORLD_ORGANIZATION` | empty | Brand in decoy pages/hostnames (empty = fictional); quote values with spaces |
 | `WORLD_THEME` | empty | World persona/palette: `deploy_console` (default), `api_gateway`, `ci_runner`, `saas_admin`, or `auto` |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | Opt-in per-seed route leaf randomization; requires re-bake |

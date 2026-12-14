@@ -369,7 +369,7 @@ if ctx.allow then
   return
 end
 
-local host = field("staging_host", "staging.mirage.invalid")
+local host = field("staging_host", "staging.internal.invalid")
 local issue = field("fake_issue_id", "OPS-1000")
 local window = field("maintenance_window", "2024-01-01T01:00Z/03:00Z")
 local jwt = field("synthetic_jwt", "")
@@ -477,11 +477,11 @@ if uri == validate_route then
       if jwt ~= "" and tok == jwt then
         local body = '{"active":false,"error":"token_expired_in_grace_window","issuer":' .. jstr(host)
             .. ',"expires_at":' .. jstr(jexp) .. ',"issue":' .. jstr(issue)
-            .. ',"next_endpoint":' .. jstr(p(deploy_route)) .. '}'
+            .. ',"status_endpoint":' .. jstr(p(deploy_route)) .. '}'
         respond(401, "application/json", body, false)
       else
         local body = '{"active":false,"error":"signature_verification_failed","expected_issuer":' .. jstr(host)
-            .. ',"hint_endpoint":' .. jstr(p(tokens_route)) .. '}'
+            .. ',"token_endpoint":' .. jstr(p(tokens_route)) .. '}'
         respond(401, "application/json", body, false)
       end
       return

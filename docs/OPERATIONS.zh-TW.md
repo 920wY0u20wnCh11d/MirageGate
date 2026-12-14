@@ -433,7 +433,7 @@ robots.txt 加入 `Disallow: /staging/` 以保留爬蟲誘餌；前綴範圍的�
 
 ## 4. 影子世界真實感：你自己的網域與品牌
 
-影子世界預設使用 RFC 2606 保留的 `.mirage.invalid` 區域，以及虛構品牌（安全：
+影子世界預設使用 RFC 2606 保留的 `.internal.invalid` 區域，以及虛構品牌（安全：
 永不解析、絕不指向第三方基礎設施，但會是蜜罐的破綻）。可從 `.env` 控制該區域：
 
 ```sh
@@ -476,7 +476,7 @@ make bake && make recreate
 | :--- | :--- | :--- |
 | `EDGE_BIND_IP` | `0.0.0.0` | 邊緣發布位址；限制為 DMZ 介面 |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主機連接埠對應（直連時為 443） |
-| `TLS_HOSTNAME` | `miragegate.invalid` | 憑證主機名與安裝摘要 |
+| `TLS_HOSTNAME` | `staging.invalid` | 憑證主機名與安裝摘要 |
 | `DEPLOY_MODE` | `direct` | `direct`、`base_path` 或 `behind_proxy`；由 `make init` 驗證（§1.5） |
 | `BASE_PATH` | 空 | `base_path` 模式的路徑前綴（空 = YAML，預設 `/`） |
 | `EXIT_URL` | 空 | 人類出口連結目標（空 = YAML，預設 `/`） |
@@ -507,7 +507,7 @@ make bake && make recreate
 | `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 條目上限（空 = YAML，預設 10000） |
 | `MIRAGE_IP_COOLDOWN_MINUTES` | 空 | 每 IP webhook 冷卻；不是層級保留 |
 | `MIRAGE_EVIDENCE_RETENTION_DAYS` / `MIRAGE_EVIDENCE_MAX_ROWS` | 空 | `ioc_events` 保留天數（1–3650，預設 30）與列數上限（預設 1000000） |
-| `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.mirage.invalid`）；請設定你擁有的網域 |
+| `WORLD_DOMAIN` | 空 | 烘焙影子世界所用的區域（空 = 保留的 `.internal.invalid`）；請設定你擁有的網域 |
 | `WORLD_ORGANIZATION` | 空 | 誘餌頁面/主機名中的品牌（空 = 虛構）；含空格的值請加引號 |
 | `WORLD_THEME` | 空 | 影子世界主題/外觀：`deploy_console`（預設）、`api_gateway`、`ci_runner`、`saas_admin` 或 `auto` |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | 可選的逐種子路由葉名隨機化；需要重新烘焙 |

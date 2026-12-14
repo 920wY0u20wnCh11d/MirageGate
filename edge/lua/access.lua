@@ -94,8 +94,8 @@ if host_guard.mode ~= "disabled" then
       ngx.log(ngx.NOTICE, "miragegate: [verbose] host_guard reject host=",
         sanitize.clean(raw_host, 253), " remote=", sanitize.clean(ngx.var.remote_addr, 64))
     end
-    -- Served by a bare internal location with no decoy headers or log phase.
-    return ngx.exec("/__mirage_host_ok")
+    -- Served by a bare named location with no decoy headers or log phase.
+    return ngx.exec("@host_ok")
   end
 end
 local request_host = normalized_host or sanitize.clean(raw_host, 253)

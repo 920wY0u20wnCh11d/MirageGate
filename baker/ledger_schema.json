@@ -116,7 +116,7 @@
       "type": "string",
       "minLength": 24,
       "maxLength": 128,
-      "pattern": "^mgt_staging_[A-Za-z0-9_-]{16,80}$"
+      "pattern": "^stg_api_[A-Za-z0-9_-]{16,80}$"
     },
     "synthetic_api_token_expires_at": {
       "type": "string",

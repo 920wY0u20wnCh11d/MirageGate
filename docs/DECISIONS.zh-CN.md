@@ -130,7 +130,7 @@ Go、渲染器与 Lua 中以相同方式校验。由 `make e2e-base-path` 验证
 
 ## 12. 世界区域与品牌（`configs/world.json`）
 
-世界默认位于 RFC 2606 保留的 `.mirage.invalid` 区域，配程序化品牌（安全：
+世界默认位于 RFC 2606 保留的 `.internal.invalid` 区域，配程序化品牌（安全：
 永不解析、绝不指向第三方基础设施）。操作者可设置自有 `domain` 与其
 `organization`（部署默认在 `.env` 中为 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`，
 按检出的覆盖在 `configs/world.json`，文件优先），使世界看起来像其自身
@@ -148,7 +148,7 @@ staging 环境的泄漏。校验拒绝配置区域之外、裸区域与第三方
 可缓存、无 cookie 爬虫文件，按部署/按世界的措辞变体，轮换的 robots 分支，
 HTTP/2。
 
-残留的、由操作者控制的可识别特征：`.mirage.invalid` 默认区域（§12）、自签
+残留的、由操作者控制的可识别特征：`.internal.invalid` 默认区域（§12）、自签
 证书（§2），以及对人类安全的退出链接（设计使然）。`make info` 对前两者发出
 警告；TLS 证书应匹配诱捕主机名。
 

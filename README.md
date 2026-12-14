@@ -85,7 +85,7 @@ untrusted traffic ──▶ edge (host guard, scoring, locked shadow world, tarp
 
 `T0` observes; `T1` requires ≥ 2 independent signals, locks one world and adds jitter; `T2` returns byte-identical dead ends; `T3` tarpits and exposes a chained staging API; `T4` silently drops active exploitation or credential attempts. Signals, transition rules, and the response matrix are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); policy rationale in [docs/DECISIONS.md](docs/DECISIONS.md).
 
-Worlds are strictly synthetic: credentials are always expired/invalid, and hostnames stay inside a zone you control (default RFC 2606 `.mirage.invalid`; set `WORLD_DOMAIN` / `WORLD_ORGANIZATION` / `WORLD_THEME` in `.env` or `configs/world.json`, or design custom OpenUI decoy templates offline with `make openui-prompt`). Optional `WORLD_ROUTE_RANDOMIZATION=true` varies debug/deploy leaf paths per seed while keeping scoring prefixes stable — see [docs/ROUTE_RANDOMIZATION.md](docs/ROUTE_RANDOMIZATION.md).
+Worlds are strictly synthetic: credentials are always expired/invalid, and hostnames stay inside a zone you control (default RFC 2606 `.internal.invalid`; set `WORLD_DOMAIN` / `WORLD_ORGANIZATION` / `WORLD_THEME` in `.env` or `configs/world.json`, or design custom OpenUI decoy templates offline with `make openui-prompt`). Optional `WORLD_ROUTE_RANDOMIZATION=true` varies debug/deploy leaf paths per seed while keeping scoring prefixes stable — see [docs/ROUTE_RANDOMIZATION.md](docs/ROUTE_RANDOMIZATION.md).
 
 ---
 
@@ -150,7 +150,7 @@ Every guide above except `CHANGELOG.md` has Simplified and Traditional Chinese e
 ## Limitations
 
 - Crawler allowlisting is User-Agent based and spoofable.
-- The default TLS certificate is self-signed and the default world zone is `.mirage.invalid` (both are fingerprints) — configure a real cert and set `TLS_HOSTNAME` / `WORLD_DOMAIN` for production (see [docs/OPERATIONS.md](docs/OPERATIONS.md)).
+- The default TLS certificate is self-signed and the default world zone is `.internal.invalid` (both are fingerprints) — configure a real cert and set `TLS_HOSTNAME` / `WORLD_DOMAIN` for production (see [docs/OPERATIONS.md](docs/OPERATIONS.md)).
 - Host egress isolation (`make firewall-apply`) requires root and must be re-applied after Docker restarts.
 - IP-level attribution can merge NAT peers; tune thresholds/confidence before enabling automated blocking.
 - The host guard is concealment, not authentication: DNS, certificate transparency, and differential responses can still reveal a listed hostname.

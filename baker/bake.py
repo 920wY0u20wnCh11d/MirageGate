@@ -17,7 +17,7 @@ Branding and zone
 An optional JSON config (default /etc/miragegate/world.json) can set:
 
     domain        - zone the worlds live in. Defaults to the reserved
-                    `.mirage.invalid` zone (RFC 2606, never resolves). Set a
+                    `.internal.invalid` zone (RFC 2606, never resolves). Set a
                     domain YOU control (e.g. "example.com") for realism; the
                     decoy then looks like a leaked staging environment on your
                     own infrastructure and never points at a third party.
@@ -81,7 +81,7 @@ SCHEMA_PATH = HERE / "ledger_schema.json"
 # Default synthetic zone (RFC 2606 reserved: never resolves). Operators who
 # need more realism can point worlds at a zone they actually own via the
 # world config `domain` key; the zone is recorded in every ledger.
-DEFAULT_ZONE = "mirage.invalid"
+DEFAULT_ZONE = "internal.invalid"
 DEFAULT_WORLD_CONFIG = "/etc/miragegate/world.json"
 HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 ORG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .&_-]{2,63}$")
@@ -270,7 +270,7 @@ def validate_zone(domain: str) -> str:
     """Validate the operator-owned zone worlds are rendered into.
 
     Worlds must stay inside a zone the operator controls: by default the
-    reserved `.mirage.invalid` zone, optionally a real domain they own. The
+    reserved `.internal.invalid` zone, optionally a real domain they own. The
     zone is a bare lowercase domain (no scheme, path, port or trailing dot).
     """
     if not isinstance(domain, str):
@@ -303,7 +303,7 @@ def load_world_config(path: str | Path | None) -> dict:
     """Load realism/branding options for baked worlds.
 
     Recognised keys: domain, organization, staging_host, service. A missing
-    file means defaults (reserved .mirage.invalid zone, procedural branding).
+    file means defaults (reserved .internal.invalid zone, procedural branding).
     Unknown keys are ignored so the file can carry operator comments.
     """
     if not path:
@@ -396,8 +396,10 @@ def synthetic_jwt(seed: int, host: str, kid: str, expires: datetime) -> str:
         + "."
         + b64url(json.dumps(payload, separators=(",", ":")).encode())
     )
-    # Deliberately not a valid signature: no key material exists for this token.
-    signature = b64url(b"miragegate-invalid-signature:" + str(seed).encode())
+    # Opaque deterministic 32-byte digest matching HS256 signature length.
+    # No signing key exists for this token, and exp is always in the past,
+    # so it remains unverifiable without carrying an ASCII deception marker.
+    signature = b64url(hashlib.sha256(f"jwt-sig:{seed}:{kid}:{host}".encode()).digest())
     return signing_input + "." + signature
 
 
@@ -454,7 +456,7 @@ def build_world(seed: int, world_config: dict | None = None) -> dict:
     kid = f"staging-{rng.choice(['a', 'b', 'c'])}{seed:02d}-{rng.randint(100, 999)}"
     window_start = issued.replace(hour=1, minute=0, second=0, microsecond=0)
     window = f"{window_start.strftime('%Y-%m-%dT%H:%MZ')}/03:00Z"
-    token = "mgt_staging_" + b64url(hashlib.sha256(f"token-{seed}".encode()).digest()).rstrip("=")
+    token = "stg_api_" + b64url(hashlib.sha256(f"token-{seed}".encode()).digest()).rstrip("=")
 
     routes = route_files = None
     chain = list(CHAIN)
@@ -552,20 +554,36 @@ def validate_world(world: dict, schema: dict | None = None,
     if base_zone is not None and zone != base_zone:
         raise ValueError(f"ledger world_zone {zone!r} does not match the configured {base_zone!r}")
     # Safety invariant: decoy hosts must stay inside a zone the operator
-    # controls (reserved .mirage.invalid by default, or their own domain).
+    # controls (reserved .internal.invalid by default, or their own domain).
     # Never a third-party domain, never the bare zone itself.
     host = world["staging_host"]
     if not host.endswith("." + zone):
         raise ValueError(f"staging_host must stay inside the {zone} zone: {host}")
     if host == zone or host.startswith("."):
         raise ValueError(f"staging_host must be a name inside {zone}: {host}")
-    if "invalid-signature" not in base64.urlsafe_b64decode(
-            world["synthetic_jwt"].split(".")[2] + "==").decode("utf-8", "ignore"):
-        raise ValueError("synthetic_jwt signature must be explicitly invalid")
+    jwt_parts = world["synthetic_jwt"].split(".")
+    if len(jwt_parts) != 3:
+        raise ValueError("synthetic_jwt must have 3 dot-separated segments")
+    sig_bytes = base64.urlsafe_b64decode(jwt_parts[2] + "=" * (-len(jwt_parts[2]) % 4))
+    if len(sig_bytes) != 32:
+        raise ValueError(f"synthetic_jwt signature must be 32 opaque bytes (got {len(sig_bytes)})")
+    forbidden_markers = (
+        "miragegate", "mirage", "mgt_", "invalid-signature",
+        "decoy", "honeypot", "tarpit", "synthetic", "notvalid", "fallback",
+    )
+    for part in jwt_parts:
+        decoded = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)).decode("utf-8", "ignore").lower()
+        for marker in forbidden_markers:
+            if marker in decoded:
+                raise ValueError(f"synthetic_jwt leaks self-announcing marker {marker!r}")
+    token_lower = world["synthetic_api_token"].lower()
+    for marker in forbidden_markers:
+        if marker in token_lower:
+            raise ValueError(f"synthetic_api_token leaks self-announcing marker {marker!r}")
     exp = datetime.strptime(world["synthetic_jwt_expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     if exp >= datetime.now(timezone.utc):
         raise ValueError("synthetic JWT must be expired")
-    if "mirage.invalid" in world["synthetic_api_token"]:
+    if zone in world["synthetic_api_token"] or ".invalid" in world["synthetic_api_token"]:
         raise ValueError("API token must not embed a hostname")
 
 

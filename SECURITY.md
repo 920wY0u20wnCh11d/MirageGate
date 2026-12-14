@@ -34,7 +34,7 @@ independent network/identity boundary.
 ## 2. Non-negotiable safety invariants
 
 1. **Never point at real infrastructure.** Decoy hosts stay inside a zone
-   the operator controls: the reserved `.mirage.invalid` zone by default, or a
+   the operator controls: the reserved `.internal.invalid` zone by default, or a
    domain they own via `WORLD_DOMAIN` in `.env` (or `configs/world.json`).
    Third-party domains are refused at bake time, and every synthetic
    credential is explicitly invalid.
@@ -250,7 +250,7 @@ The decoy must not identify itself through protocol details:
 - HTTP/2 on TLS.
 
 Remaining tells are deliberate or operator-controlled: the default
-`.mirage.invalid` zone (set `WORLD_DOMAIN` in `.env` or `configs/world.json`),
+`.internal.invalid` zone (set `WORLD_DOMAIN` in `.env` or `configs/world.json`),
 the self-signed certificate (install a matching certificate), and the
 human-safe exit link. `make info` warns about the first two.
 

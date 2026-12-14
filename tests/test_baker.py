@@ -61,17 +61,28 @@ class BakerTests(unittest.TestCase):
             ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
             bake.validate_world(ledger, self.schema)
             self.assertEqual(ledger["chain"], bake.CHAIN)
-            self.assertTrue(ledger["staging_host"].endswith(".mirage.invalid"))
+            self.assertTrue(ledger["staging_host"].endswith(".internal.invalid"))
             self.assertTrue(ledger["synthetic"])
 
-    def test_synthetic_jwt_is_expired_and_explicitly_invalid(self) -> None:
+    def test_synthetic_jwt_is_expired_and_opaque(self) -> None:
+        forbidden = (
+            "miragegate", "mirage", "mgt_", "invalid-signature",
+            "decoy", "honeypot", "tarpit", "synthetic", "notvalid", "fallback",
+        )
         for world in self.worlds:
             exp = datetime.strptime(world["synthetic_jwt_expires_at"], "%Y-%m-%dT%H:%M:%SZ")
             exp = exp.replace(tzinfo=timezone.utc)
             self.assertLess(exp, datetime.now(timezone.utc))
-            signature = base64.urlsafe_b64decode(world["synthetic_jwt"].split(".")[2] + "==")
-            self.assertIn(b"invalid-signature", signature)
-            self.assertTrue(world["synthetic_api_token"].startswith("mgt_staging_"))
+            parts = world["synthetic_jwt"].split(".")
+            self.assertEqual(len(parts), 3)
+            signature = base64.urlsafe_b64decode(parts[2] + "=" * (-len(parts[2]) % 4))
+            self.assertEqual(len(signature), 32)
+            for part in parts:
+                decoded = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)).decode("utf-8", "ignore").lower()
+                for marker in forbidden:
+                    self.assertNotIn(marker, decoded)
+            self.assertTrue(world["synthetic_api_token"].startswith("stg_api_"))
+            self.assertNotIn("mgt_", world["synthetic_api_token"].lower())
 
     def test_manifest_hashes_match_every_artifact(self) -> None:
         root_manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
@@ -105,6 +116,11 @@ class BakerTests(unittest.TestCase):
                 self.assertNotIn("<img", html.lower())
 
     def test_decoy_content_does_not_announce_itself(self) -> None:
+        forbidden = (
+            "synthetic credential", "this is a decoy", "miragegate", "mirage",
+            "mgt_staging", "openui", "decoy", "honeypot", "tarpit",
+            "invalid-signature", "notvalid", "staging-fallback",
+        )
         for seed in range(1, 4):
             seed_dir = self.out / f"seed_{seed:02d}"
             for path in seed_dir.rglob("*"):
@@ -114,11 +130,12 @@ class BakerTests(unittest.TestCase):
                 if path.name in ("ledger.json", "manifest.json"):
                     continue
                 text = path.read_text(encoding="utf-8").lower()
-                for marker in ("synthetic credential", "this is a decoy", "miragegate"):
+                for marker in forbidden:
                     self.assertNotIn(marker, text, f"{path}: {marker}")
             robots = (seed_dir / "robots.txt").read_text(encoding="utf-8")
             self.assertIn("Disallow: /api/v2/debug/", robots)
             self.assertNotIn("Allow: /", robots)
+            self.assertNotIn("#", robots)
 
     def test_deterministic_generation_is_reproducible(self) -> None:
         with tempfile.TemporaryDirectory() as other:
@@ -157,13 +174,16 @@ class WorldRealismTests(unittest.TestCase):
         for world in self.worlds:
             self.assertEqual(world["world_zone"], "example.com")
             self.assertTrue(world["staging_host"].endswith(".example.com"), world["staging_host"])
-            self.assertNotIn("mirage.invalid", json.dumps(world))
+            self.assertNotIn(".invalid", json.dumps(world))
         for seed in range(1, 4):
-            appsettings = json.loads(
-                (self.out / f"seed_{seed:02d}" / "config" / "appsettings.json").read_text())
+            seed_dir = self.out / f"seed_{seed:02d}"
+            appsettings = json.loads((seed_dir / "config" / "appsettings.json").read_text())
             self.assertTrue(appsettings["Database"]["Host"].endswith(".example.com"))
             self.assertTrue(appsettings["Cache"]["Host"].endswith(".example.com"))
-            self.assertNotIn("mirage.invalid", json.dumps(appsettings))
+            for path in seed_dir.rglob("*"):
+                if path.suffix not in (".json", ".html", ".txt") or path.name in ("ledger.json", "manifest.json"):
+                    continue
+                self.assertNotIn(".invalid", path.read_text(encoding="utf-8").lower(), str(path))
 
     def test_custom_branding_appears_in_pages_and_hosts(self) -> None:
         for world in self.worlds:
@@ -215,7 +235,7 @@ class WorldRealismTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as other:
             worlds = bake.generate(Path(other), 1, True, cfg)
         self.assertEqual(worlds[0]["world_zone"], bake.DEFAULT_ZONE)
-        self.assertTrue(worlds[0]["staging_host"].endswith(".mirage.invalid"))
+        self.assertTrue(worlds[0]["staging_host"].endswith(".internal.invalid"))
 
     def test_world_config_file_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -417,6 +437,59 @@ class WorldThemeTests(unittest.TestCase):
         self.assertIn("#4f46e5", files["index.html"])
         with self.assertRaises(ValueError):
             bake.env_world_config({"WORLD_THEME": "nonexistent"})
+
+
+class EdgeSurfaceStealthTests(unittest.TestCase):
+    """Edge fallback world, responses and nginx routes must not leak product tells."""
+
+    def test_edge_fallback_world_has_no_deception_markers(self) -> None:
+        import re
+
+        init_lua = (ROOT / "edge" / "lua" / "init.lua").read_text(encoding="utf-8")
+        jwt_match = re.search(r'synthetic_jwt\s*=\s*"([^"]+)"', init_lua)
+        self.assertIsNotNone(jwt_match, "fallback synthetic_jwt missing")
+        jwt = jwt_match.group(1)
+        parts = jwt.split(".")
+        self.assertEqual(len(parts), 3)
+        sig = base64.urlsafe_b64decode(parts[2] + "=" * (-len(parts[2]) % 4))
+        self.assertEqual(len(sig), 32)
+        forbidden = (
+            "miragegate", "mirage", "mgt_", "invalid-signature",
+            "decoy", "honeypot", "notvalid", "fallback",
+        )
+        for part in parts:
+            decoded = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)).decode("utf-8", "ignore").lower()
+            for marker in forbidden:
+                self.assertNotIn(marker, decoded)
+
+        tok_match = re.search(r'synthetic_api_token\s*=\s*"([^"]+)"', init_lua)
+        self.assertIsNotNone(tok_match, "fallback synthetic_api_token missing")
+        tok = tok_match.group(1)
+        self.assertTrue(tok.startswith("stg_api_"), tok)
+        tok_tail = tok.removeprefix("stg_api_")
+        tok_decoded = base64.urlsafe_b64decode(tok_tail + "=" * (-len(tok_tail) % 4)).decode("utf-8", "ignore").lower()
+        for marker in forbidden:
+            self.assertNotIn(marker, tok.lower())
+            self.assertNotIn(marker, tok_decoded)
+
+        kid_match = re.search(r'synthetic_jwt_kid\s*=\s*"([^"]+)"', init_lua)
+        self.assertIsNotNone(kid_match)
+        self.assertNotIn("fallback", kid_match.group(1).lower())
+        self.assertNotIn("mirage.invalid", init_lua)
+
+    def test_edge_content_and_nginx_hide_internal_names(self) -> None:
+        import re
+
+        content_lua = (ROOT / "edge" / "lua" / "content.lua").read_text(encoding="utf-8")
+        self.assertNotIn("mirage.invalid", content_lua)
+        self.assertNotIn("hint_endpoint", content_lua)
+        self.assertNotIn("next_endpoint", content_lua)
+
+        nginx_conf = (ROOT / "edge" / "nginx.conf").read_text(encoding="utf-8")
+        self.assertNotIn("/__mirage_", nginx_conf)
+        # Every /_err/* handler must be marked internal so external probes cannot hit them.
+        for block in re.findall(r"location\s*=\s*/_err/\d+\s*\{[^}]*\}", nginx_conf, re.S):
+            self.assertIn("internal;", block, f"missing internal; in {block}")
 
 
 if __name__ == "__main__":

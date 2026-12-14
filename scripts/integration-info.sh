@@ -19,7 +19,7 @@ HTTP_PORT="${HTTP_PORT:-8080}"
 HTTPS_PORT="${EDGE_HTTPS_PORT:-$(get_env EDGE_HTTPS_PORT)}"
 HTTPS_PORT="${HTTPS_PORT:-8443}"
 HOST="${TLS_HOSTNAME:-$(get_env TLS_HOSTNAME)}"
-HOST="${HOST:-miragegate.invalid}"
+HOST="${HOST:-staging.invalid}"
 DRY_RUN="${MIRAGE_DRY_RUN:-$(get_env MIRAGE_DRY_RUN)}"
 DRY_RUN="${DRY_RUN:-true}"
 HOST_GUARD="${HOST_GUARD:-$(get_env HOST_GUARD)}"
@@ -86,7 +86,7 @@ if [ -z "$WORLD_DOMAIN" ]; then
   WORLD_DOMAIN="${WORLD_DOMAIN:-$(get_env WORLD_DOMAIN)}"
 fi
 if [ -z "$WORLD_DOMAIN" ]; then
-  printf '\nFINGERPRINT: worlds still use the reserved .mirage.invalid zone.\n'
+  printf '\nFINGERPRINT: worlds still use the reserved .internal.invalid zone.\n'
   printf '      Set WORLD_DOMAIN (a domain you own) and WORLD_ORGANIZATION in .env,\n'
   printf '      or "domain"/"organization" in configs/world.json, then run\n'
   printf '      make bake && make recreate.\n'

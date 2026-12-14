@@ -239,7 +239,7 @@ T2 回應主體依固定欄位順序從鎖定帳本組裝，因此重複探測�
 - TLS 透過 ALPN 協商 HTTP/2。
 
 殘留的可辨識特徵由操作者控制，並記載於 [DECISIONS.zh-TW.md §13](DECISIONS.zh-TW.md)：
-預設 `.mirage.invalid` 區域、自簽憑證，以及對人類安全的退出連結。
+預設 `.internal.invalid` 區域、自簽憑證，以及對人類安全的退出連結。
 
 ### 泥沼（Tarpit）
 
@@ -271,7 +271,7 @@ worlds/manifest.json                  aggregate world hashes
 ```
 
 `ledger_schema.json` 強制鏈結順序、JWT 過期時間、無效簽章標記、主機須位於設定
-區域內（`world_zone`；預設為保留的 `.mirage.invalid`，或來自
+區域內（`world_zone`；預設為保留的 `.internal.invalid`，或來自
 `configs/world.json` 的操作者自有網域）、合成權杖形態與檔案層級的中繼資料。
 確定性產生器對給定的（種子、烘焙日期）可重現：世界會錨定到烘焙當天，使
 「活躍部署」看起來是最新的，同時所有合成憑證都維持過期。若需使用 AI 設計

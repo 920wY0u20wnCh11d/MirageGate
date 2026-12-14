@@ -102,7 +102,7 @@ set_kv WEBHOOK_HMAC_SECRET "$HMAC_SECRET"
 set_kv MIRAGE_SESSION_SALT "$SESSION_SALT"
 
 # World zone/branding/theme defaults for the baker. Add missing keys without
-# touching operator values (empty = reserved .mirage.invalid zone / default theme).
+# touching operator values (empty = reserved .internal.invalid zone / default theme).
 for key in WORLD_DOMAIN WORLD_ORGANIZATION WORLD_THEME; do
   grep -q "^$key=" "$ENV_FILE" || printf '%s=\n' "$key" >>"$ENV_FILE"
 done
@@ -133,7 +133,7 @@ fi
 
 ENV_TLS_HOSTNAME="$(grep -m1 '^TLS_HOSTNAME=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
 TLS_HOSTNAME="${TLS_HOSTNAME:-$ENV_TLS_HOSTNAME}"
-TLS_HOSTNAME="${TLS_HOSTNAME:-miragegate.invalid}"
+TLS_HOSTNAME="${TLS_HOSTNAME:-staging.invalid}"
 set_kv TLS_HOSTNAME "$TLS_HOSTNAME"
 
 # Host guard (chosen in .env): add missing keys without touching operator

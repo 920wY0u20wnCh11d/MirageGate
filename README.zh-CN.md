@@ -85,7 +85,7 @@ curl -k https://<诱捕域名>/sitemap.xml    # 零诱捕路由
 
 `T0` 仅观察；`T1` 需 ≥ 2 个独立信号，锁定一个世界并加入抖动；`T2` 返回逐字节一致的死路；`T3` 启用泥沼延迟并露出串联 staging API；`T4` 对主动利用或凭据尝试静默断连。信号、转移条件与响应矩阵见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)，策略依据见 [docs/DECISIONS.zh-CN.md](docs/DECISIONS.zh-CN.md)。
 
-世界内容完全合成：凭据恒为过期/无效，主机名限定在你控制的区域内（默认 RFC 2606 `.mirage.invalid`；可在 `.env` 或 `configs/world.json` 配置 `WORLD_DOMAIN` / `WORLD_ORGANIZATION` / `WORLD_THEME`，也可通过 `make openui-prompt` 离线用 AI 设计自定义 OpenUI 诱捕页面）。可选的 `WORLD_ROUTE_RANDOMIZATION=true` 会按种子变化 debug/deploy 叶路径同时保持评分前缀稳定，详见 [docs/ROUTE_RANDOMIZATION.zh-CN.md](docs/ROUTE_RANDOMIZATION.zh-CN.md)。
+世界内容完全合成：凭据恒为过期/无效，主机名限定在你控制的区域内（默认 RFC 2606 `.internal.invalid`；可在 `.env` 或 `configs/world.json` 配置 `WORLD_DOMAIN` / `WORLD_ORGANIZATION` / `WORLD_THEME`，也可通过 `make openui-prompt` 离线用 AI 设计自定义 OpenUI 诱捕页面）。可选的 `WORLD_ROUTE_RANDOMIZATION=true` 会按种子变化 debug/deploy 叶路径同时保持评分前缀稳定，详见 [docs/ROUTE_RANDOMIZATION.zh-CN.md](docs/ROUTE_RANDOMIZATION.zh-CN.md)。
 
 ---
 
@@ -150,7 +150,7 @@ make loadtest          # 持续并发压测
 ## 已知限制
 
 - 爬虫允许列表基于 User-Agent，存在被伪造的可能。
-- 默认 TLS 证书为自签、默认世界区域为 `.mirage.invalid`（均为指纹）；生产部署请使用真实证书并配置 `TLS_HOSTNAME` / `WORLD_DOMAIN`（见 [docs/OPERATIONS.zh-CN.md](docs/OPERATIONS.zh-CN.md)）。
+- 默认 TLS 证书为自签、默认世界区域为 `.internal.invalid`（均为指纹）；生产部署请使用真实证书并配置 `TLS_HOSTNAME` / `WORLD_DOMAIN`（见 [docs/OPERATIONS.zh-CN.md](docs/OPERATIONS.zh-CN.md)）。
 - 主机出口隔离（`make firewall-apply`）需要 root 权限，Docker 重启后需重新应用。
 - 基于 IP 的归因可能合并 NAT 后方主机；启用自动封禁前请先校准阈值与置信度。
 - 主机守卫属于隐蔽机制而非认证：DNS、证书透明日志与响应差异仍可能暴露允许列表中的主机名。

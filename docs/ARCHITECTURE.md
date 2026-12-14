@@ -263,7 +263,7 @@ surface is deliberately bland:
 - TLS negotiates HTTP/2 via ALPN.
 
 Residual tells are operator-controlled and documented in
-[DECISIONS.md §13](DECISIONS.md): default `.mirage.invalid` zone,
+[DECISIONS.md §13](DECISIONS.md): default `.internal.invalid` zone,
 self-signed certificate, and the human-safe exit link.
 
 ### Tarpit
@@ -297,7 +297,7 @@ worlds/manifest.json                  aggregate world hashes
 
 `ledger_schema.json` enforces chain order, expired JWT expiry, invalid
 signature marker, host-inside-configured-zone (`world_zone`; the reserved
-`.mirage.invalid` by default, or an operator-owned domain from `WORLD_DOMAIN`
+`.internal.invalid` by default, or an operator-owned domain from `WORLD_DOMAIN`
 or `configs/world.json`), synthetic token shape and file-level metadata. The
 deterministic generator is reproducible for a given (seed, bake date): worlds
 anchor to the bake day so "active deployments" look current while all synthetic

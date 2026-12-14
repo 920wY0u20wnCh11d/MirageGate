@@ -31,7 +31,7 @@ MirageGate 是一個**敵對 DMZ 誘捕邊界**。把主機、Docker socket 與�
 ## 2. 不可妥協的安全不變量
 
 1. **絕不指向真實基礎設施。** 誘捕主機留在操作者控制的區域內：預設是保留的
-   `.mirage.invalid` 區域，或經 `.env` 的 `WORLD_DOMAIN`（或
+   `.internal.invalid` 區域，或經 `.env` 的 `WORLD_DOMAIN`（或
    `configs/world.json`）指定的自有網域。第三方網域在烘焙時被拒絕，每個合成
    憑證都明確無效。
 2. **絕不僅憑單一微弱訊號升級。** T1 需要 ≥ 2 個獨立訊號，且至少一個強訊號
@@ -222,7 +222,7 @@ sudo ./scripts/harden-dmz-firewall.sh check
 - 回應形態與措辭依部署與依鎖定世界而變化；
 - TLS 上啟用 HTTP/2。
 
-其餘可識別特徵是有意為之或由操作者控制：預設的 `.mirage.invalid` 區域
+其餘可識別特徵是有意為之或由操作者控制：預設的 `.internal.invalid` 區域
 （設定 `configs/world.json` 或 `WORLD_DOMAIN`）、自簽憑證（安裝相符的
 憑證），以及對人類安全的退出連結。`make info` 對前兩者發出警告。
 

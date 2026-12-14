@@ -156,7 +156,7 @@ The prefix is validated identically in Go, the renderer and Lua. Verified by
 
 ## 12. World zone and branding (`configs/world.json`)
 
-Worlds default to the RFC 2606-reserved `.mirage.invalid` zone with procedural
+Worlds default to the RFC 2606-reserved `.internal.invalid` zone with procedural
 branding (safe: never resolves, never points at third-party infrastructure).
 Operators can set an owned `domain` and their `organization` (deployment
 defaults in `.env` as `WORLD_DOMAIN`/`WORLD_ORGANIZATION`, per-checkout override
@@ -184,7 +184,7 @@ Malformed request lines that nginx normalizes to an empty URI (e.g.
 for those cases and exposed nginx's default `500` page
 (`<center>openresty</center>`), so the error handlers must stay URI-addressed.
 
-Residual, operator-controlled tells: the `.mirage.invalid` default zone
+Residual, operator-controlled tells: the `.internal.invalid` default zone
 (§12), the self-signed certificate (§2), and the human-safe exit link (by
 design). `make info` warns about the first two; the TLS certificate should
 match the decoy hostname.

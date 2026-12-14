@@ -135,7 +135,7 @@ robots 分支；退出連結刻意導向真實的生產根。網域根的 `robot
 
 ## 12. 世界區域與品牌（`configs/world.json`）
 
-世界預設位於 RFC 2606 保留的 `.mirage.invalid` 區域，搭配程序化品牌（安全：
+世界預設位於 RFC 2606 保留的 `.internal.invalid` 區域，搭配程序化品牌（安全：
 永不解析、絕不指向第三方基礎設施）。操作者可以設定自有 `domain` 及其
 `organization`（部署預設在 `.env` 中為 `WORLD_DOMAIN`/`WORLD_ORGANIZATION`，
 每次檢出的覆寫在 `configs/world.json`，以檔案為準），讓世界讀起來像是自身
@@ -153,7 +153,7 @@ staging 環境的外洩。驗證會拒絕設定區域之外、裸區域與第三
 資料的絕對、可快取、無 cookie 爬蟲檔案，按部署/按世界的措辭變體，輪替的
 robots 分支，HTTP/2。
 
-殘留、由操作者控制的可辨識特徵：`.mirage.invalid` 預設區域（§12）、自簽
+殘留、由操作者控制的可辨識特徵：`.internal.invalid` 預設區域（§12）、自簽
 憑證（§2），以及對人類安全的退出連結（設計使然）。`make info` 會對前兩者提出
 警告；TLS 憑證應與誘捕主機名相符。
 

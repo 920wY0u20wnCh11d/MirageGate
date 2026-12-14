@@ -432,7 +432,7 @@ robots.txt 中加 `Disallow: /staging/` 以保留爬虫诱饵；前缀限定版�
 
 ## 4. 世界真实感：你自己的域名与品牌
 
-世界默认位于 RFC 2606 保留的 `.mirage.invalid` 区域，配虚构品牌（安全：
+世界默认位于 RFC 2606 保留的 `.internal.invalid` 区域，配虚构品牌（安全：
 永不解析、绝不指向第三方基础设施，但是一个蜜罐特征）。从 `.env` 控制区域：
 
 ```sh
@@ -475,7 +475,7 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | :--- | :--- | :--- |
 | `EDGE_BIND_IP` | `0.0.0.0` | edge 发布地址；限定到 DMZ 接口 |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `8080` / `8443` | 主机端口映射（直连时用 443） |
-| `TLS_HOSTNAME` | `miragegate.invalid` | 证书主机名与安装摘要 |
+| `TLS_HOSTNAME` | `staging.invalid` | 证书主机名与安装摘要 |
 | `DEPLOY_MODE` | `direct` | `direct`、`base_path` 或 `behind_proxy`；由 `make init` 校验（§1.5） |
 | `BASE_PATH` | 空 | `base_path` 模式的路径前缀（空 = YAML，默认 `/`） |
 | `EXIT_URL` | 空 | 人类出口链接目标（空 = YAML，默认 `/`） |
@@ -506,7 +506,7 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 条目上限（空 = YAML，默认 10000） |
 | `MIRAGE_IP_COOLDOWN_MINUTES` | 空 | 每 IP webhook 冷却；不是层级保留 |
 | `MIRAGE_EVIDENCE_RETENTION_DAYS` / `MIRAGE_EVIDENCE_MAX_ROWS` | 空 | `ioc_events` 保留天数（1–3650，默认 30）与行数上限（默认 1000000） |
-| `WORLD_DOMAIN` | 空 | 烘焙世界的区域（空 = 保留 `.mirage.invalid`）；设置你拥有的域名 |
+| `WORLD_DOMAIN` | 空 | 烘焙世界的区域（空 = 保留 `.internal.invalid`）；设置你拥有的域名 |
 | `WORLD_ORGANIZATION` | 空 | 诱捕页面/主机名中的品牌（空 = 虚构）；含空格的值请加引号 |
 | `WORLD_THEME` | 空 | 世界主题/外观：`deploy_console`（默认）、`api_gateway`、`ci_runner`、`saas_admin` 或 `auto` |
 | `WORLD_ROUTE_RANDOMIZATION` | `false` | 可选的逐种子路由叶名随机化；需要重新烘焙 |

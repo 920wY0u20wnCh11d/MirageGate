@@ -85,7 +85,7 @@ curl -k https://<誘捕網域>/sitemap.xml    # 零誘捕路由
 
 `T0` 僅觀察；`T1` 需 ≥ 2 個獨立訊號，鎖定一個世界並加入抖動；`T2` 傳回逐位元組一致的死路；`T3` 啟用泥沼延遲並露出串接 staging API；`T4` 對主動利用或憑證嘗試靜默斷線。訊號、轉移條件與回應矩陣見 [docs/ARCHITECTURE.zh-TW.md](docs/ARCHITECTURE.zh-TW.md)，策略依據見 [docs/DECISIONS.zh-TW.md](docs/DECISIONS.zh-TW.md)。
 
-世界內容完全合成：憑證恆為過期/無效，主機名限定在你控制的區域內（預設 RFC 2606 `.mirage.invalid`；可在 `.env` 或 `configs/world.json` 設定 `WORLD_DOMAIN` / `WORLD_ORGANIZATION` / `WORLD_THEME`，也可透過 `make openui-prompt` 離線用 AI 設計自訂 OpenUI 誘捕頁面）。可選的 `WORLD_ROUTE_RANDOMIZATION=true` 會依種子變化 debug/deploy 葉路徑同時保持評分前綴穩定，詳見 [docs/ROUTE_RANDOMIZATION.zh-TW.md](docs/ROUTE_RANDOMIZATION.zh-TW.md)。
+世界內容完全合成：憑證恆為過期/無效，主機名限定在你控制的區域內（預設 RFC 2606 `.internal.invalid`；可在 `.env` 或 `configs/world.json` 設定 `WORLD_DOMAIN` / `WORLD_ORGANIZATION` / `WORLD_THEME`，也可透過 `make openui-prompt` 離線用 AI 設計自訂 OpenUI 誘捕頁面）。可選的 `WORLD_ROUTE_RANDOMIZATION=true` 會依種子變化 debug/deploy 葉路徑同時保持評分前綴穩定，詳見 [docs/ROUTE_RANDOMIZATION.zh-TW.md](docs/ROUTE_RANDOMIZATION.zh-TW.md)。
 
 ---
 
@@ -150,7 +150,7 @@ make loadtest          # 持續並行壓測
 ## 已知限制
 
 - 爬蟲允許清單基於 User-Agent，存在被偽造的可能。
-- 預設 TLS 憑證為自簽、預設世界區域為 `.mirage.invalid`（兩者皆為指紋）；正式部署請使用真實憑證並設定 `TLS_HOSTNAME` / `WORLD_DOMAIN`（見 [docs/OPERATIONS.zh-TW.md](docs/OPERATIONS.zh-TW.md)）。
+- 預設 TLS 憑證為自簽、預設世界區域為 `.internal.invalid`（兩者皆為指紋）；正式部署請使用真實憑證並設定 `TLS_HOSTNAME` / `WORLD_DOMAIN`（見 [docs/OPERATIONS.zh-TW.md](docs/OPERATIONS.zh-TW.md)）。
 - 主機出口隔離（`make firewall-apply`）需要 root 權限，Docker 重啟後須重新套用。
 - 基於 IP 的歸因可能合併 NAT 後方主機；啟用自動封鎖前請先校準閾值與信賴度。
 - 主機守衛屬於隱蔽機制而非認證：DNS、憑證透明日誌與回應差異仍可能暴露允許清單中的主機名。

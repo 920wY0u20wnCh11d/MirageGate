@@ -236,7 +236,7 @@ T2 响应体按固定字段顺序从锁定账本组装，因此重复探测逐�
 - TLS 通过 ALPN 协商 HTTP/2。
 
 残留的可识别特征由操作者控制，见 [DECISIONS.zh-CN.md §13](DECISIONS.zh-CN.md)：默认
-`.mirage.invalid` 区域、自签证书，以及对人类安全的退出链接。
+`.internal.invalid` 区域、自签证书，以及对人类安全的退出链接。
 
 ### 泥沼（Tarpit）
 
@@ -268,7 +268,7 @@ worlds/manifest.json                  aggregate world hashes
 ```
 
 `ledger_schema.json` 强制链顺序、JWT 过期、无效签名标记、主机位于配置区域内
-（`world_zone`；默认保留的 `.mirage.invalid`，或来自 `configs/world.json` 的
+（`world_zone`；默认保留的 `.internal.invalid`，或来自 `configs/world.json` 的
 操作者自有域名）、合成令牌形态与文件级元数据。确定性生成器对给定
 （种子，烘焙日期）可复现：世界锚定到烘焙当天，使“活跃部署”看起来是最新的，
 同时所有合成凭据保持过期。若需使用 AI 设计自定义诱捕界面与文案，可通过

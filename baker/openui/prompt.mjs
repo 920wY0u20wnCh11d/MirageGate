@@ -129,7 +129,7 @@ You are designing a coherent, realistic, strictly synthetic internal staging env
 Update or generate the following files so they belong to one believable organization and operational narrative:
 
 1. **\`configs/world.json\`** — operator branding and baker settings:
-   - \`domain\`: lowercase domain **owned by the operator** (or omit / \`""\` to stay in the reserved \`.mirage.invalid\` zone). Never target a third party.
+   - \`domain\`: lowercase domain **owned by the operator** (or omit / \`""\` to stay in the reserved \`.internal.invalid\` zone). Never target a third party.
    - \`organization\`: 3–64 characters matching \`^[A-Za-z0-9][A-Za-z0-9 .&_-]{2,63}$\`.
    - \`staging_host\`: optional lowercase hostname prefix (e.g. \`"preprod-east"\`).
    - \`service\`: optional service name (e.g. \`"gateway"\`, \`"portal-api"\`, \`"release-api"\`, \`"orders-api"\`).
