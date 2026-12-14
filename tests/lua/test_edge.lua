@@ -212,6 +212,73 @@ eq(iputils.floor_key("2001:db8:abcd:1234:dead:beef:cafe:1", 64), "2001:db8:abcd:
 eq(iputils.floor_key("2001:db8:abcd:1234::1", 48), "2001:db8:abcd::/48", "IPv6 /48 floor_key")
 eq(iputils.floor_key("2001:db8:0000:0000::5", 128), "2001:db8::5", "IPv6 /128 floor_key keeps exact canonical address")
 
+local hunt = require("utils.hunt")
+local request = hunt.observe("/api/v1/upload", "POST", { tooling = true }, "test-salt")
+local sibling = hunt.observe("/api/v1/resource", "GET", {}, "test-salt")
+ok(request.sensitive and request.sensitive_write and request.tooling, "hunt evidence captures bounded flags")
+ok(request.api_route ~= sibling.api_route and request.api_family == sibling.api_family,
+  "API siblings have different route fingerprints and a shared family")
+ok(not sibling.sensitive_write and hunt.observe("/about", "GET", {}, "test-salt").api_route == nil,
+  "ordinary reads do not supply write or API evidence")
+ok(hunt.observe("/upload.php", "POST", {}, "test-salt").sensitive_write and
+  not hunt.observe("/upload.png", "POST", {}, "test-salt").sensitive_write,
+  "sensitive scripts are recognized without classifying similarly named static files")
+
+-- Optional sequence rules, using an event clock and isolated state.
+local policy = require("utils.correlated")
+local memory = {}
+function memory:get(k) return self[k] end
+function memory:set(k, v) self[k] = v end
+function memory:incr(k, v, initial) self[k] = (self[k] or initial) + v end
+local function observe(path, opt)
+  opt = opt or {}
+  return policy.evaluate(memory, opt.at or 100, opt.guard, opt.ip or "192.0.2.1",
+    opt.host or "lab.invalid", path, opt.method or "GET", opt.ua or BROWSER, opt.args or {})
+end
+local url = {url="http://169.254.169.254/latest/meta-data/"}
+eq(observe("/preview", {args=url}), nil, "an isolated URL is insufficient")
+observe("/.git/config")
+observe("/.git/config")
+eq(observe("/preview", {args=url}), nil, "repeated copies of one artifact are insufficient")
+observe("/.env")
+eq(observe("/preview", {args=url, guard=true}), nil, "accepted and guard state are disjoint")
+eq(observe("/preview", {args=url, at=601}), nil, "new time bucket cannot inherit evidence")
+eq(observe("/preview", {args=url, ip="192.0.2.2"}), nil, "no source mixing")
+eq(observe("/preview", {args=url}), 3, "metadata after sensitive sweep")
+eq(observe("/preview", {args=url}), 3, "same host retry stays T3")
+eq(observe("/preview", {args=url, host="next.invalid"}), 4, "metadata on second host")
+eq(observe("/auth", {args={jwt="invalid"}}), nil, "malformed token")
+eq(observe("/auth", {args={jwt={"abc","def"}}}), nil, "ambiguous token")
+local jwt = {jwt=ngx.encode_base64('{"alg":"none"}', true)..".e30."}
+eq(observe("/public", {args=jwt}), nil, "irrelevant route")
+eq(observe("/auth", {args=jwt}), 3, "unsigned token corroborated")
+eq(observe("/auth", {args=jwt}), 3, "same route retry")
+eq(observe("/sso", {args=jwt}), 4, "distinct auth route")
+observe("/upload", {method="POST"})
+observe("/upload", {method="POST"})
+observe("/uploads/test.photo")
+eq(observe("/uploads/test.php"), nil, "non-script ignored")
+eq(observe("/uploads/test2.php"), 3, "script sweep")
+eq(observe("/uploads/test3.php", {args={c="sample"}}), 3, "ambiguous parameter insufficient")
+eq(observe("/uploads/test3.php", {args={command="sample"}}), 4, "execution evidence after upload sweep")
+local function api(ip, method, id, at)
+  return observe("/api/v1/items/"..id, {method=method, ip=ip, at=at})
+end
+local actor = "192.0.2.5"
+observe("/marker-144.txt", {ip=actor})
+api(actor, "POST", 10)
+for _, id in ipairs({11,12,13,14,15,18,21,24}) do
+  eq(api(actor, "GET", id), nil, "no group evidence")
+end
+api("192.0.2.6", "PUT", 10)
+api("192.0.2.6", "DELETE", 10)
+eq(api(actor, "GET", 27), nil, "one peer cannot provide multiple votes")
+api("192.0.2.7", "PATCH", 10)
+eq(api(actor, "GET", 30), 3, "corroborated numeric stride")
+for _, id in ipairs({10,13,16,19,22}) do
+  eq(api("192.0.2.8", "GET", id), nil, "peer evidence alone cannot promote another source")
+end
+
 print(string.format("Lua unit tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
   os.exit(1)

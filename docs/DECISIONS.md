@@ -274,9 +274,9 @@ evidence:
 - **Fail closed**: `enforce` with an empty list denies every request (all
   `ok`) and logs an error at startup. `disabled` is an explicit development
   escape hatch with a warning, not the default.
-- **No telemetry**: unknown-host hits increment only `host_guard_hits` in the
-  internal metrics endpoint. They are not decoy interactions and must not
-  pollute the IOC stream.
+- **Rejection observations**: unknown-host hits increment `host_guard_hits`.
+  Rate-limited observations feed hunt correlation and bypass IoC state, tier
+  transitions and enforcement feeds.
 - **Multiple domains**: one `base_path`, one world preload, one actor tier.
   The `sid` cookie is host-only (no `Domain` attribute); the tier key is
   IP + UA family + language family, shared across allowed hosts. Per-host

@@ -72,7 +72,7 @@ remaining deception fingerprints; `make info` warns while it is in use.
 
 The edge serves the decoy only to the hostnames you list. Every other `Host`
 (IP-only scans, random vhosts, typos) gets a bare `200 text/plain` with body
-`ok\n` — no cookie, no world, no scoring, no telemetry. Choose the mode in
+`ok\n`. Rejection observations are available for hunt correlation without cookies or tier scoring. Choose the mode in
 `.env`; compose passes it to the edge as `MIRAGE_HOST_GUARD` /
 `MIRAGE_ALLOWED_HOSTS`:
 

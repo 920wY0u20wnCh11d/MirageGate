@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"miragegate/ioc-engine/internal/hunt"
 )
 
 // findingNS anchors deterministic (UUIDv5) finding identities: the same
@@ -245,21 +246,9 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 			"class_method":       f.ClassMethod,
 		},
 	}
-	line, err := json.Marshal(record)
-	if err != nil {
+	if err := w.writeLocked(record); err != nil {
 		return false, err
 	}
-	line = append(line, '\n')
-	if w.size > 0 && w.size+int64(len(line)) > w.maxBytes {
-		if err := w.rotateLocked(); err != nil {
-			return false, err
-		}
-	}
-	n, err := w.file.Write(line)
-	if err != nil {
-		return false, err
-	}
-	w.size += int64(n)
 	w.seen[key] = now
 	// Bound the in-process dedup map: entries older than the window are
 	// useless, and one entry per unique IP|tier must not leak memory inside
@@ -272,6 +261,56 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// EmitHunt writes a correlation finding independently of T0–T4 findings.
+func (w *Writer) EmitHunt(alert hunt.Alert) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return fmt.Errorf("writer closed")
+	}
+	if len(alert.SourceIPs) == 0 {
+		return fmt.Errorf("hunt finding has no source")
+	}
+	scope := alert.SourceIPs[0]
+	if alert.CorrelationKey != "" {
+		scope = alert.Host
+	}
+	key := fmt.Sprintf("hunt|%s|%s|%s|%d", alert.Rule, scope, alert.CorrelationKey, alert.WindowStart)
+	severityID, severityName := 2, "Low"
+	if alert.ReviewTier != "" {
+		severityID, severityName = severity(alert.ReviewTier)
+	}
+	return w.writeLocked(map[string]any{
+		"class_uid": 2004, "class_name": "Detection Finding", "category_uid": 2, "category_name": "Findings",
+		"activity_id": 1, "activity_name": "Create", "type_uid": 200401, "severity_id": severityID, "severity": severityName,
+		"status_id": 1, "status": "New", "time": alert.Time * 1000,
+		"metadata": map[string]any{"version": "1.10.0", "product": map[string]any{"name": "MirageGate", "vendor_name": "MirageGate", "version": "1.0.0"}},
+		"finding_info": map[string]any{
+			"uid": "finding--" + uuid.NewSHA1(findingNS, []byte(key)).String(), "title": "MirageGate hunt: " + alert.Rule,
+			"desc": "Correlated requests matched an advisory hunt rule.", "types": []string{"Hunt Correlation"},
+			"created_time": alert.Time * 1000,
+		},
+		"src_endpoint": map[string]any{"ip": alert.SourceIPs[0]},
+		"unmapped":     map[string]any{"event_kind": "hunt_alert", "hunt": alert},
+	})
+}
+
+func (w *Writer) writeLocked(record map[string]any) error {
+	line, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
+	if w.size > 0 && w.size+int64(len(line)) > w.maxBytes {
+		if err := w.rotateLocked(); err != nil {
+			return err
+		}
+	}
+	n, err := w.file.Write(line)
+	w.size += int64(n)
+	return err
 }
 
 func (w *Writer) rotateLocked() error {

@@ -69,7 +69,7 @@ docker compose exec -T edge wget -qO- http://127.0.0.1:8081/healthz  # edge heal
 
 edge 只对你列出的主机名提供诱饵。其他 `Host`（仅按 IP 的扫描、随机 vhost、
 拼写错误）得到裸的 `200 text/plain`，主体为 `ok\n`——无 cookie、无世界、无
-评分、无遥测。在 `.env` 选择模式；compose 会把它传给 edge 的
+评分。拒绝事件可用于狩猎关联。在 `.env` 选择模式，Compose 会把它传给 edge 的
 `MIRAGE_HOST_GUARD` / `MIRAGE_ALLOWED_HOSTS`：
 
 ```sh

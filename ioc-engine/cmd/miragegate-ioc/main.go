@@ -21,6 +21,7 @@ import (
 	"miragegate/ioc-engine/internal/clientclass"
 	"miragegate/ioc-engine/internal/config"
 	"miragegate/ioc-engine/internal/consumer"
+	"miragegate/ioc-engine/internal/hunt"
 	"miragegate/ioc-engine/internal/ocsf"
 	"miragegate/ioc-engine/internal/store"
 	"miragegate/ioc-engine/internal/webhook"
@@ -121,6 +122,7 @@ func main() {
 		Redis:           redisClient,
 		Store:           st,
 		Writer:          writer,
+		Hunt:            &hunt.Tracker{},
 		Targets:         cfg.Webhooks.Targets,
 		Cooldown:        cfg.Cooldown(),
 		ConsumerName:    "consumer-1",
@@ -167,6 +169,7 @@ func main() {
 			return redisClient.Del(ctx, keys...).Err()
 		},
 		StreamMetrics: service.Metrics,
+		HuntMetrics:   service.HuntMetrics,
 	}
 	srv := &http.Server{
 		Addr:              cfg.API.Listen,

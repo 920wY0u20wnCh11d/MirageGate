@@ -13,6 +13,8 @@ local seeds = package.loaded["mirage_seeds"] or {}
 local salt = package.loaded["mirage_salt"] or "miragegate-dev-salt"
 local verbose = package.loaded["mirage_verbose"] == true
 local cache = ngx.shared.mirage_sessions
+local correlated = os.getenv("MIRAGE_CORRELATED_TIERS") == "true"
+    and cfg.t4_policy ~= "volume" and require("utils.correlated")
 
 local function num(value, default)
   local n = tonumber(value)
@@ -80,21 +82,46 @@ local function flatten_args(args)
 end
 
 -- Host guard: serve the decoy only to configured hostnames. Everything else
--- receives a bare "ok" before any scoring, session, world or telemetry work,
--- so IP-only scans and random vhost enumeration cannot confirm that this
--- address hosts a page. `HOST_GUARD=disabled` (dev only) disables the check.
+-- receives a bare "ok" before any tier, session or world work. Rejected hosts
+-- use a separate, rate-limited observation without changing the response.
 local raw_host = ngx.var.http_host
 local normalized_host = hostutils.normalize(raw_host)
 local host_guard = package.loaded["mirage_host_guard"] or { mode = "enforce", hosts = {} }
 if host_guard.mode ~= "disabled" then
   if not hostutils.allows(host_guard.hosts, normalized_host) then
-    -- Internal counter only: unknown-host scans stay out of the IOC stream.
-    ngx.shared.mirage_cache:incr("host_guard_hits", 1, 0)
+    local metrics = ngx.shared.mirage_cache
+    metrics:incr("host_guard_hits", 1, 0)
+    local ip = client_ip(sanitize.clean(ngx.var.remote_addr, 64))
+    if iputils.parse(ip) and not iputils.cidr_match_any(ip, cfg.allowlist_cidrs or {}) then
+      -- Bound rejected-host volume on the shared telemetry stream.
+      local budget = metrics:incr("host_guard_budget", 1, 0, 1)
+      if budget and budget <= 64 then
+        local route = sanitize.clean(ngx.var.uri, 512)
+        local method = sanitize.clean(ngx.var.request_method, 16)
+        local args = ngx.req.get_uri_args(32)
+        local ua = sanitize.clean(ngx.var.http_user_agent, 256)
+        local signal = signals.detect({ uri = route, method = method, args = args, ua = ua, config = cfg })
+        local hunt = require("utils.hunt").observe(route, method, signal, salt)
+        if correlated then
+          hunt.review_tier, hunt.review_rule = correlated.evaluate(ngx.shared.mirage_correlation,
+            ngx.time(), true, ip, normalized_host, route, method, ua, args)
+        end
+        local scheduled = require("utils.telemetry").schedule({
+          kind = "host_guard_rejection", host = normalized_host or "", ip = ip,
+          reason = normalized_host and "host_not_allowed" or "missing_or_invalid_host",
+          method = method, ts = ngx.time(), request_id = sanitize.clean(ngx.var.request_id, 64),
+          hunt = hunt,
+        })
+        if not scheduled then metrics:incr("host_guard_events_dropped", 1, 0) end
+      else
+        metrics:incr("host_guard_events_dropped", 1, 0)
+      end
+    end
     if verbose then
       ngx.log(ngx.NOTICE, "miragegate: [verbose] host_guard reject host=",
         sanitize.clean(raw_host, 253), " remote=", sanitize.clean(ngx.var.remote_addr, 64))
     end
-    -- Served by a bare named location with no decoy headers or log phase.
+    -- Served by a bare named location with no decoy headers or log-by-Lua.
     return ngx.exec("@host_ok")
   end
 end
@@ -285,9 +312,8 @@ local signal_candidate = 0
 if independent >= num(th.t1_min_signals, 2) and score >= num(th.t1_score, 2) and signal.strong then
   signal_candidate = math.max(signal_candidate, 1)
 end
--- T2/T3 require the PRIOR persisted tier ("already T1+/T2+"), not the
--- candidate computed in this same request: the ladder advances at most one
--- step per request, except for the documented exploit/pivot jump to T4.
+-- The score ladder uses the prior persisted tier. The optional sequence
+-- policy below evaluates independent cross-request evidence separately.
 if tier_prev >= 1 and signal.trap_probe and independent >= 2 and score >= num(th.t2_score, 3) then
   signal_candidate = math.max(signal_candidate, 2)
 end
@@ -314,6 +340,15 @@ else
   end
 end
 
+if correlated and signal_candidate < 4 then
+  local level, rule = correlated.evaluate(ngx.shared.mirage_correlation, ngx.time(), false,
+    ip, normalized_host, route, method, ua, args)
+  if level and level > signal_candidate then
+    signal_candidate = level
+    -- Preserve the raw request score and count. The rule explains the separate override.
+    signal.list = (signal.list ~= "" and signal.list .. "," or "") .. rule
+  end
+end
 local candidate = math.max(tier_prev, signal_candidate)
 local own_tier = math.max(own_tier_prev, signal_candidate)
 -- True when the effective tier outruns anything this actor earned itself.

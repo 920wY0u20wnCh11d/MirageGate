@@ -17,6 +17,19 @@ Elastic/OpenSearch、Azure Sentinel、Chronicle 或 OTLP）。Vector 校验
 与 `confidence_factors` 位于 `unmapped`，因此关联规则可按证据强度分级
 （例如自动封锁高置信度 T3/T4，低/中置信度进入人工复核）。
 
+### 跨请求狩猎告警
+
+使用 `unmapped.event_kind == "hunt_alert"` 筛选待复核的告警。
+`unmapped.hunt` 包含规则、来源、证据和 10 分钟事件时间窗。规则涵盖重复
+诱捕探测、伴随工具特征的敏感路径写入、跨主机探测，以及多个来源以不同
+方法请求同一 API 路径后继续探测同级路径。最后一条要求至少 4 个来源和
+3 种写入方法。
+
+Host Guard 每秒最多输出 64 条 `host_guard_rejection` 观测，不包含原始路径、
+查询值或凭据。IoC 引擎重启后会重建内存关联窗口。在 `/metrics` 查看
+`miragegate_host_guard_events_total` 和 `miragegate_hunt_alerts_total`。
+告警留在 OCSF，既有 Webhook 和封锁列表仍由诱捕层级驱动。
+
 ## 2. 向 SIEM 发布 EDL
 
 用 bearer 令牌轮询 Pull API：

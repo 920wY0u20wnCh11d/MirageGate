@@ -26,6 +26,7 @@ type Server struct {
 	IOCNeverExpire bool
 	SessionCleaner func(ctx context.Context, ip, actorKey string) error
 	StreamMetrics  func() (processed, errors uint64)
+	HuntMetrics    func() (guardEvents, alerts uint64)
 }
 
 func (s *Server) Routes() http.Handler {
@@ -240,6 +241,15 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		b.WriteString("# HELP miragegate_stream_events_errors_total Valkey stream event processing errors.\n")
 		b.WriteString("# TYPE miragegate_stream_events_errors_total counter\n")
 		fmt.Fprintf(&b, "miragegate_stream_events_errors_total %d\n", errs)
+	}
+	if s.HuntMetrics != nil {
+		guardEvents, alerts := s.HuntMetrics()
+		b.WriteString("# HELP miragegate_host_guard_events_total Host Guard observations consumed.\n")
+		b.WriteString("# TYPE miragegate_host_guard_events_total counter\n")
+		fmt.Fprintf(&b, "miragegate_host_guard_events_total %d\n", guardEvents)
+		b.WriteString("# HELP miragegate_hunt_alerts_total Advisory correlation findings emitted.\n")
+		b.WriteString("# TYPE miragegate_hunt_alerts_total counter\n")
+		fmt.Fprintf(&b, "miragegate_hunt_alerts_total %d\n", alerts)
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

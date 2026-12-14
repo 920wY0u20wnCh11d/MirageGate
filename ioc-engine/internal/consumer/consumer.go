@@ -15,6 +15,7 @@ import (
 
 	"miragegate/ioc-engine/internal/clientclass"
 	"miragegate/ioc-engine/internal/confidence"
+	"miragegate/ioc-engine/internal/hunt"
 	"miragegate/ioc-engine/internal/ocsf"
 	"miragegate/ioc-engine/internal/sanitize"
 	"miragegate/ioc-engine/internal/store"
@@ -27,23 +28,25 @@ const (
 )
 
 type Event struct {
-	Tier         string `json:"tier"`
-	TierNum      int    `json:"tier_num"`
-	Score        int    `json:"score"`
-	Independent  int    `json:"independent"`
-	Turns        int    `json:"turns"`
-	ProbeCount   int    `json:"probe_count"`
-	Signals      string `json:"signals"`
-	SessionID    string `json:"session_id"`
-	ActorKey     string `json:"actor_key"`
-	Seed         string `json:"seed"`
-	IP           string `json:"ip"`
-	Host         string `json:"host,omitempty"`
-	URI          string `json:"uri"`
-	Method       string `json:"method"`
-	UA           string `json:"ua"`
-	Args         string `json:"args"`
-	RotationHint bool   `json:"rotation_hint"`
+	Kind         string            `json:"kind,omitempty"`
+	Hunt         *hunt.Observation `json:"hunt,omitempty"`
+	Tier         string            `json:"tier"`
+	TierNum      int               `json:"tier_num"`
+	Score        int               `json:"score"`
+	Independent  int               `json:"independent"`
+	Turns        int               `json:"turns"`
+	ProbeCount   int               `json:"probe_count"`
+	Signals      string            `json:"signals"`
+	SessionID    string            `json:"session_id"`
+	ActorKey     string            `json:"actor_key"`
+	Seed         string            `json:"seed"`
+	IP           string            `json:"ip"`
+	Host         string            `json:"host,omitempty"`
+	URI          string            `json:"uri"`
+	Method       string            `json:"method"`
+	UA           string            `json:"ua"`
+	Args         string            `json:"args"`
+	RotationHint bool              `json:"rotation_hint"`
 	// OwnTier is the tier this actor would hold without the shared IP floor.
 	OwnTier     int    `json:"own_tier"`
 	IPFloorUsed bool   `json:"ip_floor_used"`
@@ -57,6 +60,7 @@ type Service struct {
 	Redis        *redis.Client
 	Store        *store.Store
 	Writer       *ocsf.Writer
+	Hunt         *hunt.Tracker
 	Targets      []string
 	Cooldown     time.Duration
 	ConsumerName string
@@ -68,13 +72,19 @@ type Service struct {
 	// to clientclass defaults.
 	ClassThresholds clientclass.Thresholds
 
-	processed atomic.Uint64
-	errCount  atomic.Uint64
+	processed   atomic.Uint64
+	errCount    atomic.Uint64
+	guardEvents atomic.Uint64
+	huntAlerts  atomic.Uint64
 }
 
 // Metrics returns cumulative processed events and processing errors.
 func (s *Service) Metrics() (processed, errs uint64) {
 	return s.processed.Load(), s.errCount.Load()
+}
+
+func (s *Service) HuntMetrics() (guardEvents, alerts uint64) {
+	return s.guardEvents.Load(), s.huntAlerts.Load()
 }
 
 func (s *Service) now() time.Time {
@@ -279,6 +289,11 @@ func (s *Service) classifyClient(ctx context.Context, ip string, ev Event, at ti
 func (s *Service) Handle(ctx context.Context, ev Event) error {
 	ip, ok := sanitize.CleanIP(ev.IP)
 	if !ok {
+		return nil
+	}
+	if ev.Kind == hunt.HostGuardRejection {
+		s.guardEvents.Add(1)
+		s.observe(ev, ip)
 		return nil
 	}
 	tier, ok := sanitize.CleanTier(ev.Tier)
@@ -550,7 +565,27 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			}
 		}
 	}
+	s.observe(ev, ip)
 	return nil
+}
+
+func (s *Service) observe(ev Event, ip string) {
+	if s.Hunt == nil || s.Writer == nil || ev.Hunt == nil || ev.TS <= 0 {
+		return
+	}
+	obs := *ev.Hunt
+	if ev.Kind != hunt.HostGuardRejection {
+		obs.ReviewTier, obs.ReviewRule = 0, ""
+	}
+	for _, alert := range s.Hunt.Observe(time.Unix(ev.TS, 0), ip, sanitize.CleanHost(ev.Host), sanitize.CleanSessionID(ev.Method),
+		sanitize.CleanSessionID(ev.RequestID), obs) {
+		if err := s.Writer.EmitHunt(alert); err != nil {
+			s.errCount.Add(1)
+			s.logf("hunt finding emit failed: %v", err)
+			continue
+		}
+		s.huntAlerts.Add(1)
+	}
 }
 
 // planWebhooks returns the transition labels that must fire for a tier move.

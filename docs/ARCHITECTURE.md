@@ -108,7 +108,7 @@ request
          merge-only: a stale snapshot never downgrades concurrent escalations)
        rate counter (shared dict, sliding window)
        signal extraction -> score / independent count / strong flag
-       monotonic tier candidate T0..T4 (T2/T3 need the prior persisted tier)
+       monotonic tier candidate T0..T4 (default ladder uses the prior persisted tier)
        lock seed on first T1+; sliding TTL refresh on activity
   -> content.lua
        T4: ngx.exit(444) unless dry-run
@@ -138,7 +138,7 @@ Signal classes are independent; the score is fixed per class:
 | `pivot_attempt` | 4 | configured real-production prefixes |
 
 Transitions (monotonic; exact values in `configs/miragegate.example.yaml`).
-T2/T3 require the **prior persisted tier**, so the ladder advances at most one
+On the default score ladder, T2/T3 require the **prior persisted tier**, so the ladder advances at most one
 step per request — except the documented exploit/pivot jump to T4:
 
 - **T1**: `independent >= 2 AND score >= 2 AND strong`; `strong` means at
@@ -149,6 +149,8 @@ step per request — except the documented exploit/pivot jump to T4:
 - **T4**: with the default `t4_policy: exploit_only`,
   `exploit_attempt OR pivot_attempt` jumps directly to T4; volume alone stays
   in T3. The legacy `t4_policy: volume` path uses prior tier T3 `AND turns >= 16`.
+
+With `MIRAGE_CORRELATED_TIERS=true` and `exploit_only`, a separate sequence rule can raise T3 or T4 directly. The default is off. Rules use fixed ten-minute buckets in edge memory. T3 requires a sensitive-file sweep followed by an unsigned auth token or metadata target, an upload and script sweep, or an unusual preliminary request followed by regularly spaced API reads corroborated by other sources writing the same route. T4 requires additional evidence of exploitation across auth routes, across hosts for metadata, or attempted execution after uploads. The raw request score stays unchanged and `signals` records the rule. Accepted T3/T4 events enter the normal webhook and EDL flow even in dry-run. Rejected Hosts use separate state and emit only `unmapped.hunt.review_tier` for review. Restarting the edge clears sequence evidence. Disabling this option leaves existing session and IP floors in effect until expiry.
 
 `turns` is the actor request count. The tier and locked seed never de-escalate
 while the actor is active: state TTLs (3600 s, configurable via

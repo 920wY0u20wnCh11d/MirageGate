@@ -105,7 +105,7 @@ curl -k https://<诱捕域名>/sitemap.xml    # 零诱捕路由
 ## 安全默认值
 
 - `MIRAGE_DRY_RUN=true`：仅评分与输出遥测，不泥沼、不断连。
-- `HOST_GUARD=enforce`：仅 `ALLOWED_HOSTS` 获得诱饵；其余 `Host` 仅收到裸 `ok`（无 Cookie、世界、评分或遥测）。
+- `HOST_GUARD=enforce`：仅 `ALLOWED_HOSTS` 获得诱饵。其余 `Host` 收到裸 `ok`，并产生有限流的狩猎观测，诱捕层级不受影响。
 - Webhook 目标默认为空；Pull API 必须携带 Bearer Token；管理 API 仅绑定回环地址（`127.0.0.1:9090`）。
 - 默认允许列表仅包含 loopback/示例网段 —— 可添加授权扫描器，但**切勿**加入反向代理 IP。
 - 非 root UID、只读根文件系统、`cap_drop: ALL`、`no-new-privileges`、内部隔离 Docker 网络、最小权限 Valkey ACL。

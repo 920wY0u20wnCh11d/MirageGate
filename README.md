@@ -105,7 +105,7 @@ Full deployment guide (dedicated host, production path prefix, behind Cloudflare
 ## Safety defaults
 
 - `MIRAGE_DRY_RUN=true`: score and emit telemetry without tarpitting or dropping.
-- `HOST_GUARD=enforce`: only `ALLOWED_HOSTS` receive the decoy; every other `Host` gets a bare `ok` (no cookie, world, scoring, or telemetry).
+- `HOST_GUARD=enforce`: only `ALLOWED_HOSTS` receive the decoy. Other hosts receive bare `ok` and contribute rate-limited hunt observations without changing deception tiers.
 - Webhook targets empty by default; Bearer token required; management API loopback-only (`127.0.0.1:9090`).
 - Default allowlist contains only loopback/example ranges — add authorized scanners, never your reverse proxy IP.
 - Non-root UIDs, read-only rootfs, `cap_drop: ALL`, `no-new-privileges`, segmented internal Docker networks, least-privilege Valkey ACLs.

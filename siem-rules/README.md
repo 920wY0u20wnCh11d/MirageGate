@@ -19,6 +19,21 @@ band (Low/Medium/High), not from the tier alone; the numeric `confidence`,
 `unmapped`, so correlation rules can triage by evidence strength (e.g.
 auto-block high-confidence T3/T4, queue low/medium for review).
 
+### Cross-request hunt alerts
+
+Filter on `unmapped.event_kind == "hunt_alert"` for advisory findings. The
+`unmapped.hunt` object contains the rule, sources and evidence for a 10-minute
+event-time window. Rules cover repeated trap probes, tool-assisted sensitive
+writes, probing across hosts, and mixed methods on a shared API route followed
+by requests to sibling routes. The last rule requires four or more sources
+and at least three different write methods.
+
+Host Guard emits up to 64 `host_guard_rejection` observations per second without
+raw paths, query values or credentials. In-memory correlation windows reset on
+engine restart. See `miragegate_host_guard_events_total` and
+`miragegate_hunt_alerts_total` in `/metrics`. Hunt alerts stay in OCSF. Edge
+tiers, webhooks and enforcement feeds retain their tier-based behavior.
+
 ## 2. Publish the EDL to the SIEM
 
 Poll the Pull API with the bearer token:

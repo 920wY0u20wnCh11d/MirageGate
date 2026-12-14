@@ -103,7 +103,7 @@ request
          merge-only: a stale snapshot never downgrades concurrent escalations)
        rate counter (shared dict, sliding window)
        signal extraction -> score / independent count / strong flag
-       monotonic tier candidate T0..T4 (T2/T3 need the prior persisted tier)
+       monotonic tier candidate T0..T4 (default ladder uses the prior persisted tier)
        lock seed on first T1+; sliding TTL refresh on activity
   -> content.lua
        T4: ngx.exit(444) unless dry-run
@@ -133,7 +133,7 @@ request
 | `pivot_attempt` | 4 | 配置的真实生产前缀 |
 
 转移（单调；精确值见 `configs/miragegate.example.yaml`）。
-T2/T3 需要**先前已持久化的层级**，因此阶梯每个请求至多前进一步——
+在默认评分规则中，T2/T3 需要**先前已持久化的层级**，因此阶梯每个请求至多前进一步——
 除了文档化的 exploit/pivot 直接跳到 T4：
 
 - **T1**：`independent >= 2 AND score >= 2 AND strong`；`strong` 指至少包含
@@ -143,6 +143,8 @@ T2/T3 需要**先前已持久化的层级**，因此阶梯每个请求至多前�
 - **T4**：默认 `t4_policy: exploit_only` 下，
   `exploit_attempt OR pivot_attempt` 直接跳到 T4；仅凭流量停留在 T3。旧版
   `t4_policy: volume` 路径使用先前层级 T3 `AND turns >= 16`。
+
+设置 `MIRAGE_CORRELATED_TIERS=true` 并采用 `exploit_only` 时，可根据跨请求证据直接升至 T3 或 T4。此功能默认关闭。Edge 在内存中按固定的 10 分钟时间窗口分析。T3 涵盖敏感文件探测后出现未签名的认证令牌或云元数据目标、上传后探测多个脚本，以及异常前置请求后规律读取不同编号的 API 资源并有其他来源写入同一路径。T4 还需要跨认证路径、跨主机的元数据访问企图，或上传后尝试执行指令的证据。保留单次请求原始分数，将规则名写入 `signals`。获允许的 T3／T4 即使在试运行模式也会进入正常 Webhook 和 EDL 流程。被拒绝的 Host 使用独立状态，仅输出 `unmapped.hunt.review_tier` 供复核。重启 Edge 会清除跨请求证据。关闭功能后，已建立的会话及 IP 层级下限仍有效至到期。
 
 `turns` 是行为者的请求计数。只要行为者活跃，层级与锁定种子绝不降级：
 状态 TTL（3600 秒，可通过 `MIRAGE_SESSION_TTL_SECONDS` 配置）随每个请求滑动，
