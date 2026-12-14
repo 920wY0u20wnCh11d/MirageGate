@@ -524,14 +524,15 @@ func (s *Store) ListIOCs(ctx context.Context, minTier string, since time.Time, a
 }
 
 func (s *Store) ListIOCsByHost(ctx context.Context, minTier, host string, since time.Time, activeOnly bool, limit int) ([]IOC, error) {
-	if since.IsZero() {
-		since = time.Now().Add(-24 * time.Hour)
-	}
 	if limit <= 0 || limit > 1000 {
 		limit = 1000
 	}
-	query := "SELECT " + iocColumns + " FROM iocs WHERE last_seen >= ?"
-	args := []any{since.Unix()}
+	query := "SELECT " + iocColumns + " FROM iocs WHERE 1=1"
+	args := make([]any, 0, 8)
+	if !since.IsZero() {
+		query += " AND last_seen >= ?"
+		args = append(args, since.Unix())
+	}
 	if host != "" {
 		query += " AND host = ?"
 		args = append(args, host)
@@ -604,12 +605,13 @@ func (s *Store) ExpireWithOptions(ctx context.Context, ttl, eventRetention time.
 	if maxEventRows <= 0 {
 		maxEventRows = MaxEventRows
 	}
-	cutoff := time.Now().Add(-ttl).Unix()
-	// Delete, not just deactivate: the documented IOC retention is "ttl after
-	// last seen", and one row per unique source IP must not accumulate forever
-	// on an internet-facing decoy.
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM iocs WHERE last_seen < ?", cutoff); err != nil {
-		return err
+	// When ttl == 0 (never expire), IoCs stay stored until explicitly removed
+	// via DeleteIOC (make unban); auxiliary tables still prune normally.
+	if ttl > 0 {
+		cutoff := time.Now().Add(-ttl).Unix()
+		if _, err := s.db.ExecContext(ctx, "DELETE FROM iocs WHERE last_seen < ?", cutoff); err != nil {
+			return err
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM webhook_events WHERE sent_at < ?", time.Now().Add(-7*24*time.Hour).Unix()); err != nil {
 		return err

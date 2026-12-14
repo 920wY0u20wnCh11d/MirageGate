@@ -362,3 +362,51 @@ func TestListIOCsHostFilter(t *testing.T) {
 		t.Fatalf("unexpected host-filtered result: %#v", body)
 	}
 }
+
+func TestIOCNeverExpireAndCustomTTLWindow(t *testing.T) {
+	s, st := newTestServer(t)
+	old := time.Now().Add(-10 * 24 * time.Hour).UTC()
+	if err := st.UpsertIOC(context.Background(), store.IOC{
+		IP: "203.0.113.99", Tier: "T4", FirstSeen: old, LastSeen: old, Active: true, Seed: "seed_01",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default 24h window hides the 10-day-old IoC.
+	rrDefault := do(s.Routes(), http.MethodGet, "/api/v1/iocs?active=true", "token")
+	if strings.Contains(rrDefault.Body.String(), "203.0.113.99") {
+		t.Fatalf("expected 24h window to exclude 10-day-old IoC: %s", rrDefault.Body.String())
+	}
+
+	// Raising IOCTTL to 15 days includes the 10-day-old IoC automatically (for waf_sync).
+	s.IOCTTL = 15 * 24 * time.Hour
+	rrLong := do(s.Routes(), http.MethodGet, "/api/v1/iocs?active=true", "token")
+	if !strings.Contains(rrLong.Body.String(), "203.0.113.99") {
+		t.Fatalf("expected 15d IOCTTL window to include 10-day-old IoC: %s", rrLong.Body.String())
+	}
+
+	// Never-expire mode includes ancient IoCs in JSON and STIX (without valid_until) until explicit DELETE.
+	s.IOCTTL = 0
+	s.IOCNeverExpire = true
+	rrNever := do(s.Routes(), http.MethodGet, "/api/v1/iocs?active=true", "token")
+	if !strings.Contains(rrNever.Body.String(), "203.0.113.99") {
+		t.Fatalf("expected never-expire mode to return 10-day-old IoC: %s", rrNever.Body.String())
+	}
+	rrSTIX := do(s.Routes(), http.MethodGet, "/api/v1/iocs?active=true&format=stix", "token")
+	if rrSTIX.Code != http.StatusOK || !strings.Contains(rrSTIX.Body.String(), "203.0.113.99") {
+		t.Fatalf("expected never-expire STIX to include 10-day-old IoC: %d %s", rrSTIX.Code, rrSTIX.Body.String())
+	}
+	if strings.Contains(rrSTIX.Body.String(), `"valid_until"`) {
+		t.Fatalf("expected never-expire STIX indicator to omit valid_until: %s", rrSTIX.Body.String())
+	}
+
+	// Explicit DELETE (make unban) still removes it immediately.
+	del := do(s.Routes(), http.MethodDelete, "/api/v1/iocs/203.0.113.99", "token")
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete status: %d %s", del.Code, del.Body.String())
+	}
+	rrAfter := do(s.Routes(), http.MethodGet, "/api/v1/iocs?active=true", "token")
+	if strings.Contains(rrAfter.Body.String(), "203.0.113.99") {
+		t.Fatalf("expected deleted IoC absent after explicit unban: %s", rrAfter.Body.String())
+	}
+}

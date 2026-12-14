@@ -73,6 +73,25 @@ func TestExpireDeletesStaleIOCs(t *testing.T) {
 	}
 }
 
+func TestExpireZeroTTLNeverDeletesIOCs(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	ancient := time.Now().Add(-30 * 24 * time.Hour).UTC()
+	if err := s.UpsertIOC(ctx, IOC{IP: "203.0.113.55", Tier: "T4", FirstSeen: ancient, LastSeen: ancient, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Expire(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GetIOC(ctx, "203.0.113.55"); err != nil || !ok {
+		t.Fatalf("expected IOC to survive ttl=0 never-expire, got ok=%v err=%v", ok, err)
+	}
+	listed, err := s.ListIOCs(ctx, "T3", time.Time{}, true, 100)
+	if err != nil || len(listed) != 1 || listed[0].IP != "203.0.113.55" {
+		t.Fatalf("expected zero-since ListIOCs to return ancient IOC, got %#v %v", listed, err)
+	}
+}
+
 func TestExpirePrunesSentWebhooks(t *testing.T) {
 	s := openTemp(t)
 	ctx := context.Background()

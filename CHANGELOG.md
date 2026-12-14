@@ -21,6 +21,15 @@ All notable changes to MirageGate are documented here. This project follows
     enable per-request scoring, host-guard/bypass, IoC processing, webhook,
     relay, and WAF-sync diagnostic logs without logging secrets.
 
+- **Never-expire IoC option & Pull API TTL alignment**:
+  - `MIRAGE_IOC_TTL_HOURS=0` (or `never`, or `feeds.ioc_ttl_hours: 0` in YAML)
+    disables automatic IoC expiration in `ioc-engine` so blocked IPs stay
+    retained across SQLite, `/api/v1/iocs`, `/api/v1/feeds/edl.txt`, STIX 2.1,
+    and `waf-sync` until explicitly removed via `make unban IP=<ip>`.
+  - Aligned `GET /api/v1/iocs` default `since` window with the configured
+    `ioc_ttl_hours` (no cutoff when never-expire is active) so `waf-sync`
+    honors retention windows longer than 24 hours as well as never-expire.
+
 - **Change-only WAF sync**: `scripts/waf_sync.py` tracks per-target synced IP
   sets (and supports `--state-file` + `--force` for `--once` timer runs),
   skipping outbound Cloudflare/CrowdSec/webhook/nftables/file writes when a

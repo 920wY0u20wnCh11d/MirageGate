@@ -51,7 +51,8 @@ func TestEnvRetentionEmptyKeepsYAML(t *testing.T) {
 
 func TestEnvRetentionInvalidRejected(t *testing.T) {
 	for _, tc := range []struct{ key, value string }{
-		{"MIRAGE_IOC_TTL_HOURS", "0"},
+		{"MIRAGE_IOC_TTL_HOURS", "-1"},
+		{"MIRAGE_IOC_TTL_HOURS", "8761"},
 		{"MIRAGE_IOC_TTL_HOURS", "soon"},
 		{"MIRAGE_EDL_MAX_ENTRIES", "0"},
 		{"MIRAGE_IP_COOLDOWN_MINUTES", "-1"},
@@ -247,5 +248,39 @@ func TestScopedAllowedPrivateHostsAndNewEnvOverrides(t *testing.T) {
 	t.Setenv("MIRAGE_WEBHOOK_TARGETS", "http://127.0.0.1:8888/hook")
 	if _, err := Load(writeConfig(t, "webhooks:\n  timeout_seconds: 5\n")); err == nil {
 		t.Fatal("expected non-allowlisted private target port to be rejected")
+	}
+}
+
+func TestIOCNeverExpireConfig(t *testing.T) {
+	// Omitted ioc_ttl_hours defaults to 24h (never-expire off).
+	def, err := Load(writeConfig(t, "feeds:\n  edl_max_entries: 100\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.IOCTTL() != 24*time.Hour || def.IOCNeverExpire() {
+		t.Fatalf("expected 24h default, got ttl=%v never=%v", def.IOCTTL(), def.IOCNeverExpire())
+	}
+
+	// Explicit YAML 0 enables never-expire.
+	yamlZero, err := Load(writeConfig(t, "feeds:\n  ioc_ttl_hours: 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if yamlZero.IOCTTL() != 0 || !yamlZero.IOCNeverExpire() {
+		t.Fatalf("expected YAML 0 to set never-expire, got ttl=%v never=%v", yamlZero.IOCTTL(), yamlZero.IOCNeverExpire())
+	}
+
+	// Env MIRAGE_IOC_TTL_HOURS=0 and "never" both override YAML 24h.
+	for _, raw := range []string{"0", "never", "NEVER"} {
+		t.Run("env="+raw, func(t *testing.T) {
+			t.Setenv("MIRAGE_IOC_TTL_HOURS", raw)
+			cfg, err := Load(writeConfig(t, "feeds:\n  ioc_ttl_hours: 24\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.IOCTTL() != 0 || !cfg.IOCNeverExpire() {
+				t.Fatalf("expected %q to enable never-expire, got ttl=%v never=%v", raw, cfg.IOCTTL(), cfg.IOCNeverExpire())
+			}
+		})
 	}
 }

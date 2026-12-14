@@ -48,17 +48,21 @@ type stixRef struct {
 
 func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
 	ttl := s.IOCTTL
-	if ttl <= 0 {
+	if !s.IOCNeverExpire && ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
 	now := time.Now().UTC()
 	objects := make([]stixIndicator, 0, len(iocs))
 	for _, ioc := range iocs {
-		validUntil := ioc.LastSeen.Add(ttl)
-		if !validUntil.After(now) {
-			// Expired indicators are not re-animated with a fresh validity
-			// window; they simply drop out of the feed.
-			continue
+		validUntilStr := ""
+		if !s.IOCNeverExpire {
+			validUntil := ioc.LastSeen.Add(ttl)
+			if !validUntil.After(now) {
+				// Expired indicators are not re-animated with a fresh validity
+				// window; they simply drop out of the feed.
+				continue
+			}
+			validUntilStr = validUntil.Format(stixTimeLayout)
 		}
 		created := ioc.FirstSeen.UTC()
 		if created.IsZero() || created.After(now) {
@@ -87,7 +91,7 @@ func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
 			Pattern:     "[" + patternObject + ":value = '" + ioc.IP + "']",
 			PatternType: "stix",
 			ValidFrom:   created.Format(stixTimeLayout),
-			ValidUntil:  validUntil.Format(stixTimeLayout),
+			ValidUntil:  validUntilStr,
 			Confidence:  ioc.Confidence,
 			Labels:      []string{"malicious-activity", "deception"},
 			ExternalReferences: []stixRef{

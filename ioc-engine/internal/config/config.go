@@ -88,10 +88,19 @@ func (w Webhooks) Retries() int {
 }
 
 type Feeds struct {
-	IOCTTLHours           int `yaml:"ioc_ttl_hours"`
-	EDLMaxEntries         int `yaml:"edl_max_entries"`
-	EvidenceRetentionDays int `yaml:"evidence_retention_days"`
-	EvidenceMaxRows       int `yaml:"evidence_max_rows"`
+	IOCTTLHours           *int `yaml:"ioc_ttl_hours"`
+	EDLMaxEntries         int  `yaml:"edl_max_entries"`
+	EvidenceRetentionDays int  `yaml:"evidence_retention_days"`
+	EvidenceMaxRows       int  `yaml:"evidence_max_rows"`
+}
+
+// TTLHours returns the configured IoC retention window in hours.
+// A value of 0 means IoCs never auto-expire (manual unban only).
+func (f Feeds) TTLHours() int {
+	if f.IOCTTLHours == nil {
+		return 24
+	}
+	return *f.IOCTTLHours
 }
 
 type API struct {
@@ -164,11 +173,18 @@ func parseEnvBool(name, raw string) (bool, error) {
 // are unchanged.
 func applyEnvOverrides(c *Config) error {
 	if raw, ok := os.LookupEnv("MIRAGE_IOC_TTL_HOURS"); ok && strings.TrimSpace(raw) != "" {
-		n, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil {
-			return fmt.Errorf("MIRAGE_IOC_TTL_HOURS: %w", err)
+		trimmed := strings.TrimSpace(raw)
+		var n int
+		if strings.EqualFold(trimmed, "never") {
+			n = 0
+		} else {
+			parsed, err := strconv.Atoi(trimmed)
+			if err != nil {
+				return fmt.Errorf("MIRAGE_IOC_TTL_HOURS: %w", err)
+			}
+			n = parsed
 		}
-		c.Feeds.IOCTTLHours = n
+		c.Feeds.IOCTTLHours = &n
 	}
 	if raw, ok := os.LookupEnv("MIRAGE_EDL_MAX_ENTRIES"); ok && strings.TrimSpace(raw) != "" {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
@@ -301,8 +317,9 @@ func applyDefaults(c *Config) {
 	if c.Webhooks.RetryBaseSeconds == 0 {
 		c.Webhooks.RetryBaseSeconds = 5
 	}
-	if c.Feeds.IOCTTLHours == 0 {
-		c.Feeds.IOCTTLHours = 24
+	if c.Feeds.IOCTTLHours == nil {
+		v := 24
+		c.Feeds.IOCTTLHours = &v
 	}
 	if c.Feeds.EDLMaxEntries == 0 {
 		c.Feeds.EDLMaxEntries = 10000
@@ -408,8 +425,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("base_path must be / or a clean URL path prefix like /staging (got %q)", c.BasePath)
 		}
 	}
-	if c.Feeds.IOCTTLHours < 1 || c.Feeds.IOCTTLHours > 8760 {
-		return fmt.Errorf("ioc_ttl_hours must be between 1 and 8760")
+	if ttl := c.Feeds.TTLHours(); ttl < 0 || ttl > 8760 {
+		return fmt.Errorf("ioc_ttl_hours must be 0 (never expire) or between 1 and 8760")
 	}
 	if c.Thresholds.IPCooldownMinutes < 0 {
 		return fmt.Errorf("ip_cooldown_minutes must be >= 0")
@@ -451,7 +468,13 @@ func (c Config) RetryBase() time.Duration {
 }
 
 func (c Config) IOCTTL() time.Duration {
-	return time.Duration(c.Feeds.IOCTTLHours) * time.Hour
+	return time.Duration(c.Feeds.TTLHours()) * time.Hour
+}
+
+// IOCNeverExpire reports whether IoCs are retained indefinitely until an
+// explicit operator unban (ioc_ttl_hours: 0 or MIRAGE_IOC_TTL_HOURS=0/never).
+func (c Config) IOCNeverExpire() bool {
+	return c.Feeds.TTLHours() == 0
 }
 
 func (c Config) EvidenceRetention() time.Duration {

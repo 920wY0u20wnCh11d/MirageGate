@@ -23,6 +23,7 @@ type Server struct {
 	Version        string
 	MaxEDL         int
 	IOCTTL         time.Duration
+	IOCNeverExpire bool
 	SessionCleaner func(ctx context.Context, ip, actorKey string) error
 	StreamMetrics  func() (processed, errors uint64)
 }
@@ -91,7 +92,7 @@ func (s *Server) iocs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	since := time.Now().Add(-24 * time.Hour)
+	var since time.Time
 	if raw := q.Get("since"); raw != "" {
 		parsed, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
@@ -99,6 +100,12 @@ func (s *Server) iocs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		since = parsed
+	} else if !s.IOCNeverExpire {
+		window := s.IOCTTL
+		if window <= 0 {
+			window = 24 * time.Hour
+		}
+		since = time.Now().Add(-window)
 	}
 	activeOnly := q.Get("active") == "true"
 	limit := 500
