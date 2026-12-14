@@ -146,6 +146,36 @@ class EnvRenderTests(unittest.TestCase):
                 self.assertNotEqual(env1[key], env3[key], f"{key} should rotate with --rotate")
             self.assertEqual(env1["MIRAGE_SESSION_SALT"], env3["MIRAGE_SESSION_SALT"])
 
+    def test_verbose_env_default_and_preserved_on_init(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for sub in ("scripts", "configs", "certs"):
+                (root / sub).mkdir()
+            for sub, name in WANTED:
+                shutil.copy2(ROOT / sub / name, root / sub / name)
+            # Simulate an older .env missing MIRAGE_VERBOSE.
+            lines = [
+                line for line in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+                if not line.startswith("MIRAGE_VERBOSE=")
+            ]
+            (root / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            run_env = {k: v for k, v in os.environ.items() if k not in SCRUB and k != "MIRAGE_VERBOSE"}
+
+            p1 = subprocess.run(["sh", str(root / "scripts" / "init-secrets.sh")], capture_output=True, text=True, env=run_env)
+            self.assertEqual(p1.returncode, 0, p1.stderr)
+            env1 = dict(line.split("=", 1) for line in (root / ".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
+            self.assertEqual(env1.get("MIRAGE_VERBOSE"), "false")
+
+            # Operator sets MIRAGE_VERBOSE=true; re-running init must preserve it.
+            (root / ".env").write_text(
+                (root / ".env").read_text(encoding="utf-8").replace("MIRAGE_VERBOSE=false", "MIRAGE_VERBOSE=true"),
+                encoding="utf-8",
+            )
+            p2 = subprocess.run(["sh", str(root / "scripts" / "init-secrets.sh")], capture_output=True, text=True, env=run_env)
+            self.assertEqual(p2.returncode, 0, p2.stderr)
+            env2 = dict(line.split("=", 1) for line in (root / ".env").read_text().splitlines() if "=" in line and not line.startswith("#"))
+            self.assertEqual(env2.get("MIRAGE_VERBOSE"), "true")
+
     def test_all_compose_and_example_env_vars_documented(self) -> None:
         import re
 

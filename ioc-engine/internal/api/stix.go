@@ -72,6 +72,10 @@ func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
 		if addr, err := netip.ParseAddr(ioc.IP); err == nil && addr.Is6() {
 			patternObject = "ipv6-addr"
 		}
+		desc := "IP observed interacting with a MirageGate deception tier (seed " + ioc.Seed + ")."
+		if ioc.Host != "" {
+			desc = "IP observed interacting with a MirageGate deception tier on " + ioc.Host + " (seed " + ioc.Seed + ")."
+		}
 		objects = append(objects, stixIndicator{
 			Type:        "indicator",
 			SpecVersion: "2.1",
@@ -79,7 +83,7 @@ func (s *Server) writeSTIX(w http.ResponseWriter, iocs []store.IOC) {
 			Created:     created.Format(stixTimeLayout),
 			Modified:    modified.Format(stixTimeLayout),
 			Name:        "MirageGate " + ioc.Tier + " actor " + ioc.IP,
-			Description: "IP observed interacting with a MirageGate deception tier (seed " + ioc.Seed + ").",
+			Description: desc,
 			Pattern:     "[" + patternObject + ":value = '" + ioc.IP + "']",
 			PatternType: "stix",
 			ValidFrom:   created.Format(stixTimeLayout),

@@ -30,6 +30,7 @@ type Payload struct {
 	PreviousTier string         `json:"previous_tier"`
 	SessionID    string         `json:"session_id,omitempty"`
 	Seed         string         `json:"seed,omitempty"`
+	Host         string         `json:"host,omitempty"`
 	URI          string         `json:"uri,omitempty"`
 	Signals      string         `json:"signals,omitempty"`
 	SignalCounts map[string]int `json:"signal_counts,omitempty"`

@@ -94,3 +94,32 @@ func CleanSessionID(value string) string {
 	}
 	return b.String()
 }
+
+// CleanHost normalizes and sanitizes a request Host header (domain or IP).
+// Strips control/HTML characters, lowercases, drops a numeric :port and a
+// trailing dot, and caps length at 253 runes.
+func CleanHost(value string) string {
+	cleaned := strings.ToLower(strings.TrimSpace(CleanText(value, 253)))
+	if cleaned == "" {
+		return ""
+	}
+	// Strip optional numeric :port on hostname/IPv4 (not bare IPv6 with multiple colons).
+	if idx := strings.LastIndex(cleaned, ":"); idx > 0 && strings.Count(cleaned, ":") == 1 {
+		port := cleaned[idx+1:]
+		allDigits := len(port) > 0 && len(port) <= 5
+		for _, r := range port {
+			if r < '0' || r > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			cleaned = cleaned[:idx]
+		}
+	}
+	cleaned = strings.TrimSuffix(cleaned, ".")
+	if len(cleaned) > 253 {
+		cleaned = cleaned[:253]
+	}
+	return cleaned
+}

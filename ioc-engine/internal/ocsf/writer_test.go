@@ -37,6 +37,7 @@ func TestEmitOCSFFieldsAndDedupe(t *testing.T) {
 	}
 	ok, err := wr.Emit(Finding{
 		IP: "1.2.3.4", Tier: "T3", PreviousTier: "T1",
+		Host: "decoy.example.com",
 		URI: "/api/v2/debug/config", Score: 7, Independent: 2,
 		Turns: 12, RequestID: "req-1", Signals: "canary,trap_probe",
 		SignalCounts: map[string]int{"canary": 3, "tooling": 5},
@@ -84,11 +85,21 @@ func TestEmitOCSFFieldsAndDedupe(t *testing.T) {
 	if obs1["type_id"].(float64) != 6 {
 		t.Fatalf("URL observable type_id must be 6: %v", obs1)
 	}
+	if len(observables) < 3 {
+		t.Fatalf("expected hostname observable, got %v", observables)
+	}
+	obs2 := observables[2].(map[string]any)
+	if obs2["type_id"].(float64) != 1 || obs2["value"] != "decoy.example.com" {
+		t.Fatalf("Hostname observable unexpected: %v", obs2)
+	}
 	src := rec["src_endpoint"].(map[string]any)
 	if src["ip"] != "1.2.3.4" {
 		t.Fatalf("src_endpoint.ip: %v", src["ip"])
 	}
 	unmapped := rec["unmapped"].(map[string]any)
+	if unmapped["host"] != "decoy.example.com" {
+		t.Fatalf("unmapped host: %#v", unmapped["host"])
+	}
 	if unmapped["previous_tier"] != "T1" || unmapped["request_id"] != "req-1" {
 		t.Fatalf("unmapped evidence: %#v", unmapped)
 	}

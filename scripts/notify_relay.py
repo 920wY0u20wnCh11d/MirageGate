@@ -129,6 +129,10 @@ def log(message: str) -> None:
     sys.stderr.flush()
 
 
+def env_bool(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"true", "1", "yes", "on"}
+
+
 def tier_rank(tier: str) -> int:
     return TIER_RANK.get(tier.upper(), 1)
 
@@ -199,6 +203,7 @@ class Event:
     session: str
     timestamp: int
     rotation_hint: bool
+    host: str = ""
     client_class: str = ""
     class_confidence: int | None = None
     # Operational event fields (miragegate.waf_sync / miragegate.system_status).
@@ -339,6 +344,7 @@ class Event:
             session=scrub(data.get("session_id"), 64),
             timestamp=ts,
             rotation_hint=bool(data.get("rotation_hint")),
+            host=scrub(data.get("host"), 253).lower(),
             client_class=scrub(data.get("client_class"), 24),
             class_confidence=_coerce_int(data.get("class_confidence")),
         )
@@ -423,6 +429,8 @@ class Event:
         out = []
         if self.ip:
             out.append(("IP", self.ip))
+        if self.host:
+            out.append(("Host", self.host))
         out.append(("Transition", self.transition()))
         if self.score is not None:
             out.append(("Score", str(self.score)))
@@ -464,7 +472,7 @@ def render_telegram(event: Event) -> str:
     lines = [f"<b>{html_escape(event.title())}</b>"]
     for label, value in event.facts():
         escaped = html_escape(value)
-        if label in {"IP", "URI", "Session"}:
+        if label in {"IP", "Host", "URI", "Session"}:
             escaped = f"<code>{escaped}</code>"
         lines.append(f"<b>{label}:</b> {escaped}")
     return "\n".join(lines)
@@ -473,7 +481,7 @@ def render_telegram(event: Event) -> str:
 def render_markdown(event: Event, bold: str = "**") -> str:
     lines = [f"{bold}{event.title()}{bold}"]
     for label, value in event.facts():
-        if label in {"IP", "URI", "Session", "Signals"}:
+        if label in {"IP", "Host", "URI", "Session", "Signals"}:
             value = code_span(value)
         lines.append(f"{bold}{label}:{bold} {value}")
     return "\n".join(lines)
@@ -482,7 +490,7 @@ def render_markdown(event: Event, bold: str = "**") -> str:
 def render_discord_body(event: Event) -> str:
     lines = []
     for label, value in event.facts():
-        if label in {"IP", "URI", "Session", "Signals"}:
+        if label in {"IP", "Host", "URI", "Session", "Signals"}:
             value = code_span(value)
         lines.append(f"**{label}:** {value}")
     return "\n".join(lines)
@@ -839,6 +847,7 @@ def send_generic(cfg: dict[str, Any], event: Event) -> None:
         "confidence_band": event.band,
         "client_class": event.client_class,
         "class_confidence": event.class_confidence,
+        "host": event.host,
         "uri": event.uri,
         "signals": event.signals,
         "session_id": event.session,
@@ -1254,6 +1263,7 @@ class RelayHandler(BaseHTTPRequestHandler):
     max_skew: int = MAX_SKEW_SECONDS
     timeout: float = 4.0
     dedup: DeliveryLog = DeliveryLog()
+    verbose: bool = False
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
         log(f"{self.address_string()} {fmt % args}")
@@ -1306,6 +1316,10 @@ class RelayHandler(BaseHTTPRequestHandler):
             self._respond(400, {"error": f"invalid payload: {exc}"})
             return
 
+        if self.verbose:
+            log(f"[verbose] received event={event.event} ip={event.ip or '-'} "
+                f"host={event.host or '-'} tier={event.transition()} uri={event.uri or '-'}")
+
         results = deliver_event(self.channels, event, self.dedup, self.timeout)
         errors = failed(results)
         payload = {
@@ -1317,6 +1331,9 @@ class RelayHandler(BaseHTTPRequestHandler):
             log("delivery failed: " + "; ".join(payload["errors"]))
             self._respond(502, payload)
             return
+        if self.verbose:
+            summary = ", ".join(f"{r.channel}={r.status}" for r in results)
+            log(f"[verbose] delivered: {summary or 'no-op'}")
         self._respond(200, payload)
 
 
@@ -1327,6 +1344,7 @@ class RelayHandler(BaseHTTPRequestHandler):
 SAMPLE_EVENT = {
     "event": "miragegate.state_transition",
     "ip": "203.0.113.7",
+    "host": "decoy.example.com",
     "tier": "T4",
     "previous_tier": "T3",
     "session_id": "sample-session",
@@ -1367,13 +1385,14 @@ def run_self_test(config: RelayConfig) -> int:
     return 0
 
 
-def build_server(config: RelayConfig) -> ThreadingHTTPServer:
+def build_server(config: RelayConfig, verbose: bool = False) -> ThreadingHTTPServer:
     RelayHandler.channels = config.channels
     RelayHandler.secret = config.secret
     RelayHandler.hook_path = config.path
     RelayHandler.max_skew = config.max_skew
     RelayHandler.timeout = config.timeout
     RelayHandler.dedup = DeliveryLog()
+    RelayHandler.verbose = verbose
     server = ThreadingHTTPServer((config.bind, config.port), RelayHandler)
     server.daemon_threads = True
     return server
@@ -1391,8 +1410,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="validate config and list channels, then exit")
     parser.add_argument("--test", action="store_true",
                         help="send one sample event to every channel, then exit")
+    parser.add_argument("--verbose", action="store_true",
+                        help="enable verbose event/delivery logs (also via MIRAGE_VERBOSE=true)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     args = parser.parse_args(argv)
+    verbose = bool(args.verbose or env_bool("MIRAGE_VERBOSE"))
 
     config_path = find_config(args.config)
     try:
@@ -1424,14 +1446,15 @@ def main(argv: list[str] | None = None) -> int:
         return run_self_test(config)
 
     try:
-        server = build_server(config)
+        server = build_server(config, verbose=verbose)
     except OSError as exc:
         log(f"cannot listen on {config.bind}:{config.port}: {exc}")
         return 1
 
     log(f"listening on {config.bind}:{config.port}{config.path} -> "
         + ", ".join(f"{c.name}({c.kind},>={c.min_tier})" for c in config.channels)
-        + (" [hmac on]" if config.secret else " [hmac off]"))
+        + (" [hmac on]" if config.secret else " [hmac off]")
+        + (" [verbose]" if verbose else ""))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -529,6 +529,7 @@ unioned. Run `make init && make recreate` after editing either source.
 | `MIRAGE_JA4_HEADER` | empty | Trusted-proxy header carrying a TLS/JA4 fingerprint (e.g. `X-JA4`; empty = disabled) |
 | `MIRAGE_TLS_STRICT_SNI` | empty | `true` aborts direct `:8443` TLS handshakes for unknown/missing SNI when `HOST_GUARD=enforce` |
 | `MIRAGE_WORLDS` | `4` | Number of worlds baked by `make bake` |
+| `MIRAGE_VERBOSE` | `false` | `true` enables verbose diagnostics across edge, ioc-engine, notify-relay, and waf-sync (never logs secrets) |
 | `MIRAGE_IOC_TTL_HOURS` | empty | EDL/API/STIX retention after last seen (empty = YAML, default 24; 1–8760) |
 | `MIRAGE_SESSION_TTL_SECONDS` | empty | Edge tier/seed/IP-floor memory after idle (empty = YAML, default 3600; read at runtime + rendered) |
 | `MIRAGE_EDL_MAX_ENTRIES` | empty | EDL size cap (empty = YAML, default 10000) |
@@ -683,8 +684,9 @@ For day-2 triage from the host, use [scripts/mgctl.py](../scripts/mgctl.py)
 (`make status`, `make unban IP=203.0.113.7`, or `python3 scripts/mgctl.py inspect <ip>`).
 
 `/api/v1/iocs` query parameters: `min_tier` (T0–T4, default all),
-`since` (RFC3339, default 24 h ago), `active` (`true`/`false`, default false),
-`format` (`json`/`stix`, default JSON), `limit` (1–1000, default 500).
+`host` (exact normalized decoy hostname), `since` (RFC3339, default 24 h ago),
+`active` (`true`/`false`, default false), `format` (`json`/`stix`, default
+JSON), `limit` (1–1000, default 500).
 `/api/v1/feeds/edl.txt` exports active T3/T4 IPs only and takes no query
 parameters; query `/api/v1/iocs?min_tier=T2&active=true` if you also want T2
 actors.
@@ -704,7 +706,7 @@ JSON shape:
 
 ```json
 {"count": 1, "iocs": [
-  {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
+  {"ip": "203.0.113.7", "host": "deception.example.com", "tier": "T3", "previous_tier": "T2",
    "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
    "active": true, "seed": "seed_02", "confidence": 75,
    "confidence_band": "high", "confidence_method": "heuristic_v1",
@@ -722,7 +724,7 @@ JSON shape:
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
    "last_escalation": {
      "from": "T1", "to": "T3", "at": "2026-12-06T10:02:57Z",
-     "request_id": "4cf6...", "uri": "/api/v2/debug/config",
+     "request_id": "4cf6...", "host": "deception.example.com", "uri": "/api/v2/debug/config",
      "method": "OPTIONS", "signals": ["canary", "trap_probe"],
      "score": 7, "independent": 2, "turns": 12
    }}
@@ -759,6 +761,7 @@ persistence and dead-letter status.
 
 ```json
 {"event": "miragegate.state_transition", "ip": "203.0.113.7",
+ "host": "deception.example.com",
  "tier": "T3", "previous_tier": "T2", "session_id": "...",
  "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
  "signals": "canary,cadence,tooling,trap_probe", "score": 7,

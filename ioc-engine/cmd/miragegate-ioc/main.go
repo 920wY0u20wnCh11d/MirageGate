@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -103,6 +104,13 @@ func main() {
 	})
 	defer redisClient.Close()
 
+	verbose := envBool("MIRAGE_VERBOSE")
+	if verbose {
+		logger.Printf("[verbose] enabled: listen=%s ioc_ttl=%s edl_max=%d cooldown=%s evidence_days=%d evidence_max_rows=%d webhook_targets=%d",
+			cfg.API.Listen, cfg.IOCTTL(), cfg.Feeds.EDLMaxEntries, cfg.Cooldown(),
+			int(cfg.EvidenceRetention()/(24*time.Hour)), cfg.Feeds.EvidenceMaxRows, len(cfg.Webhooks.Targets))
+	}
+
 	sender := webhook.NewSenderWithOptions(webhook.Options{
 		Timeout:             cfg.WebhookTimeout(),
 		Secret:              hmacSecret,
@@ -117,6 +125,7 @@ func main() {
 		Cooldown:        cfg.Cooldown(),
 		ConsumerName:    "consumer-1",
 		Logger:          logger,
+		Verbose:         verbose,
 		ClassThresholds: loadClassThresholds(logger),
 	}
 	worker := &webhook.Worker{
@@ -126,6 +135,7 @@ func main() {
 		Base:       cfg.RetryBase(),
 		Interval:   time.Second,
 		Logger:     logger,
+		Verbose:    verbose,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -222,4 +232,13 @@ func envOr(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "true", "1", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }

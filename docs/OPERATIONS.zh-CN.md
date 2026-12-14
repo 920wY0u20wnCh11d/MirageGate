@@ -500,6 +500,7 @@ staging 环境泄漏。安全性不变：凭据保持合成且标记过期，区
 | `MIRAGE_JA4_HEADER` | 空 | 可信代理传递的 TLS/JA4 指纹头名（如 `X-JA4`；空 = 禁用） |
 | `MIRAGE_TLS_STRICT_SNI` | 空 | `true` 在 `HOST_GUARD=enforce` 时中止 `:8443` 上未知/缺失 SNI 的 TLS 握手 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的世界数 |
+| `MIRAGE_VERBOSE` | `false` | `true` 在 edge、ioc-engine、notify-relay 与 waf-sync 启用详细诊断日志（绝不记录密钥） |
 | `MIRAGE_IOC_TTL_HOURS` | 空 | 最后一次请求后 EDL/API/STIX 的保留时长（空 = YAML，默认 24；1–8760） |
 | `MIRAGE_SESSION_TTL_SECONDS` | 空 | 空闲后 edge 层级/种子/IP 下限的记忆时长（空 = YAML，默认 3600；运行时读取 + 渲染） |
 | `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 条目上限（空 = YAML，默认 10000） |
@@ -640,9 +641,9 @@ SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 例外；持久化见
 日常主机侧排查可使用 [scripts/mgctl.py](../scripts/mgctl.py)（`make status`、
 `make unban IP=203.0.113.7` 或 `python3 scripts/mgctl.py inspect <ip>`）。
 
-`/api/v1/iocs` 查询参数：`min_tier`（T0–T4，默认全部）、`since`
-（RFC3339，默认 24 小时前）、`active`（`true`/`false`，默认 false）、
-`format`（`json`/`stix`，默认 JSON）、`limit`（1–1000，默认 500）。
+`/api/v1/iocs` 查询参数：`min_tier`（T0–T4，默认全部）、`host`（精确的规范化
+诱饵主机名）、`since`（RFC3339，默认 24 小时前）、`active`（`true`/`false`，默认
+false）、`format`（`json`/`stix`，默认 JSON）、`limit`（1–1000，默认 500）。
 `/api/v1/feeds/edl.txt` 仅导出活跃的 T3/T4 IP 且不接受查询参数；如需同时
 包含 T2 行为者，请查询 `/api/v1/iocs?min_tier=T2&active=true`。
 
@@ -661,7 +662,7 @@ JSON 形态：
 
 ```json
 {"count": 1, "iocs": [
-  {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
+  {"ip": "203.0.113.7", "host": "deception.example.com", "tier": "T3", "previous_tier": "T2",
    "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
    "active": true, "seed": "seed_02", "confidence": 75,
    "confidence_band": "high", "confidence_method": "heuristic_v1",
@@ -679,7 +680,7 @@ JSON 形态：
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
    "last_escalation": {
      "from": "T1", "to": "T3", "at": "2026-12-06T10:02:57Z",
-     "request_id": "4cf6...", "uri": "/api/v2/debug/config",
+     "request_id": "4cf6...", "host": "deception.example.com", "uri": "/api/v2/debug/config",
      "method": "OPTIONS", "signals": ["canary", "trap_probe"],
      "score": 7, "independent": 2, "turns": 12
    }}
@@ -712,6 +713,7 @@ User-Agent），每次事件后与 `class_confidence`、`class_factors`、
 
 ```json
 {"event": "miragegate.state_transition", "ip": "203.0.113.7",
+ "host": "deception.example.com",
  "tier": "T3", "previous_tier": "T2", "session_id": "...",
  "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
  "signals": "canary,cadence,tooling,trap_probe", "score": 7,

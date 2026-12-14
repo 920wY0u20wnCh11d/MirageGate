@@ -92,6 +92,7 @@ services:
       # back to the rendered edge JSON; enforce + no valid host fails closed.
       MIRAGE_HOST_GUARD: ${HOST_GUARD:-enforce}
       MIRAGE_ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      MIRAGE_VERBOSE: ${MIRAGE_VERBOSE:-false}
       MIRAGE_SESSION_SALT: ${MIRAGE_SESSION_SALT}
       MIRAGE_EDGE_CONFIG: /etc/miragegate/edge.json
     ports:
@@ -181,6 +182,7 @@ services:
       MIRAGE_WEBHOOK_ALLOW_PRIVATE: ${MIRAGE_WEBHOOK_ALLOW_PRIVATE:-}
       MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS: ${MIRAGE_WEBHOOK_ALLOWED_PRIVATE_HOSTS:-}
       IOC_CLASS_THRESHOLDS: ${IOC_CLASS_THRESHOLDS:-}
+      MIRAGE_VERBOSE: ${MIRAGE_VERBOSE:-false}
       OCSF_PATH: /var/log/miragegate/ocsf-findings.ndjson
       IOC_HEALTH_URL: http://127.0.0.1:9090/healthz
     ports:

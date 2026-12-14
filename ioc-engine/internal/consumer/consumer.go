@@ -38,6 +38,7 @@ type Event struct {
 	ActorKey     string `json:"actor_key"`
 	Seed         string `json:"seed"`
 	IP           string `json:"ip"`
+	Host         string `json:"host,omitempty"`
 	URI          string `json:"uri"`
 	Method       string `json:"method"`
 	UA           string `json:"ua"`
@@ -60,6 +61,7 @@ type Service struct {
 	Cooldown     time.Duration
 	ConsumerName string
 	Logger       *log.Logger
+	Verbose      bool
 	OCSFWindow   time.Duration
 	Now          func() time.Time
 	// ClassThresholds tunes the client-class identifier; zero values fall back
@@ -85,6 +87,12 @@ func (s *Service) now() time.Time {
 func (s *Service) logf(format string, args ...any) {
 	if s.Logger != nil {
 		s.Logger.Printf(format, args...)
+	}
+}
+
+func (s *Service) debugf(format string, args ...any) {
+	if s.Verbose && s.Logger != nil {
+		s.Logger.Printf("[verbose] "+format, args...)
 	}
 }
 
@@ -362,6 +370,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			To:          effective,
 			At:          eventTime,
 			RequestID:   sanitize.CleanText(ev.RequestID, 64),
+			Host:        sanitize.CleanHost(ev.Host),
 			URI:         sanitize.CleanText(ev.URI, 256),
 			Method:      sanitize.CleanText(ev.Method, 16),
 			UA:          sanitize.CleanText(ev.UA, 256),
@@ -375,6 +384,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		tierSince = &at
 	}
 
+	host := sanitize.CleanHost(ev.Host)
 	ioc := store.IOC{
 		IP:              ip,
 		ActorKey:        sanitize.CleanSessionID(ev.ActorKey),
@@ -386,6 +396,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		Seed:            sanitize.CleanText(ev.Seed, 32),
 		SessionID:       sanitize.CleanSessionID(ev.SessionID),
 		Signals:         sanitize.CleanText(ev.Signals, 128),
+		Host:            host,
 		URI:             sanitize.CleanText(ev.URI, 256),
 		Confidence:      actorConfidence.Value,
 		EventCount:      eventCount,
@@ -417,6 +428,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		Independent:  ev.Independent,
 		Turns:        ev.Turns,
 		Signals:      signalList,
+		Host:         host,
 		URI:          sanitize.CleanText(ev.URI, 256),
 		Method:       sanitize.CleanText(ev.Method, 16),
 		UA:           sanitize.CleanText(ev.UA, 256),
@@ -427,6 +439,8 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 	}); err != nil {
 		s.logf("append ioc event failed: %v", err)
 	}
+	s.debugf("event ip=%s host=%s tier=%s->%s score=%d conf=%d(%s) class=%s uri=%s",
+		ip, host, prevTier, effective, ev.Score, actorConfidence.Value, actorConfidence.Band, clientClass.Class, ioc.URI)
 
 	if rank >= 1 && s.Writer != nil {
 		window := s.OCSFWindow
@@ -441,10 +455,11 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 		if err != nil {
 			s.logf("finding dedupe failed: %v", err)
 		} else if first {
-			if _, err := s.Writer.Emit(ocsf.Finding{
+			emitted, err := s.Writer.Emit(ocsf.Finding{
 				IP:                ip,
 				Tier:              effective,
 				PreviousTier:      prevTier,
+				Host:              ioc.Host,
 				URI:               ioc.URI,
 				ActorKey:          ioc.ActorKey,
 				SessionID:         ioc.SessionID,
@@ -465,8 +480,11 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 				ClassConfidence:   clientClass.Value,
 				ClassFactors:      clientClass.Factors,
 				ClassMethod:       clientClass.Method,
-			}); err != nil {
+			})
+			if err != nil {
 				s.logf("ocsf emit failed: %v", err)
+			} else if emitted {
+				s.debugf("ocsf emitted ip=%s host=%s tier=%s", ip, ioc.Host, effective)
 			}
 		}
 	}
@@ -479,6 +497,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 				continue
 			}
 			if ok && now.Sub(last) < s.Cooldown {
+				s.debugf("webhook skipped (cooldown) ip=%s tier=%s", ip, label)
 				continue
 			}
 		}
@@ -489,6 +508,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			PreviousTier:      prevTier,
 			SessionID:         ioc.SessionID,
 			Seed:              ioc.Seed,
+			Host:              ioc.Host,
 			URI:               ioc.URI,
 			Signals:           ioc.Signals,
 			SignalCounts:      ioc.SignalCounts,
@@ -524,6 +544,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 			enqueued++
 		}
 		if enqueued > 0 {
+			s.debugf("webhook enqueued ip=%s host=%s tier=%s targets=%d", ip, ioc.Host, label, enqueued)
 			if err := s.Store.RecordWebhook(ctx, ip, label, now); err != nil {
 				s.logf("record webhook failed: %v", err)
 			}

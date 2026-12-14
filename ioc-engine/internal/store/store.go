@@ -25,6 +25,7 @@ type Escalation struct {
 	To          string    `json:"to"`
 	At          time.Time `json:"at"`
 	RequestID   string    `json:"request_id,omitempty"`
+	Host        string    `json:"host,omitempty"`
 	URI         string    `json:"uri,omitempty"`
 	Method      string    `json:"method,omitempty"`
 	UA          string    `json:"ua,omitempty"`
@@ -45,6 +46,7 @@ type IOC struct {
 	Seed           string         `json:"seed,omitempty"`
 	SessionID      string         `json:"session_id,omitempty"`
 	Signals        string         `json:"signals,omitempty"`
+	Host           string         `json:"host,omitempty"`
 	URI            string         `json:"uri,omitempty"`
 	Confidence     int            `json:"confidence"`
 	RotationHint   bool           `json:"rotation_hint"`
@@ -85,6 +87,7 @@ type IOCEvent struct {
 	Independent  int       `json:"independent"`
 	Turns        int       `json:"turns,omitempty"`
 	Signals      []string  `json:"signals,omitempty"`
+	Host         string    `json:"host,omitempty"`
 	URI          string    `json:"uri,omitempty"`
 	Method       string    `json:"method,omitempty"`
 	UA           string    `json:"ua,omitempty"`
@@ -147,6 +150,7 @@ func (s *Store) migrate() error {
   seed TEXT NOT NULL DEFAULT '',
   session_id TEXT NOT NULL DEFAULT '',
   signals TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL DEFAULT '',
   uri TEXT NOT NULL DEFAULT '',
   confidence INTEGER NOT NULL DEFAULT 0,
   rotation_hint INTEGER NOT NULL DEFAULT 0,
@@ -203,6 +207,7 @@ func (s *Store) migrate() error {
   independent INTEGER NOT NULL DEFAULT 0,
   turns INTEGER NOT NULL DEFAULT 0,
   signals TEXT NOT NULL DEFAULT '[]',
+  host TEXT NOT NULL DEFAULT '',
   uri TEXT NOT NULL DEFAULT '',
   method TEXT NOT NULL DEFAULT '',
   ua TEXT NOT NULL DEFAULT '',
@@ -240,11 +245,15 @@ func (s *Store) migrate() error {
 		{"class_confidence", "ALTER TABLE iocs ADD COLUMN class_confidence INTEGER NOT NULL DEFAULT 0"},
 		{"class_factors", "ALTER TABLE iocs ADD COLUMN class_factors TEXT NOT NULL DEFAULT '{}'"},
 		{"class_method", "ALTER TABLE iocs ADD COLUMN class_method TEXT NOT NULL DEFAULT ''"},
+		{"host", "ALTER TABLE iocs ADD COLUMN host TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, column := range columns {
 		if err := s.ensureColumn("iocs", column.name, column.ddl); err != nil {
 			return err
 		}
+	}
+	if err := s.ensureColumn("ioc_events", "host", "ALTER TABLE ioc_events ADD COLUMN host TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
 	}
 
 	// Backfill the new fields from the columns that already existed.
@@ -343,8 +352,8 @@ func (s *Store) UpsertIOC(ctx context.Context, i IOC) error {
 		lastEscalation = string(encoded)
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent,client_class,class_confidence,class_factors,class_method)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO iocs(ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,host,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent,client_class,class_confidence,class_factors,class_method)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(ip) DO UPDATE SET
   actor_key=excluded.actor_key,
   tier=excluded.tier,
@@ -354,6 +363,7 @@ ON CONFLICT(ip) DO UPDATE SET
   seed=excluded.seed,
   session_id=excluded.session_id,
   signals=excluded.signals,
+  host=CASE WHEN excluded.host != '' THEN excluded.host ELSE iocs.host END,
   uri=excluded.uri,
   confidence=excluded.confidence,
   rotation_hint=excluded.rotation_hint,
@@ -372,7 +382,7 @@ ON CONFLICT(ip) DO UPDATE SET
   class_factors=excluded.class_factors,
   class_method=excluded.class_method
 `, i.IP, i.ActorKey, i.Tier, i.PreviousTier, i.FirstSeen.Unix(), i.LastSeen.Unix(),
-		boolToInt(i.Active), i.Seed, i.SessionID, i.Signals, i.URI, i.Confidence, boolToInt(i.RotationHint),
+		boolToInt(i.Active), i.Seed, i.SessionID, i.Signals, i.Host, i.URI, i.Confidence, boolToInt(i.RotationHint),
 		i.FirstTier, tierSince, signalCounts, lastEscalation,
 		i.EventCount, i.MaxScore, i.MaxIndependent, i.OwnTier, i.LastScore, i.LastIndependent,
 		i.ClientClass, i.ClassConfidence, classFactors, i.ClassMethod)
@@ -385,7 +395,7 @@ func scanIOC(scan func(dest ...any) error) (IOC, error) {
 	var active, rotation int
 	var signalCounts, lastEscalation, classFactors string
 	err := scan(&i.IP, &i.ActorKey, &i.Tier, &i.PreviousTier, &first, &last,
-		&active, &i.Seed, &i.SessionID, &i.Signals, &i.URI, &i.Confidence, &rotation,
+		&active, &i.Seed, &i.SessionID, &i.Signals, &i.Host, &i.URI, &i.Confidence, &rotation,
 		&i.FirstTier, &tierSince, &signalCounts, &lastEscalation,
 		&i.EventCount, &i.MaxScore, &i.MaxIndependent, &i.OwnTier,
 		&i.LastScore, &i.LastIndependent,
@@ -421,7 +431,7 @@ func scanIOC(scan func(dest ...any) error) (IOC, error) {
 	return i, nil
 }
 
-const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent,client_class,class_confidence,class_factors,class_method"
+const iocColumns = "ip,actor_key,tier,previous_tier,first_seen,last_seen,active,seed,session_id,signals,host,uri,confidence,rotation_hint,first_tier,tier_since,signal_counts,last_escalation,event_count,max_score,max_independent,own_tier,last_score,last_independent,client_class,class_confidence,class_factors,class_method"
 
 func (s *Store) GetIOC(ctx context.Context, ip string) (IOC, bool, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT "+iocColumns+" FROM iocs WHERE ip=?", ip)
@@ -455,10 +465,10 @@ func (s *Store) AppendEvent(ctx context.Context, ev IOCEvent) (int64, error) {
 		return 0, fmt.Errorf("encode event signals: %w", err)
 	}
 	res, err := s.db.ExecContext(ctx, `
-INSERT INTO ioc_events(ip,request_id,ts,tier,previous_tier,score,independent,turns,signals,uri,method,ua,actor_key,session_id,seed,status)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO ioc_events(ip,request_id,ts,tier,previous_tier,score,independent,turns,signals,host,uri,method,ua,actor_key,session_id,seed,status)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `, ev.IP, ev.RequestID, ev.Time.Unix(), ev.Tier, ev.PreviousTier, ev.Score, ev.Independent,
-		ev.Turns, string(signals), ev.URI, ev.Method, ev.UA, ev.ActorKey, ev.SessionID, ev.Seed, ev.Status)
+		ev.Turns, string(signals), ev.Host, ev.URI, ev.Method, ev.UA, ev.ActorKey, ev.SessionID, ev.Seed, ev.Status)
 	if err != nil {
 		return 0, err
 	}
@@ -470,7 +480,7 @@ func (s *Store) IOCEvents(ctx context.Context, ip string, limit int) ([]IOCEvent
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id,ip,request_id,ts,tier,previous_tier,score,independent,turns,signals,uri,method,ua,actor_key,session_id,seed,status
+SELECT id,ip,request_id,ts,tier,previous_tier,score,independent,turns,signals,host,uri,method,ua,actor_key,session_id,seed,status
 FROM ioc_events WHERE ip=? ORDER BY ts DESC, id DESC LIMIT ?
 `, ip, limit)
 	if err != nil {
@@ -483,7 +493,7 @@ FROM ioc_events WHERE ip=? ORDER BY ts DESC, id DESC LIMIT ?
 		var ts int64
 		var signals string
 		if err := rows.Scan(&ev.ID, &ev.IP, &ev.RequestID, &ts, &ev.Tier, &ev.PreviousTier,
-			&ev.Score, &ev.Independent, &ev.Turns, &signals, &ev.URI, &ev.Method, &ev.UA,
+			&ev.Score, &ev.Independent, &ev.Turns, &signals, &ev.Host, &ev.URI, &ev.Method, &ev.UA,
 			&ev.ActorKey, &ev.SessionID, &ev.Seed, &ev.Status); err != nil {
 			return nil, err
 		}
@@ -510,6 +520,10 @@ func (s *Store) PruneEvents(ctx context.Context, before time.Time) error {
 }
 
 func (s *Store) ListIOCs(ctx context.Context, minTier string, since time.Time, activeOnly bool, limit int) ([]IOC, error) {
+	return s.ListIOCsByHost(ctx, minTier, "", since, activeOnly, limit)
+}
+
+func (s *Store) ListIOCsByHost(ctx context.Context, minTier, host string, since time.Time, activeOnly bool, limit int) ([]IOC, error) {
 	if since.IsZero() {
 		since = time.Now().Add(-24 * time.Hour)
 	}
@@ -518,6 +532,10 @@ func (s *Store) ListIOCs(ctx context.Context, minTier string, since time.Time, a
 	}
 	query := "SELECT " + iocColumns + " FROM iocs WHERE last_seen >= ?"
 	args := []any{since.Unix()}
+	if host != "" {
+		query += " AND host = ?"
+		args = append(args, host)
+	}
 	if minTier != "" {
 		rank := TierRank(minTier)
 		allowed := make([]string, 0, len(Tiers()))

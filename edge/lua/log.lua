@@ -12,14 +12,18 @@ local ctx = ngx.ctx.mirage
 if not ctx or ctx.allow then
   return
 end
+local verbose = package.loaded["mirage_verbose"] == true
 
 local function emit(premature, payload)
   if premature then
     return
   end
-  local r = state.connect(100)
+  local r, conn_err = state.connect(100)
   if not r then
     ngx.shared.mirage_cache:incr("telemetry_errors", 1, 0, 60)
+    if verbose then
+      ngx.log(ngx.WARN, "miragegate: [verbose] valkey connect failed: ", tostring(conn_err or "unknown"))
+    end
     return
   end
   local encoded = cjson.encode(payload)
@@ -27,9 +31,12 @@ local function emit(premature, payload)
     pcall(r.set_keepalive, r, 1000, 100)
     return
   end
-  local ok = pcall(r.xadd, r, "ioc:events", "MAXLEN", "~", 50000, "*", "payload", encoded)
+  local ok, xadd_err = pcall(r.xadd, r, "ioc:events", "MAXLEN", "~", 50000, "*", "payload", encoded)
   if not ok then
     ngx.shared.mirage_cache:incr("telemetry_errors", 1, 0, 60)
+    if verbose then
+      ngx.log(ngx.WARN, "miragegate: [verbose] valkey xadd failed: ", tostring(xadd_err or "unknown"))
+    end
   end
   state.save_ip(r, ctx.ip_floor_key or ctx.ip, ctx.tier, ctx.ttl or 3600)
   if ctx.tier >= 1 then
@@ -58,6 +65,7 @@ local payload = {
   actor_key = ctx.actor_key,
   seed = ctx.seed or "",
   ip = ctx.ip,
+  host = ctx.host or "",
   uri = ctx.uri,
   method = ctx.method,
   ua = ctx.ua,

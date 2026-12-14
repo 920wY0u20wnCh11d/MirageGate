@@ -165,6 +165,7 @@ env_get() {
 grep -q '^DEPLOY_MODE=' "$ENV_FILE" || set_kv DEPLOY_MODE direct
 grep -q '^BASE_PATH=' "$ENV_FILE" || set_kv BASE_PATH ""
 grep -q '^EXIT_URL=' "$ENV_FILE" || set_kv EXIT_URL ""
+grep -q '^MIRAGE_VERBOSE=' "$ENV_FILE" || set_kv MIRAGE_VERBOSE false
 
 # Retention and policy knobs. Empty = keep the YAML/default value, so an
 # upgraded install with tuned feeds/* or thresholds/* is not overridden.

@@ -335,3 +335,30 @@ func TestDeleteIOCAndMetricsEndpoints(t *testing.T) {
 		t.Fatalf("expected 400 for invalid IP delete, got %d", rr.Code)
 	}
 }
+
+func TestListIOCsHostFilter(t *testing.T) {
+	s, st := newTestServer(t)
+	now := time.Now().UTC()
+	for _, rec := range []store.IOC{
+		{IP: "198.51.100.11", Tier: "T3", Active: true, Host: "alpha.example.com", FirstSeen: now, LastSeen: now},
+		{IP: "198.51.100.12", Tier: "T3", Active: true, Host: "beta.example.com", FirstSeen: now, LastSeen: now},
+	} {
+		if err := st.UpsertIOC(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rr := do(s.Routes(), http.MethodGet, "/api/v1/iocs?host=Alpha.Example.COM:8443", "token")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("host filter status: %d %s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		Count int         `json:"count"`
+		IOCs  []store.IOC `json:"iocs"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Count != 1 || len(body.IOCs) != 1 || body.IOCs[0].IP != "198.51.100.11" || body.IOCs[0].Host != "alpha.example.com" {
+		t.Fatalf("unexpected host-filtered result: %#v", body)
+	}
+}

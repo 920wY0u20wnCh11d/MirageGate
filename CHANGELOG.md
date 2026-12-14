@@ -7,6 +7,20 @@ All notable changes to MirageGate are documented here. This project follows
 
 ### Added
 
+- **End-to-end request `host` attribution & `MIRAGE_VERBOSE` diagnostics**:
+  - Edge captures normalized request `host` in `access.lua`, emits it in the
+    Valkey `ioc:events` stream (`log.lua`) and edge JSON access log
+    (`edge/nginx.conf`).
+  - `ioc-engine` sanitizes (`sanitize.CleanHost`) and persists `host` on
+    `iocs`, `ioc_events`, and `last_escalation` (with SQLite `ALTER TABLE`
+    migrations), supports `GET /api/v1/iocs?host=<domain>`, includes `host` in
+    OCSF (`unmapped.host` and `Hostname` observable), STIX descriptions,
+    webhook payloads, `scripts/notify_relay.py` alerts, and `mgctl status`.
+  - Added `MIRAGE_VERBOSE=false` in `.env` (wired through `compose.yaml`,
+    `compose.notify.yaml`, `compose.waf-sync.yaml`, and `init-secrets.sh`) to
+    enable per-request scoring, host-guard/bypass, IoC processing, webhook,
+    relay, and WAF-sync diagnostic logs without logging secrets.
+
 - **Change-only WAF sync**: `scripts/waf_sync.py` tracks per-target synced IP
   sets (and supports `--state-file` + `--force` for `--once` timer runs),
   skipping outbound Cloudflare/CrowdSec/webhook/nftables/file writes when a

@@ -129,13 +129,14 @@ def cmd_status(base_url: str, token: str, args: argparse.Namespace) -> int:
     print(f"Webhooks:      {queues}")
     if iocs:
         print(f"\nTop active IoCs (showing {len(iocs)}):")
-        print(f"{'IP':<39} {'TIER':<5} {'CONF':<11} {'CLASS':<14} {'LAST SEEN'}")
+        print(f"{'IP':<39} {'TIER':<5} {'CONF':<11} {'CLASS':<14} {'HOST':<28} {'LAST SEEN'}")
         for item in iocs:
             conf = f"{item.get('confidence', 0)} ({item.get('confidence_band', '-')})"
             cls = item.get("client_class") or "unknown"
+            host = item.get("host") or "-"
             print(
                 f"{item.get('ip', ''):<39} {item.get('tier', ''):<5} "
-                f"{conf:<11} {cls:<14} {item.get('last_seen', '')}"
+                f"{conf:<11} {cls:<14} {host:<28} {item.get('last_seen', '')}"
             )
     else:
         print("\nNo active T3/T4 IoCs.")

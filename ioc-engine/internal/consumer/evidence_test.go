@@ -1,8 +1,11 @@
 package consumer
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,10 +21,16 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	defer st.Close()
 
 	now := time.Date(2026, 12, 6, 14, 45, 0, 0, time.UTC)
-	svc := &Service{Store: st, Now: func() time.Time { return now }}
+	var logBuf bytes.Buffer
+	svc := &Service{
+		Store:   st,
+		Now:     func() time.Time { return now },
+		Logger:  log.New(&logBuf, "", 0),
+		Verbose: true,
+	}
 
 	if err := svc.Handle(context.Background(), Event{
-		IP: "203.0.113.7", Tier: "T1", Score: 2, Independent: 2, OwnTier: 1,
+		IP: "203.0.113.7", Host: "Alpha.Example.COM:8443", Tier: "T1", Score: 2, Independent: 2, OwnTier: 1,
 		Signals: "tooling,canary", Turns: 1, URI: "/robots.txt",
 		Method: "GET", UA: "curl/7.88.1", RequestID: "req-1", TS: now.Unix(),
 	}); err != nil {
@@ -29,7 +38,7 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	if err := svc.Handle(context.Background(), Event{
-		IP: "203.0.113.7", Tier: "T3", Score: 7, Independent: 3, OwnTier: 3,
+		IP: "203.0.113.7", Host: "beta.example.com.", Tier: "T3", Score: 7, Independent: 3, OwnTier: 3,
 		Signals: "tooling,cadence,trap_probe", Turns: 12, URI: "/api/v2/debug/config",
 		Method: "OPTIONS", UA: "curl/7.88.1", RequestID: "req-2", TS: now.Unix(),
 	}); err != nil {
@@ -40,6 +49,9 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get: %v %v", ok, err)
 	}
+	if got.Host != "beta.example.com" {
+		t.Fatalf("expected normalized host beta.example.com, got %q", got.Host)
+	}
 	if got.FirstTier != "T1" || got.TierSince == nil {
 		t.Fatalf("tier metadata: %#v", got)
 	}
@@ -49,7 +61,7 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	if got.LastEscalation == nil || got.LastEscalation.From != "T1" || got.LastEscalation.To != "T3" {
 		t.Fatalf("escalation: %#v", got.LastEscalation)
 	}
-	if got.LastEscalation.RequestID != "req-2" || got.LastEscalation.Turns != 12 {
+	if got.LastEscalation.RequestID != "req-2" || got.LastEscalation.Turns != 12 || got.LastEscalation.Host != "beta.example.com" {
 		t.Fatalf("escalation evidence: %#v", got.LastEscalation)
 	}
 	if got.EventCount != 2 || got.MaxScore != 7 || got.MaxIndependent != 3 {
@@ -68,7 +80,13 @@ func TestHandleAccumulatesEvidence(t *testing.T) {
 	if err != nil || len(events) != 2 {
 		t.Fatalf("events: %#v %v", events, err)
 	}
-	if events[0].RequestID != "req-2" || events[0].Turns != 12 {
+	if events[0].RequestID != "req-2" || events[0].Turns != 12 || events[0].Host != "beta.example.com" {
 		t.Fatalf("latest event: %#v", events[0])
+	}
+	if events[1].Host != "alpha.example.com" {
+		t.Fatalf("first event host: %#v", events[1])
+	}
+	if !strings.Contains(logBuf.String(), "[verbose] event ip=203.0.113.7 host=beta.example.com") {
+		t.Fatalf("expected verbose log with host, got: %s", logBuf.String())
 	}
 }

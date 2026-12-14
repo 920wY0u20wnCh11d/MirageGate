@@ -115,8 +115,9 @@ func (s *Server) iocs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "format must be json or stix")
 		return
 	}
+	host := sanitize.CleanHost(q.Get("host"))
 
-	iocs, err := s.Store.ListIOCs(r.Context(), minTier, since, activeOnly, limit)
+	iocs, err := s.Store.ListIOCsByHost(r.Context(), minTier, host, since, activeOnly, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "query failed")
 		return

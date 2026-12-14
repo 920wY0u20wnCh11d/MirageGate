@@ -22,6 +22,7 @@ type Finding struct {
 	IP           string
 	Tier         string
 	PreviousTier string
+	Host         string
 	URI          string
 	ActorKey     string
 	SessionID    string
@@ -175,6 +176,15 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 	if signalCounts == nil {
 		signalCounts = map[string]int{}
 	}
+	observables := []map[string]any{
+		{"name": "src_endpoint.ip", "type_id": 2, "type": "IP Address", "value": f.IP},
+		{"name": "http_request.url", "type_id": 6, "type": "URL String", "value": f.URI},
+	}
+	if f.Host != "" {
+		observables = append(observables, map[string]any{
+			"name": "http_request.host", "type_id": 1, "type": "Hostname", "value": f.Host,
+		})
+	}
 	record := map[string]any{
 		"class_uid":     2004,
 		"class_name":    "Detection Finding",
@@ -209,11 +219,9 @@ func (w *Writer) Emit(f Finding) (bool, error) {
 		"src_endpoint": map[string]any{
 			"ip": f.IP,
 		},
-		"observables": []map[string]any{
-			{"name": "src_endpoint.ip", "type_id": 2, "type": "IP Address", "value": f.IP},
-			{"name": "http_request.url", "type_id": 6, "type": "URL String", "value": f.URI},
-		},
+		"observables": observables,
 		"unmapped": map[string]any{
+			"host":               f.Host,
 			"tier":               f.Tier,
 			"previous_tier":      f.PreviousTier,
 			"score":              f.Score,

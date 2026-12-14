@@ -591,7 +591,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional JSON file persisting per-target synced IP sets across --once runs",
     )
     parser.add_argument("--interval", type=int, default=60, help="Poll interval in seconds (daemon mode)")
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Enable verbose poll/sync logs (also via MIRAGE_VERBOSE=true)",
+    )
     args = parser.parse_args(argv)
+    verbose = bool(
+        args.verbose or os.environ.get("MIRAGE_VERBOSE", "").strip().lower() in {"true", "1", "yes", "on"}
+    )
 
     try:
         cfg = load_config(Path(args.config))
@@ -619,6 +627,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             if state_path and not args.dry_run:
                 save_state_file(state_path, synced_targets, failed_targets)
+            if verbose:
+                print(
+                    f"[verbose] waf-sync cycle active={len(prev)} targets={len(results)} dry_run={args.dry_run}",
+                    file=sys.stderr,
+                )
             print(json.dumps({"ok": True, "results": results}))
         except SyncError as exc:
             if state_path and not args.dry_run:

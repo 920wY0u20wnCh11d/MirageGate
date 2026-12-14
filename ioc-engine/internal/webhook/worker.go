@@ -19,6 +19,7 @@ type Worker struct {
 	MaxBackoff time.Duration
 	Interval   time.Duration
 	Logger     *log.Logger
+	Verbose    bool
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -51,6 +52,9 @@ func (w *Worker) ProcessOnce(ctx context.Context) (int, error) {
 			if markErr := w.Store.MarkWebhookSent(ctx, job.ID); markErr != nil {
 				return 0, markErr
 			}
+			if w.Verbose {
+				w.logf("[verbose] webhook sent id=%d ip=%s tier=%s target=%s", job.ID, job.IP, job.Tier, job.Target)
+			}
 			continue
 		}
 		attempts := job.Attempts + 1
@@ -65,6 +69,10 @@ func (w *Worker) ProcessOnce(ctx context.Context) (int, error) {
 		next := time.Now().UTC().Add(w.backoff(attempts))
 		if markErr := w.Store.MarkWebhookRetry(ctx, job.ID, attempts, next, err.Error()); markErr != nil {
 			return 0, markErr
+		}
+		if w.Verbose {
+			w.logf("[verbose] webhook retry scheduled id=%d ip=%s tier=%s attempt=%d next=%s err=%v",
+				job.ID, job.IP, job.Tier, attempts, next.Format(time.RFC3339), err)
 		}
 	}
 	return len(jobs), nil

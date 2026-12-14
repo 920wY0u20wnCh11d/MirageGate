@@ -83,3 +83,18 @@ func TestCleanSessionID(t *testing.T) {
 		t.Fatalf("expected 64 char cap, got %d", len(got))
 	}
 }
+
+func TestCleanHost(t *testing.T) {
+	cases := map[string]string{
+		"Decoy.Example.COM:8443": "decoy.example.com",
+		"decoy.example.com.":     "decoy.example.com",
+		"10.0.0.5:8080":          "10.0.0.5",
+		"  ":                     "",
+		"a.example.com\r\nEvil":  "a.example.com evil",
+	}
+	for in, want := range cases {
+		if got := CleanHost(in); got != want {
+			t.Fatalf("CleanHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

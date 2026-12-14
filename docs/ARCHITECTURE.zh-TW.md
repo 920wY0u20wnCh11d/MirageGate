@@ -320,7 +320,7 @@ IP 黑洞掉。烘焙的、各世界專屬的頁面會在 T1+ 取代它們。設
  "turns":12,"probe_count":1,
  "signals":"canary,path_depth,cadence,tooling,trap_probe",
  "session_id":"...","actor_key":"...","seed":"seed_02",
- "ip":"203.0.113.7","uri":"/api/v2/debug/tokens/validate",
+ "ip":"203.0.113.7","host":"deception.example.com","uri":"/api/v2/debug/tokens/validate",
  "method":"GET","ua":"python-requests/2.31","args":"","rotation_hint":true,
  "own_tier":3,"ip_floor_used":false,
  "status":403,"ts":1796552891,"request_id":"..."}
@@ -336,14 +336,14 @@ Go 中清洗（`netip.ParseAddr`、rune 邊界截斷、HTML 轉義）。
 ### SQLite 資料表
 
 - `iocs`：以 IP 為鍵的行為者紀錄，含層級、先前層級、首次/最近出現、是否活躍、
-  種子、工作階段、訊號、URI、信賴度、輪替提示、首個層級、層級起始時間、累計
+  種子、工作階段、訊號、主機名（`host`）、URI、信賴度、輪替提示、首個層級、層級起始時間、累計
   訊號計數、最近一次升級觸發、證據計數器（`event_count`、`max_score`、
   `max_independent`、`own_tier`、最近請求的分數與獨立訊號數），以及用戶端
   歸因（`client_class`、`class_confidence`、`class_factors`、
   `class_method`）。資料列會在最後一次出現後滿一個 IOC TTL（預設 24 小時，可
   透過 `MIRAGE_IOC_TTL_HOURS` 設定）時被**刪除**。
 - `ioc_events`：僅追加的逐請求證據（IP、請求 ID、時間戳、層級轉移、分數、
-  獨立訊號、回合、URI、方法、UA、行為者、工作階段與種子），保留 30 天，
+  獨立訊號、回合、主機名、URI、方法、UA、行為者、工作階段與種子），保留 30 天，
   **且上限為 100 萬列**，使掃描洪泛無法讓資料庫無限成長。
 - `webhook_events`：按 IP/按層級的冷卻時間戳（保留 7 天）。
 - `webhook_queue`：目標、載荷、嘗試次數、下次嘗試、狀態

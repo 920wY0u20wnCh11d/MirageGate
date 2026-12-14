@@ -11,6 +11,7 @@ local cfg = package.loaded["mirage_config"] or {}
 local th = cfg.thresholds or {}
 local seeds = package.loaded["mirage_seeds"] or {}
 local salt = package.loaded["mirage_salt"] or "miragegate-dev-salt"
+local verbose = package.loaded["mirage_verbose"] == true
 local cache = ngx.shared.mirage_sessions
 
 local function num(value, default)
@@ -82,16 +83,22 @@ end
 -- receives a bare "ok" before any scoring, session, world or telemetry work,
 -- so IP-only scans and random vhost enumeration cannot confirm that this
 -- address hosts a page. `HOST_GUARD=disabled` (dev only) disables the check.
+local raw_host = ngx.var.http_host
+local normalized_host = hostutils.normalize(raw_host)
 local host_guard = package.loaded["mirage_host_guard"] or { mode = "enforce", hosts = {} }
 if host_guard.mode ~= "disabled" then
-  local request_host = hostutils.normalize(ngx.var.http_host)
-  if not hostutils.allows(host_guard.hosts, request_host) then
+  if not hostutils.allows(host_guard.hosts, normalized_host) then
     -- Internal counter only: unknown-host scans stay out of the IOC stream.
     ngx.shared.mirage_cache:incr("host_guard_hits", 1, 0)
+    if verbose then
+      ngx.log(ngx.NOTICE, "miragegate: [verbose] host_guard reject host=",
+        sanitize.clean(raw_host, 253), " remote=", sanitize.clean(ngx.var.remote_addr, 64))
+    end
     -- Served by a bare internal location with no decoy headers or log phase.
     return ngx.exec("/__mirage_host_ok")
   end
 end
+local request_host = normalized_host or sanitize.clean(raw_host, 253)
 
 local remote = sanitize.clean(ngx.var.remote_addr, 64)
 local ip = client_ip(remote)
@@ -127,9 +134,14 @@ end
 
 local allowed = iputils.cidr_match_any(ip, cfg.allowlist_cidrs or {})
 if allowed or crawler then
+  local reason = allowed and "allowlist" or "crawler"
+  if verbose then
+    ngx.log(ngx.NOTICE, "miragegate: [verbose] bypass reason=", reason,
+      " ip=", ip, " host=", request_host, " method=", method, " uri=", uri)
+  end
   ngx.ctx.mirage = {
     allow = true,
-    reason = allowed and "allowlist" or "crawler",
+    reason = reason,
     tier = 0,
     tier_name = "T0",
     score = 0,
@@ -137,6 +149,7 @@ if allowed or crawler then
     signals = { list = "" },
     dry_run = dry_run,
     ip = ip,
+    host = request_host,
     uri = uri,
     route = route,
     method = method,
@@ -361,6 +374,7 @@ ngx.ctx.mirage = {
   ip = ip,
   ip_floor_key = ip_floor_key,
   ja4 = ja4,
+  host = request_host,
   uri = uri,
   method = method,
   ua = ua,
@@ -374,3 +388,13 @@ ngx.ctx.mirage = {
   language = language,
   route = route,
 }
+
+if verbose then
+  local prev_name = TIERS[tier_prev + 1] or "T0"
+  ngx.log(ngx.NOTICE, string.format(
+    "miragegate: [verbose] request ip=%s host=%s method=%s uri=%s route=%s tier=%s->%s score=%d ind=%d signals=%s turns=%d seed=%s dry_run=%s",
+    ip, request_host, method, uri, route, prev_name, ngx.ctx.mirage.tier_name,
+    score, independent, (signal and signal.list ~= "" and signal.list or "-"),
+    turns, tostring(seed or "-"), tostring(dry_run)
+  ))
+end

@@ -373,4 +373,23 @@ if #seeds == 0 then
 end
 
 package.loaded["mirage_seeds"] = seeds
+local raw_verbose = (os.getenv("MIRAGE_VERBOSE") or ""):match("^%s*(.-)%s*$"):lower()
+local verbose = (raw_verbose == "true" or raw_verbose == "1" or raw_verbose == "yes" or raw_verbose == "on")
+package.loaded["mirage_verbose"] = verbose
 log(ngx.NOTICE, string.format("loaded %d artifacts across %d world(s)", file_count, #seeds))
+if verbose then
+  local hg = package.loaded["mirage_host_guard"] or { mode = "enforce", count = 0 }
+  local th = cfg.thresholds or {}
+  log(ngx.NOTICE, string.format(
+    "verbose enabled: dry_run=%s base_path=%s host_guard=%s(%d) strict_sni=%s t4_policy=%s session_ttl=%s ipv6_prefix=%s ja4_header=%s",
+    tostring((os.getenv("MIRAGE_DRY_RUN") or "true") == "true"),
+    tostring(base_path),
+    tostring(hg.mode),
+    tonumber(hg.count) or 0,
+    tostring(cfg.tls_strict_sni == true),
+    tostring(cfg.t4_policy or "exploit_only"),
+    tostring(th.session_ttl_seconds or 3600),
+    tostring(cfg.ipv6_prefix_len or 64),
+    tostring(cfg.ja4_header or "off")
+  ))
+end

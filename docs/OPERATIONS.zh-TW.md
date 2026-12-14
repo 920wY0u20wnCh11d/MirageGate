@@ -501,6 +501,7 @@ make bake && make recreate
 | `MIRAGE_JA4_HEADER` | 空 | 可信代理傳遞的 TLS/JA4 指紋標頭名（如 `X-JA4`；空 = 停用） |
 | `MIRAGE_TLS_STRICT_SNI` | 空 | `true` 在 `HOST_GUARD=enforce` 時中止 `:8443` 上未知/缺失 SNI 的 TLS 交握 |
 | `MIRAGE_WORLDS` | `4` | `make bake` 烘焙的影子世界數量 |
+| `MIRAGE_VERBOSE` | `false` | `true` 在 edge、ioc-engine、notify-relay 與 waf-sync 啟用詳細診斷日誌（絕不記錄密鑰） |
 | `MIRAGE_IOC_TTL_HOURS` | 空 | 最後一次請求後 EDL/API/STIX 的保留時間（空 = YAML，預設 24；1–8760） |
 | `MIRAGE_SESSION_TTL_SECONDS` | 空 | 閒置後邊緣層級/種子/IP 下限的記憶時間（空 = YAML，預設 3600；執行期讀取 + 渲染） |
 | `MIRAGE_EDL_MAX_ENTRIES` | 空 | EDL 條目上限（空 = YAML，預設 10000） |
@@ -642,11 +643,11 @@ DNS 允許）。內部 SIEM 可用 `MIRAGE_SIEM_ALLOW_CIDRS="10.20.0.5/32,..."` 
 日常主機端排查可使用 [scripts/mgctl.py](../scripts/mgctl.py)（`make status`、
 `make unban IP=203.0.113.7` 或 `python3 scripts/mgctl.py inspect <ip>`）。
 
-`/api/v1/iocs` 查詢參數：`min_tier`（T0–T4，預設全部）、`since`（RFC3339，預設
-24 小時前）、`active`（`true`/`false`，預設 false）、`format`（`json`/`stix`，
-預設 JSON）、`limit`（1–1000，預設 500）。`/api/v1/feeds/edl.txt` 僅匯出作用
-中的 T3/T4 IP 且不接受查詢參數；若需一併包含 T2 行為者，請查詢
-`/api/v1/iocs?min_tier=T2&active=true`。
+`/api/v1/iocs` 查詢參數：`min_tier`（T0–T4，預設全部）、`host`（精確的正規化
+誘餌主機名）、`since`（RFC3339，預設 24 小時前）、`active`（`true`/`false`，預設
+false）、`format`（`json`/`stix`，預設 JSON）、`limit`（1–1000，預設 500）。
+`/api/v1/feeds/edl.txt` 僅匯出作用中的 T3/T4 IP 且不接受查詢參數；若需一併包含
+T2 行為者，請查詢 `/api/v1/iocs?min_tier=T2&active=true`。
 
 ```sh
 TOKEN=$(grep '^IOC_API_BEARER_TOKEN=' .env | cut -d= -f2-)
@@ -663,7 +664,7 @@ JSON 結構：
 
 ```json
 {"count": 1, "iocs": [
-  {"ip": "203.0.113.7", "tier": "T3", "previous_tier": "T2",
+  {"ip": "203.0.113.7", "host": "deception.example.com", "tier": "T3", "previous_tier": "T2",
    "first_seen": "2026-12-06T10:00:00Z", "last_seen": "2026-12-06T10:03:00Z",
    "active": true, "seed": "seed_02", "confidence": 75,
    "confidence_band": "high", "confidence_method": "heuristic_v1",
@@ -681,7 +682,7 @@ JSON 結構：
    "signal_counts": {"tooling": 12, "canary": 7, "cadence": 4},
    "last_escalation": {
      "from": "T1", "to": "T3", "at": "2026-12-06T10:02:57Z",
-     "request_id": "4cf6...", "uri": "/api/v2/debug/config",
+     "request_id": "4cf6...", "host": "deception.example.com", "uri": "/api/v2/debug/config",
      "method": "OPTIONS", "signals": ["canary", "trap_probe"],
      "score": 7, "independent": 2, "turns": 12
    }}
@@ -714,6 +715,7 @@ JSON 結構：
 
 ```json
 {"event": "miragegate.state_transition", "ip": "203.0.113.7",
+ "host": "deception.example.com",
  "tier": "T3", "previous_tier": "T2", "session_id": "...",
  "seed": "seed_02", "uri": "/api/v2/debug/tokens/validate",
  "signals": "canary,cadence,tooling,trap_probe", "score": 7,

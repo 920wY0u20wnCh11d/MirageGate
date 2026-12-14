@@ -759,6 +759,36 @@ class OperationalAlertsTests(unittest.TestCase):
                 "events": ["unknown_event"],
             })
 
+    def test_host_field_rendered_and_forwarded_in_generic_and_verbose(self) -> None:
+        ev = nr.Event.parse({**SAMPLE, "host": "Decoy.Example.COM"})
+        self.assertEqual(ev.host, "decoy.example.com")
+        self.assertIn(("Host", "decoy.example.com"), ev.facts())
+        self.assertIn("<code>decoy.example.com</code>", nr.render_telegram(ev))
+        self.assertIn("`decoy.example.com`", nr.render_markdown(ev))
+        self.assertIn("`decoy.example.com`", nr.render_discord_body(ev))
+
+        ch = nr.build_channel("soar", {"type": "generic", "url": self.sink.url("/soar")})
+        cfg = nr.RelayConfig(bind="127.0.0.1", port=0, path="/hook", channels=(ch,))
+        server = nr.build_server(cfg, verbose=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            raw = json.dumps({**SAMPLE, "host": "decoy.example.com"}).encode("utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                status, body = post(f"http://127.0.0.1:{port}/hook", raw)
+            self.assertEqual(status, 200, body)
+            self.assertIn("[verbose] received event=miragegate.state_transition", buf.getvalue())
+            self.assertIn("host=decoy.example.com", buf.getvalue())
+            self.assertIn("[verbose] delivered: soar=ok", buf.getvalue())
+            sent = json.loads(self.sink.requests[-1]["body"])
+            self.assertEqual(sent["host"], "decoy.example.com")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -353,7 +353,7 @@ T1+. Both surfaces must be updated together when the design changes.
  "turns":12,"probe_count":1,
  "signals":"canary,path_depth,cadence,tooling,trap_probe",
  "session_id":"...","actor_key":"...","seed":"seed_02",
- "ip":"203.0.113.7","uri":"/api/v2/debug/tokens/validate",
+ "ip":"203.0.113.7","host":"deception.example.com","uri":"/api/v2/debug/tokens/validate",
  "method":"GET","ua":"python-requests/2.31","args":"","rotation_hint":true,
  "own_tier":3,"ip_floor_used":false,
  "status":403,"ts":1796552891,"request_id":"..."}
@@ -371,7 +371,7 @@ webhooks or OCSF.
 ### SQLite tables
 
 - `iocs`: IP-keyed actor record, tier, previous tier, first/last seen,
-  active, seed, session, signals, URI, confidence, rotation hint, first tier,
+  active, seed, session, signals, host, URI, confidence, rotation hint, first tier,
   tier-since, cumulative signal counts, the last escalation trigger, evidence
   counters (`event_count`, `max_score`, `max_independent`, `own_tier`, latest
   request score/independence), and client-class attribution (`client_class`,
@@ -379,7 +379,7 @@ webhooks or OCSF.
   one IOC TTL (default 24 h, configurable via `MIRAGE_IOC_TTL_HOURS`) after
   last seen.
 - `ioc_events`: append-only per-request evidence (IP, request ID, timestamp,
-  tier transition, score, independent signals, turns, URI, method, UA, actor,
+  tier transition, score, independent signals, turns, host, URI, method, UA, actor,
   session and seed), retained for 30 days **and capped at 1 M rows** so scan
   floods cannot grow the database without limit.
 - `webhook_events`: per-IP/per-tier cooldown timestamps (7-day retention).
