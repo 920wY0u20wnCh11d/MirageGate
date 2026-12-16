@@ -402,16 +402,15 @@ def main() -> int:
             raise AssertionError("T0 login is not using the shared styled shell")
         checks.ok("T0 login form is display-only (no credential funnel)")
 
-        # Benign browser cachebuster traffic must not escalate (regression:
-        # ?_= jQuery cachebusters counted as strong trap probes everywhere).
-        # Drain the 10 s cadence window first: the intent is that ONE benign
-        # request does not escalate, not that a 9-request burst (cadence +
-        # path depth => T1) stays T0. Without this the check is a timing race.
-        time.sleep(10.5)
+        # Exercise a page-load burst inside the cadence window.
+        for i in range(8):
+            asset = edge_request(f"/assets/css/theme-{i}.css", BROWSER_UA)
+            if asset.status != 404 or b"maintenance" in asset.body:
+                raise AssertionError(f"stylesheet burst escalated at request {i + 1}: {asset.status}")
         fp = edge_request("/assets/app/main.js?_=1796552891", BROWSER_UA)
         if fp.status != 404 or fp.elapsed > 0.5 or b"maintenance" in fp.body:
             raise AssertionError(f"benign cachebuster escalated: {fp.status} {fp.elapsed:.3f}s {fp.body[:200]}")
-        checks.ok("benign browser cachebuster stays T0 (no false escalation)")
+        checks.ok("benign browser asset burst and cachebuster stay T0")
 
         sitemap = edge_request("/sitemap.xml", BROWSER_UA)
         if sitemap.status != 200:

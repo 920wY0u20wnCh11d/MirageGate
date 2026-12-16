@@ -84,6 +84,26 @@ s = detect("/assets/app/main.js", { ["_"] = "1796552891" })
 ok(not s.trap_probe, "jQuery cachebuster on benign path is NOT a trap probe")
 eq(s.independent, 1, "cachebuster benign path stays one weak signal")
 
+s = detect("/assets/app/main.js", { ["_"] = "1796552891" }, BROWSER, "GET", 0, 8)
+eq(s.list, "path_depth,cadence", "record both observations on a burst of assets")
+eq(s.score, 2, "preserve asset telemetry score")
+eq(s.independent, 2, "preserve asset telemetry count")
+ok(not s.strong, "ordinary asset burst cannot initiate T1")
+ok(not detect("/static/css/theme.CSS", {}, BROWSER, "HEAD", 0, 15).strong,
+  "HEAD on a nested stylesheet stays weak")
+ok(not detect("/images/thumbs/a.webp", {}, BROWSER, "GET", 0, 30).strong,
+  "asset protection does not depend on a cachebuster")
+ok(detect("/deep/path/route", {}, BROWSER, "GET", 0, 8).strong,
+  "ordinary dynamic routes retain cadence detection")
+ok(detect("/assets/app/main.js", {}, BROWSER, "POST", 0, 8).strong,
+  "write methods do not receive asset handling")
+ok(detect("/assets/app/main.js", {}, "python-requests/2.31", "GET", 0, 8).strong,
+  "additional tooling evidence still counts")
+ok(detect("/internal-staging/app/main.js", {}, BROWSER, "GET", 0, 8).strong,
+  "asset suffix never suppresses a canary")
+ok(detect("/assets/app/main.js", { verify = "1" }, BROWSER, "GET", 0, 8).strong,
+  "explicit probe on an asset remains strong")
+
 s = detect("/api/v2/debug/config", { ["_"] = "1" })
 ok(s.trap_probe, "cachebuster on a lure path is a trap probe")
 

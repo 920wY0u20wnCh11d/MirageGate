@@ -143,7 +143,11 @@ step per request — except the documented exploit/pivot jump to T4:
 
 - **T1**: `independent >= 2 AND score >= 2 AND strong`; `strong` means at
   least one of canary/cadence/trap_probe/exploit/pivot (prevents UA +
-  path-depth false positives).
+  path-depth false positives). On GET or HEAD for common script, stylesheet,
+  image and font extensions, a page load can produce both `path_depth` and
+  `cadence`. When these are the only two signals, they retain their scores
+  in telemetry but do not initiate T1. Other evidence and existing tier
+  floors still apply.
 - **T2**: prior tier T1+ `AND trap_probe AND independent >= 2 AND score >= 3`.
 - **T3**: prior tier T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`.
 - **T4**: with the default `t4_policy: exploit_only`,

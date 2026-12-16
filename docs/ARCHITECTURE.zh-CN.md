@@ -138,6 +138,10 @@ request
 
 - **T1**：`independent >= 2 AND score >= 2 AND strong`；`strong` 指至少包含
   canary/cadence/trap_probe/exploit/pivot 之一（防止 UA + 路径深度的误报）。
+  加载页面时，浏览器常在短时间内读取多层路径下的资源。对于常见的脚本、
+  样式表、图片和字体扩展名，若 GET 或 HEAD 请求只有 `path_depth` 和
+  `cadence` 两项信号，仍会记录分数，但不会因此升至 T1。其他证据和
+  既有的层级下限仍然生效。
 - **T2**：先前层级 T1+ `AND trap_probe AND independent >= 2 AND score >= 3`。
 - **T3**：先前层级 T2+ `AND independent >= 3 AND score >= 6 AND turns >= 10`。
 - **T4**：默认 `t4_policy: exploit_only` 下，

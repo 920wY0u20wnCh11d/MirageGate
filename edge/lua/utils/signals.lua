@@ -35,6 +35,18 @@ local function is_decoy(uri)
   return false
 end
 
+local ASSET_EXTENSIONS = {
+  js = true, mjs = true, css = true, png = true, jpg = true, jpeg = true,
+  gif = true, webp = true, avif = true, svg = true, ico = true,
+  woff = true, woff2 = true, ttf = true, otf = true,
+}
+
+local function is_asset_read(uri, method)
+  if method ~= "GET" and method ~= "HEAD" then return false end
+  local ext = uri:match("%.([%w]+)$")
+  return ext ~= nil and ASSET_EXTENSIONS[ext:lower()] == true
+end
+
 local function has_arg(args, names)
   if type(args) ~= "table" then
     return false
@@ -219,8 +231,12 @@ function _M.detect(opts)
   signals.trap_probe = signals.trap_probe == true
   signals.exploit_attempt = signals.exploit_attempt == true
   signals.pivot_attempt = signals.pivot_attempt == true
+  -- Browsers fetch nested assets in bursts during a single page load.
+  -- Keep the observed score and count, but require corroboration for T1.
+  local asset_burst = #list == 2 and signals.cadence and signals.path_depth
+      and is_asset_read(uri, method)
   signals.strong = (signals.canary == true)
-      or (signals.cadence == true)
+      or (signals.cadence == true and not asset_burst)
       or (signals.trap_probe == true)
       or (signals.exploit_attempt == true)
       or (signals.pivot_attempt == true)
