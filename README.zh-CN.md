@@ -178,6 +178,14 @@ make loadtest          # 持续并发压测
 
 ---
 
+## 项目署名
+
+**澳門網絡安全暨奪旗競賽協會**（Macau Cyber Security and Capture The Flag Association）
+
+[GitHub](https://github.com/mocsctf/) · [协会网站](https://mocscctf.com)
+
+---
+
 ## 授权
 
 Apache License 2.0，见 [LICENSE](LICENSE)。

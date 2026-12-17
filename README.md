@@ -178,6 +178,14 @@ Every guide above except `CHANGELOG.md` has Simplified and Traditional Chinese e
 
 ---
 
+## Project Attribution
+
+**Macau Cyber Security and Capture The Flag Association** (澳門網絡安全暨奪旗競賽協會)
+
+[GitHub](https://github.com/mocsctf/) · [Association website](https://mocscctf.com)
+
+---
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
