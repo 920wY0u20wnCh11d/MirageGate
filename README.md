@@ -4,14 +4,6 @@
 
 # MirageGate
 
-## Project Attribution
-
-**Macau Cyber Security and Capture The Flag Association** (澳門網絡安全暨奪旗競賽協會)
-
-[GitHub](https://github.com/mocsctf/) · [Association website](https://mocscctf.com)
-
----
-
 **Low-cost, self-maintaining deception perimeter for catching automated recon & AI agents early**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-2dd4bf.svg)](LICENSE)
@@ -21,6 +13,14 @@
 [![Live Report](https://img.shields.io/badge/live%20report-ARTeX%20%C3%97%20MirageGate-fb7185.svg)](https://920wy0u20wnch11d.github.io/MirageGate/)
 
 **English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
+
+## Project Attribution
+
+**Macau Cyber Security and Capture The Flag Association** (澳門網絡安全暨奪旗競賽協會)
+
+[GitHub](https://github.com/mocsctf/) · [Association website](https://mocsctf.com)
+
+---
 
 </div>
 

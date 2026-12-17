@@ -4,14 +4,6 @@
 
 # MirageGate
 
-## 项目署名
-
-**澳門網絡安全暨奪旗競賽協會**（Macau Cyber Security and Capture The Flag Association）
-
-[GitHub](https://github.com/mocsctf/) · [协会网站](https://mocscctf.com)
-
----
-
 **低成本、自维护的诱捕边界 —— 在侦察阶段及早发现自动化扫描与 AI 攻击代理**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-2dd4bf.svg)](LICENSE)
@@ -21,6 +13,14 @@
 [![Live Report](https://img.shields.io/badge/live%20report-ARTeX%20%C3%97%20MirageGate-fb7185.svg)](https://920wy0u20wnch11d.github.io/MirageGate/index.zh-CN.html)
 
 [English](README.md) | [繁體中文](README.zh-TW.md) | **简体中文**
+
+## 项目署名
+
+**澳門網絡安全暨奪旗競賽協會**（Macau Cyber Security and Capture The Flag Association）
+
+[GitHub](https://github.com/mocsctf/) · [协会网站](https://mocsctf.com)
+
+---
 
 </div>
 
