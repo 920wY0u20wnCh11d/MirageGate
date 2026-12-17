@@ -4,6 +4,14 @@
 
 # MirageGate
 
+## 專案署名
+
+**澳門網絡安全暨奪旗競賽協會**（Macau Cyber Security and Capture The Flag Association）
+
+[GitHub](https://github.com/mocsctf/) · [協會網站](https://mocscctf.com)
+
+---
+
 **低成本、自維護的誘捕邊界 —— 在偵察階段及早發現自動化掃描與 AI 攻擊代理**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-2dd4bf.svg)](LICENSE)
@@ -175,14 +183,6 @@ make loadtest          # 持續並行壓測
 - 基於 IP 的歸因可能合併 NAT 後方主機；啟用自動封鎖前請先校準閾值與信賴度。
 - 主機守衛屬於隱蔽機制而非認證：DNS、憑證透明日誌與回應差異仍可能暴露允許清單中的主機名。
 - MirageGate 是誘捕邊界而非內聯 WAF：僅在自身邊緣於 `T4` 斷線並匯出情資（或透過可選 `waf-sync` 同步至上游 WAF），不代理正式業務流量。
-
----
-
-## 專案署名
-
-**澳門網絡安全暨奪旗競賽協會**（Macau Cyber Security and Capture The Flag Association）
-
-[GitHub](https://github.com/mocsctf/) · [協會網站](https://mocscctf.com)
 
 ---
 
