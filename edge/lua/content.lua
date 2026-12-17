@@ -326,6 +326,14 @@ if tier >= 4 then
       '{"error":"blocked","reason":' .. jstr(BLOCK_REASONS[variant + 1]) .. '}', false)
     return
   end
+  -- Behind a reverse proxy a silent upstream close can turn into a 502.
+  -- Only an explicit numeric setting opts in. Never mask real upstream errors.
+  if cfg.t4_proxy_response == 403 then
+    ngx.header["Cache-Control"] = "private, no-store"
+    ngx.status = ngx.HTTP_FORBIDDEN
+    ngx.header.content_length = 0
+    return ngx.exit(ngx.HTTP_OK)
+  end
   return ngx.exit(444)
 end
 
