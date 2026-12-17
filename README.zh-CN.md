@@ -10,6 +10,7 @@
 [![Stack](https://img.shields.io/badge/stack-OpenResty%20%C2%B7%20Valkey%20%C2%B7%20Go%20%C2%B7%20Vector-3b82f6.svg)](docs/ARCHITECTURE.zh-CN.md)
 [![Live LLM](https://img.shields.io/badge/live%20LLM-none%20%28deterministic%29-0f172a.svg)](docs/DECISIONS.zh-CN.md)
 [![Footprint](https://img.shields.io/badge/footprint-~136%20MiB%20RSS-6366f1.svg)](docs/TESTING.zh-CN.md)
+[![Live Report](https://img.shields.io/badge/live%20report-ARTeX%20%C3%97%20MirageGate-fb7185.svg)](https://920wy0u20wnch11d.github.io/MirageGate/index.zh-CN.html)
 
 [English](README.md) | [繁體中文](README.zh-TW.md) | **简体中文**
 
@@ -32,6 +33,25 @@
 ### 3. 高置信度威胁情报与自动化联防
 - **在侦察阶段识别 AI 攻击**：通过多信号诱饵链评分、单调递增行为者层级、基于证据的置信度分级与客户端行为归因（`agent_like` 与 `scanner_like`），把真实威胁与互联网背景噪声区分开来。
 - **无人值守告警与封禁**：经由 Bearer Pull API、EDL、STIX 2.1、OCSF（`Vector` → SIEM）、HMAC 签名多渠道 IM/SOC 告警（`notify-relay`）、仅在变更时触发的下游 WAF/防火墙同步（`waf-sync` → Cloudflare、CrowdSec、`nftables`、Nginx）与主机健康看门狗（`health_watch`）完成闭环。
+
+---
+
+## 实战案例报告：捕获并拖垮 AI 渗透代理
+
+对一次真实自主渗透测试智能体（**ARTeX 任务 #17**）探测 MirageGate 诱饵的 95 条边缘事件交互式复盘 —— **[查看在线交互式报告 ↗](https://920wy0u20wnch11d.github.io/MirageGate/index.zh-CN.html)**（[English Report ↗](https://920wy0u20wnch11d.github.io/MirageGate/)）。
+
+<p align="center">
+  <a href="https://920wy0u20wnch11d.github.io/MirageGate/index.zh-CN.html">
+    <img src="docs/assets/report-overview-zh.png" alt="MirageGate × ARTeX 捕获复盘报告预览" width="820" />
+  </a>
+</p>
+
+| 指标 | 实测结果 |
+| :--- | :--- |
+| **首次分层速度（`T1`）** | 第 1 条观测请求即触发 |
+| **捕获升级速度（`T1 → T4`）** | 首次调试 `GET` 后仅 **6 秒** —— 第 **1 次写请求**（`POST`，8 分 / 5 个独立信号）直接跃升 `T4` |
+| **捕获后遏制率** | **75 / 81 次请求静默丢弃（92.6%）** —— 零拦截页、减少约 1.3 MB 响应流量 |
+| **消耗与放弃时长** | 诱饵停留 **29 分 27 秒**，智能体误判“Cloudflare 502 上游宕机”并停滞 **4 小时 00 分 59 秒**，**0 项有效发现** |
 
 ---
 

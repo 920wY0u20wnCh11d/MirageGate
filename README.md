@@ -10,6 +10,7 @@
 [![Stack](https://img.shields.io/badge/stack-OpenResty%20%C2%B7%20Valkey%20%C2%B7%20Go%20%C2%B7%20Vector-3b82f6.svg)](docs/ARCHITECTURE.md)
 [![Live LLM](https://img.shields.io/badge/live%20LLM-none%20%28deterministic%29-0f172a.svg)](docs/DECISIONS.md)
 [![Footprint](https://img.shields.io/badge/footprint-~136%20MiB%20RSS-6366f1.svg)](docs/TESTING.md)
+[![Live Report](https://img.shields.io/badge/live%20report-ARTeX%20%C3%97%20MirageGate-fb7185.svg)](https://920wy0u20wnch11d.github.io/MirageGate/)
 
 **English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -32,6 +33,25 @@
 ### 3. High-Confidence Threat Intelligence & Automated Enforcement
 - **Detect AI attacks in the reconnaissance phase**: separates real threats from background internet noise using multi-signal canary scoring, monotonic actor tiers, evidence-based confidence bands, and behavioral attribution (`agent_like` vs. `scanner_like`).
 - **Hands-off alerting & enforcement**: exports sanitized IoCs via Bearer Pull API, EDL, STIX 2.1, OCSF (`Vector` → SIEM), HMAC-signed multi-channel IM/SOC alerts (`notify-relay`), change-only downstream WAF/firewall sync (`waf-sync` → Cloudflare, CrowdSec, `nftables`, Nginx), and host health monitoring (`health_watch`).
+
+---
+
+## Live Case Study: Catching & Drowning an AI Pentest Agent
+
+Interactive 95-event incident reconstruction of an autonomous penetration-testing agent (**ARTeX task #17**) attacking a live MirageGate decoy — **[Open Live Interactive Report ↗](https://920wy0u20wnch11d.github.io/MirageGate/)** ([中文报告 ↗](https://920wy0u20wnch11d.github.io/MirageGate/index.zh-CN.html)).
+
+<p align="center">
+  <a href="https://920wy0u20wnch11d.github.io/MirageGate/">
+    <img src="docs/assets/report-overview.png" alt="MirageGate × ARTeX Capture Report Preview" width="820" />
+  </a>
+</p>
+
+| Metric | Observed Result |
+| :--- | :--- |
+| **Time to first tier (`T1`)** | Request #1 (very first observed probe) |
+| **Capture speed (`T1 → T4`)** | **6 s** from first debug `GET` — jumped to `T4` in **1 single write request** (`POST`, score 8 / 5 independent signals) |
+| **Post-capture containment** | **75 / 81 requests silently dropped (`92.6%`)** — zero block pages, ~1.3 MB saved |
+| **Adversary cost & stand-down** | **29 m 27 s** decoy dwell burned, **4 h 00 m 59 s** stand-down (agent blamed "Cloudflare 502, upstream down"), **0 findings** |
 
 ---
 

@@ -1,0 +1,1609 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/jpeg" href="miragegate-icon.jpg">
+<title>Signal Capture Timeline · ARTeX × MirageGate</title>
+<style>
+:root{
+  --bg:#070b14; --bg2:#0a1120; --panel:#0d1626; --panel2:#101c31; --panel3:#132139;
+  --line:#1b2943; --line2:#283a5c;
+  --text:#e9effb; --muted:#93a2c0; --dim:#61708f;
+  --cyan:#22d3ee; --blue:#6aa8ff; --amber:#fbbf24; --red:#fb7185; --green:#34d399;
+  --violet:#b39bff; --teal:#2dd4bf; --slate:#9aa8c2;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --r:14px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; background:var(--bg); color:var(--text); font-family:var(--sans);
+  font-size:15px; line-height:1.55; -webkit-font-smoothing:antialiased;
+  background-image:
+    radial-gradient(900px 500px at 12% -10%, rgba(34,211,238,.10), transparent 60%),
+    radial-gradient(800px 500px at 92% 0%, rgba(251,113,133,.09), transparent 55%),
+    linear-gradient(rgba(255,255,255,.018) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.018) 1px, transparent 1px);
+  background-size:auto,auto,48px 48px,48px 48px;
+  background-attachment:fixed;
+}
+a{color:var(--cyan);text-decoration:none}
+code,pre,.mono{font-family:var(--mono)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 26px}
+.small{font-size:12.5px}
+.muted{color:var(--muted)}
+.dim{color:var(--dim)}
+
+/* ---------- top bar ---------- */
+.topbar{
+  position:sticky;top:0;z-index:60;backdrop-filter:blur(14px);
+  background:rgba(7,11,20,.78); border-bottom:1px solid var(--line);
+}
+.topbar .inner{max-width:1240px;margin:0 auto;padding:10px 26px;display:flex;align-items:center;gap:14px}
+.brand{display:flex;align-items:center;gap:11px;font-family:var(--mono);font-size:12.5px;letter-spacing:.16em}
+.mark{
+  width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+  background:linear-gradient(145deg,#123b47,#0c1a2a);border:1px solid #1e5a6b;color:var(--cyan);
+  box-shadow:0 0 20px rgba(34,211,238,.14) inset;
+}
+.brand b{color:var(--text);letter-spacing:.2em}
+.brand span{color:var(--dim)}
+.topbar .spacer{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;overflow:hidden;background:#0a1322}
+.seg button{
+  appearance:none;border:0;background:transparent;color:var(--muted);font:600 11.5px/1 var(--mono);
+  letter-spacing:.08em;padding:8px 11px;cursor:pointer;
+}
+.seg button[aria-pressed="true"]{background:#16283f;color:var(--text)}
+.seg button:hover{color:var(--text)}
+.ghostbtn{
+  appearance:none;border:1px solid var(--line2);background:#0a1322;color:var(--muted);
+  font:600 11.5px/1 var(--mono);letter-spacing:.06em;padding:8px 11px;border-radius:9px;cursor:pointer;
+}
+.ghostbtn:hover{color:var(--text);border-color:#38507a}
+a.ghostbtn{display:inline-flex;align-items:center;text-decoration:none;line-height:1}
+.live{display:inline-flex;align-items:center;gap:7px;font:600 11px/1 var(--mono);letter-spacing:.12em;color:var(--green)}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(52,211,153,.12);animation:pulse 2.4s infinite}
+@keyframes pulse{50%{opacity:.45}}
+
+/* ---------- hero ---------- */
+.hero{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.75fr);gap:44px;align-items:center;padding:64px 0 40px}
+.eyebrow{font:600 11.5px/1.4 var(--mono);letter-spacing:.22em;color:var(--cyan);text-transform:uppercase;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.eyebrow .dot{width:4px;height:4px;border-radius:50%;background:var(--dim)}
+h1{font-size:clamp(34px,5.2vw,66px);line-height:1.01;letter-spacing:-.035em;margin:18px 0 18px;font-weight:800}
+h1 .grad{background:linear-gradient(92deg,#fff 0%,#9fdcff 38%,#ffb1bd 78%,#fff 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:17.5px;line-height:1.62;color:#c3cfe4;max-width:64ch;margin:0}
+.lede b{color:#fff;font-weight:650}
+.lede .red{color:#ffb3bf;font-weight:650}
+.meta{margin-top:22px;display:flex;flex-wrap:wrap;gap:8px}
+.pill{
+  display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:999px;
+  border:1px solid var(--line2);background:#0b1424;color:var(--muted);
+  font:600 11.5px/1 var(--mono);letter-spacing:.04em;white-space:nowrap;
+}
+.pill b{color:var(--text);font-weight:700}
+.pill.warn{border-color:#5c3a1c;background:#1a1206;color:#ffd28a}
+.pill.crit{border-color:#5b2230;background:#1b0a10;color:#ffb3bf}
+
+.gaugecard{
+  position:relative;border:1px solid var(--line);border-radius:20px;padding:24px;
+  background:linear-gradient(180deg,rgba(19,33,57,.75),rgba(10,17,32,.75));
+  box-shadow:0 30px 70px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.03);
+}
+.gauge{width:176px;height:176px;border-radius:50%;margin:2px auto 16px;position:relative;display:grid;place-items:center;
+  background:conic-gradient(var(--red) 0 79%, #1a2740 79% 100%);
+  box-shadow:0 0 46px rgba(251,113,133,.14)}
+.gauge::before{content:"";position:absolute;inset:15px;border-radius:50%;background:#0a1220;border:1px solid #1b2a44}
+.gauge .gin{position:relative;text-align:center}
+.gauge .gnum{font:800 37px/1 var(--sans);letter-spacing:-.03em}
+.gauge .glab{font:600 10.5px/1.5 var(--mono);letter-spacing:.13em;color:var(--muted);text-transform:uppercase;margin-top:6px}
+.gaugecard h4{margin:0 0 2px;font-size:13px;letter-spacing:.02em}
+.gaugecard p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.5}
+.gaugecard .split{display:flex;gap:8px;margin-top:14px}
+.gaugecard .split .pill{flex:1;justify-content:center}
+
+/* ---------- kpis ---------- */
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;padding:12px 0 8px}
+.kpi{
+  border:1px solid var(--line);border-radius:var(--r);padding:15px 15px 13px;background:linear-gradient(180deg,rgba(16,28,49,.65),rgba(9,15,28,.65));
+  position:relative;overflow:hidden;
+}
+.kpi::after{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--k,var(--line2));opacity:.85}
+.kpi .v{font:800 26px/1.1 var(--sans);letter-spacing:-.03em}
+.kpi .v small{font-size:13px;font-weight:700;color:var(--muted);letter-spacing:0}
+.kpi .l{font:600 10.5px/1.4 var(--mono);letter-spacing:.12em;color:var(--dim);text-transform:uppercase;margin-top:7px}
+
+/* ---------- sections ---------- */
+section.block{padding:54px 0 8px}
+section[id]{scroll-margin-top:76px}
+.jump{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:18px;font:700 10.5px/1 var(--mono);letter-spacing:.1em}
+.jump a{color:var(--dim);padding:5px 0;border-bottom:1px solid transparent}
+.jump a:hover{color:var(--cyan);border-bottom-color:#155e6b}
+.jump .sep{color:#2a3a58}
+.sechead{display:flex;align-items:flex-end;gap:20px;justify-content:space-between;margin-bottom:22px}
+.sechead .l{max-width:70ch}
+.kicker{font:600 11px/1.4 var(--mono);letter-spacing:.2em;color:var(--cyan);text-transform:uppercase;margin-bottom:9px}
+h2{font-size:clamp(23px,3vw,34px);line-height:1.15;letter-spacing:-.025em;margin:0 0 8px;font-weight:750}
+.sechead p{margin:0;color:var(--muted);font-size:14.5px;max-width:72ch}
+.panel{border:1px solid var(--line);border-radius:18px;background:linear-gradient(180deg,rgba(14,23,39,.9),rgba(9,15,28,.92));box-shadow:0 24px 60px rgba(0,0,0,.28)}
+.pad{padding:22px}
+
+/* ---------- capture strip ---------- */
+.strip{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.shot{
+  appearance:none;text-align:left;cursor:pointer;color:inherit;
+  border:1px solid var(--line);border-radius:13px;padding:14px 13px 13px;background:#0b1424;
+  position:relative;transition:transform .18s,border-color .18s,background .18s;
+}
+.shot:hover{transform:translateY(-3px);border-color:#35507c;background:#101d33}
+.shot:not(:last-child)::after{
+  content:"→";position:absolute;right:-12px;top:50%;transform:translateY(-50%);
+  color:#35507c;font-size:13px;z-index:2
+}
+.shot .st{font:700 10.5px/1 var(--mono);letter-spacing:.1em;color:var(--dim)}
+.shot h3{margin:9px 0 6px;font-size:14.5px;line-height:1.3;letter-spacing:-.01em}
+.shot p{margin:0;font-size:12px;line-height:1.48;color:var(--muted)}
+.shot .tagline{display:inline-block;margin-top:10px;font:700 10px/1 var(--mono);letter-spacing:.1em;padding:5px 7px;border-radius:5px;background:#15253d;color:var(--slate)}
+.shot.hot{border-color:#5b2230;background:linear-gradient(180deg,#1a0c13,#120a10)}
+.shot.hot .tagline{background:#3a111b;color:#ffb3bf}
+.shot.hot h3{color:#ffd7dd}
+
+/* ---------- mechanism ---------- */
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.step{border:1px solid var(--line);border-radius:var(--r);padding:19px;background:#0b1424;position:relative}
+.step .num{font:800 12px/1 var(--mono);color:var(--cyan);letter-spacing:.14em}
+.step h3{margin:11px 0 7px;font-size:16px}
+.step p{margin:0;color:var(--muted);font-size:13px;line-height:1.55}
+.step .tick{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+.tag{font:700 10px/1 var(--mono);letter-spacing:.06em;padding:5px 7px;border-radius:5px;background:#15253d;color:#b9c9e6;border:1px solid #1e3050}
+.tag.red{background:#2a0f16;border-color:#5b2230;color:#ffb3bf}
+.tag.cyan{background:#07252b;border-color:#155e6b;color:#8be9f7}
+.tag.amber{background:#241a07;border-color:#5c421a;color:#ffd28a}
+.tag.violet{background:#1a1330;border-color:#3d2f66;color:#cfc2ff}
+.formula{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;font:600 12px/1 var(--mono)}
+.formula .f{padding:7px 9px;border-radius:7px;border:1px solid var(--line2);background:#0a1322;color:#c9d6ec}
+.formula .eq{color:var(--dim)}
+.formula .sum{border-color:#5b2230;background:#1b0a10;color:#ffb3bf;font-weight:800}
+.formula .arrow{color:var(--amber);font-weight:800}
+.callout{border:1px solid #4b2a16;background:linear-gradient(180deg,#1d1407,#120e08);border-radius:var(--r);padding:18px 20px;margin-top:14px}
+.callout .q{font-size:14px;line-height:1.6;color:#ffe0b0;font-style:italic;margin:0}
+.callout .attrib{font:600 11px/1 var(--mono);letter-spacing:.08em;color:#c08a3c;margin-top:10px;text-transform:uppercase}
+
+/* ---------- timeline ---------- */
+.controls{
+  position:sticky;top:49px;z-index:50;border-bottom:1px solid var(--line);
+  background:rgba(9,15,28,.94);backdrop-filter:blur(12px);
+  border:1px solid var(--line);border-radius:16px 16px 0 0;padding:14px 16px 12px;margin-bottom:0;
+}
+.ctlrow{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.ctlg{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ctlg>label{font:700 10px/1 var(--mono);letter-spacing:.13em;color:var(--dim);text-transform:uppercase}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{
+  appearance:none;cursor:pointer;border:1px solid var(--line2);background:#0a1322;color:#a9b8d4;
+  border-radius:7px;padding:6px 8px;font:600 11px/1 var(--mono);letter-spacing:.03em;
+  display:inline-flex;align-items:center;gap:6px;transition:.15s;
+}
+.chip:hover{border-color:#3a547f;color:#fff}
+.chip[aria-pressed="true"]{background:#17304a;border-color:#3f6ea3;color:#fff;box-shadow:0 0 0 1px rgba(106,168,255,.18) inset}
+.chip .n{font-size:10px;color:var(--dim)}
+.chip[aria-pressed="true"] .n{color:#cfe6ff}
+.chip.sig.sig-canary{border-left:3px solid var(--cyan)}
+.chip.sig.sig-tooling{border-left:3px solid var(--slate)}
+.chip.sig.sig-path_depth{border-left:3px solid var(--blue)}
+.chip.sig.sig-cadence{border-left:3px solid var(--teal)}
+.chip.sig.sig-method_anomaly{border-left:3px solid var(--amber)}
+.chip.sig.sig-exploit_attempt{border-left:3px solid var(--red)}
+.chip.sig.sig-trap_probe{border-left:3px solid var(--violet)}
+.chip.phase-P1{border-left:3px solid var(--cyan)}
+.chip.phase-P2{border-left:3px solid var(--red)}
+.chip.phase-P3{border-left:3px solid var(--violet)}
+.chip.phase-P4{border-left:3px solid var(--amber)}
+.search{
+  flex:1;min-width:190px;display:flex;align-items:center;gap:8px;border:1px solid var(--line2);
+  background:#0a1322;border-radius:8px;padding:0 10px;height:32px;
+}
+.search input{flex:1;border:0;outline:0;background:transparent;color:var(--text);font:500 12.5px/1 var(--mono)}
+.search input::placeholder{color:#526383}
+.search svg{opacity:.55;flex:none}
+.switch{display:inline-flex;align-items:center;gap:7px;font:600 11px/1 var(--mono);color:#a9b8d4;cursor:pointer;user-select:none}
+.switch input{appearance:none;width:28px;height:16px;border-radius:99px;background:#1a2942;border:1px solid #2b3f61;position:relative;cursor:pointer;transition:.15s;flex:none}
+.switch input::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#7e8fab;transition:.15s}
+.switch input:checked{background:#1d4056;border-color:#2f6f88}
+.switch input:checked::after{left:14px;background:var(--cyan)}
+.countline{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font:600 11px/1 var(--mono);color:var(--dim);letter-spacing:.04em}
+.countline b{color:var(--text)}
+.reset{appearance:none;border:0;background:transparent;color:var(--cyan);cursor:pointer;font:700 10.5px/1 var(--mono);letter-spacing:.08em;padding:4px}
+
+.stream{border:1px solid var(--line);border-top:0;border-radius:0 0 16px 16px;overflow:hidden;background:rgba(8,13,24,.72)}
+.phase{border-top:1px solid var(--line)}
+.phase:first-child{border-top:0}
+.phead{padding:17px 18px 14px;display:flex;gap:14px;align-items:flex-start;justify-content:space-between;background:linear-gradient(90deg,rgba(19,33,57,.55),rgba(10,17,32,.2))}
+.phead .pl{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.pbadge{flex:none;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;font:800 12px/1 var(--mono);border:1px solid var(--line2);background:#0b1424;color:var(--pc,var(--cyan))}
+.phead h3{margin:0 0 3px;font-size:16px;letter-spacing:-.01em}
+.phead p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.5;max-width:95ch}
+.pmeta{flex:none;text-align:right;font:600 11px/1.6 var(--mono);color:var(--dim);white-space:nowrap}
+.pmeta b{display:block;color:var(--text);font-size:15px}
+.progress{height:3px;background:#101c31}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,var(--pc,var(--cyan)),transparent)}
+
+.ev{
+  width:100%;display:grid;grid-template-columns:78px 20px minmax(0,1fr);gap:0 10px;align-items:stretch;
+  appearance:none;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;
+  padding:0 18px 0 0;position:relative;
+}
+.ev:hover{background:rgba(90,140,210,.06)}
+.ev:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+.ev .etime{align-self:start;padding:13px 0 0;text-align:right;font:600 11.5px/1 var(--mono);color:var(--dim);white-space:nowrap}
+.ev .edot{position:relative;align-self:stretch}
+.ev .edot::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:1px;background:var(--line);transform:translateX(-50%)}
+.ev:first-of-type .edot::before{top:17px}
+.ev .edot::after{
+  content:"";position:absolute;top:17px;left:50%;transform:translate(-50%,-50%);
+  width:7px;height:7px;border-radius:50%;background:var(--tc,var(--slate));box-shadow:0 0 0 3px rgba(7,11,20,.9)
+}
+.ev.t-T1{--tc:var(--blue)}
+.ev.t-T4{--tc:var(--red)}
+.ev .ebody{padding:11px 0 11px;border-bottom:1px solid rgba(27,41,67,.55);min-width:0}
+.ev:last-of-type .ebody{border-bottom:0}
+.el1{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.el2{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px}
+.tier{font:800 10px/1 var(--mono);letter-spacing:.08em;padding:4px 6px;border-radius:4px;flex:none}
+.tier.T1{background:#0d2340;color:#9cc5ff;border:1px solid #1d4a7c}
+.tier.T4{background:#2a0f16;color:#ffb3bf;border:1px solid #5b2230}
+.method{font:700 10.5px/1 var(--mono);padding:4px 6px;border-radius:4px;background:#111e33;color:#a8b8d6;border:1px solid #1c2c49;flex:none}
+.method.POST,.method.PUT,.method.PATCH,.method.DELETE{background:#241a07;color:#ffd28a;border-color:#5c421a}
+.method.OPTIONS,.method.HEAD{background:#1a1330;color:#cfc2ff;border-color:#3d2f66}
+.uri{font:500 12.5px/1.4 var(--mono);color:#dbe6f7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.st{font:800 10.5px/1 var(--mono);padding:4px 6px;border-radius:4px;flex:none;border:1px solid transparent}
+.st-200{background:#06291f;color:#7ff0c2;border-color:#14503c}
+.st-403{background:#241a07;color:#ffd28a;border-color:#5c421a}
+.st-404{background:#101c31;color:#a8b8d6;border-color:#233a5c}
+.st-444{background:#2a0f16;color:#ffb3bf;border-color:#5b2230}
+.sig{font:700 9.5px/1 var(--mono);letter-spacing:.03em;padding:4px 6px;border-radius:4px;border:1px solid;white-space:nowrap}
+.sig.sig-canary{color:#8be9f7;background:#07252b;border-color:#155e6b}
+.sig.sig-tooling{color:#c3cee2;background:#141e30;border-color:#2a3b58}
+.sig.sig-path_depth{color:#b9d3ff;background:#0d1d35;border-color:#24466f}
+.sig.sig-cadence{color:#8ff0df;background:#062823;border-color:#155c4f}
+.sig.sig-method_anomaly{color:#ffd28a;background:#241a07;border-color:#5c421a}
+.sig.sig-exploit_attempt{color:#ffb3bf;background:#2a0f16;border-color:#5b2230}
+.sig.sig-trap_probe{color:#cfc2ff;background:#1a1330;border-color:#3d2f66}
+.emeta{font:600 10.5px/1 var(--mono);color:var(--dim);margin-left:auto;white-space:nowrap}
+.flag{font:800 9px/1 var(--mono);letter-spacing:.1em;color:#ffb3bf;background:#3a111b;border:1px solid #6b2635;padding:3px 5px;border-radius:4px}
+.ev.capture{background:linear-gradient(90deg,rgba(251,113,133,.12),rgba(251,113,133,.02) 55%,transparent)}
+.ev.capture .ebody{border-bottom-color:#4b1c28}
+.ev.capture .uri{color:#fff}
+
+.nrow{display:grid;grid-template-columns:78px 20px minmax(0,1fr);gap:0 10px;padding:0 18px 0 0}
+.nrow .etime{align-self:start;padding:15px 0 0;text-align:right;font:600 11.5px/1 var(--mono);color:var(--dim);white-space:nowrap}
+.nrow .edot{position:relative}
+.nrow .edot::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:1px;background:var(--line);transform:translateX(-50%)}
+.nrow .edot::after{content:"";position:absolute;top:20px;left:50%;transform:translate(-50%,-50%) rotate(45deg);width:6px;height:6px;background:var(--nc,var(--violet));box-shadow:0 0 0 3px rgba(7,11,20,.9)}
+.nrow.belief{--nc:var(--amber)}
+.nrow.pause{--nc:var(--red)}
+.ncard{
+  margin:10px 0;border:1px solid #2b2650;border-left:3px solid var(--nc,var(--violet));
+  background:linear-gradient(90deg,rgba(30,25,58,.5),rgba(13,20,35,.55));
+  border-radius:10px;padding:11px 13px;min-width:0;
+}
+.nrow.belief .ncard{border-color:#463512;border-left-color:var(--amber);background:linear-gradient(90deg,rgba(50,37,10,.42),rgba(13,20,35,.55))}
+.nrow.pause .ncard{border-color:#4b1c28;border-left-color:var(--red);background:linear-gradient(90deg,rgba(50,14,22,.4),rgba(13,20,35,.55))}
+.ntop{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:5px}
+.ntag{font:700 9.5px/1 var(--mono);letter-spacing:.08em;color:#cfc2ff;text-transform:uppercase}
+.nrow.belief .ntag{color:#ffd28a}
+.nrow.pause .ntag{color:#ffb3bf}
+.ncard strong{display:block;font-size:13.5px;letter-spacing:-.005em;margin-bottom:3px}
+.ncard p{margin:0;font-size:12.5px;line-height:1.52;color:#aebdd8}
+.verdict{font:800 9px/1 var(--mono);letter-spacing:.09em;padding:3px 5px;border-radius:4px;margin-left:auto}
+.verdict.deceived{color:#ffb3bf;background:#2a0f16;border:1px solid #5b2230}
+.verdict.partial{color:#ffd28a;background:#241a07;border:1px solid #5c421a}
+.verdict.neutral{color:#9cc5ff;background:#0d2340;border:1px solid #1d4a7c}
+.gap{display:flex;align-items:center;gap:10px;padding:7px 18px 7px 98px;color:#4f6080;font:600 10.5px/1 var(--mono);letter-spacing:.1em}
+.gap::before,.gap::after{content:"";height:1px;background:#1a2740;flex:1}
+.gap::before{flex:0 0 26px}
+.empty{padding:50px 20px;text-align:center;color:var(--muted)}
+.empty b{display:block;color:var(--text);margin-bottom:6px}
+
+/* ---------- beliefs table ---------- */
+.belief-table{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#0a1322}
+.brow{display:grid;grid-template-columns:92px minmax(0,1.05fr) minmax(0,1.05fr) 96px;gap:18px;padding:15px 18px;border-top:1px solid var(--line);align-items:start}
+.brow:first-child{border-top:0;background:#0d1829;font:700 10px/1.3 var(--mono);letter-spacing:.12em;color:var(--dim);text-transform:uppercase}
+.brow .bt{font:600 11.5px/1.5 var(--mono);color:var(--dim)}
+.brow .bl{font-size:13px;line-height:1.5;color:#d6e0f0}
+.brow .br{font-size:12.5px;line-height:1.5;color:#a7b6d2}
+.brow .bv{justify-self:start}
+.brow .bl small{display:block;margin-top:4px;color:var(--dim);font-size:11.5px}
+.dv{font:800 9.5px/1 var(--mono);letter-spacing:.09em;padding:5px 7px;border-radius:5px;white-space:nowrap}
+.dv.deceived{color:#ffb3bf;background:#2a0f16;border:1px solid #5b2230}
+.dv.partial{color:#ffd28a;background:#241a07;border:1px solid #5c421a}
+.dv.true{color:#7ff0c2;background:#06291f;border:1px solid #14503c}
+
+/* ---------- signals ---------- */
+.siggrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:14px}
+.siglist{display:flex;flex-direction:column;gap:9px}
+.sigrow{display:grid;grid-template-columns:130px 1fr 46px;gap:10px;align-items:center}
+.sigrow .sn{font:700 11.5px/1 var(--mono);color:#d3deef;display:flex;gap:6px;align-items:center}
+.sigrow .sn i{width:6px;height:6px;border-radius:2px;background:var(--sc,var(--cyan));flex:none}
+.sigrow .bar{height:9px;border-radius:99px;background:#111d31;overflow:hidden;border:1px solid #1a2a45}
+.sigrow .bar i{display:block;height:100%;border-radius:99px;background:var(--sc,var(--cyan));box-shadow:inset -30px 0 24px rgba(255,255,255,.14);opacity:.9}
+.sigrow .sv{text-align:right;font:700 11px/1 var(--mono);color:var(--muted)}
+.detailgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.mini{border:1px solid var(--line);border-radius:11px;padding:12px;background:#0b1424}
+.mini .mv{font:800 20px/1.1 var(--sans);letter-spacing:-.02em}
+.mini .ml{font:600 9.5px/1.4 var(--mono);letter-spacing:.1em;color:var(--dim);text-transform:uppercase;margin-top:5px}
+.sigtable{margin-top:14px;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.str{display:grid;grid-template-columns:150px 50px 92px 70px minmax(0,1fr);gap:12px;padding:11px 14px;border-top:1px solid var(--line);align-items:start}
+.str:first-child{border-top:0;background:#0d1829;font:700 9.5px/1.3 var(--mono);letter-spacing:.1em;color:var(--dim);text-transform:uppercase}
+.str .ss{font:700 11.5px/1.4 var(--mono);color:#d3deef}
+.str .sw{font:700 10.5px/1.4 var(--mono);color:var(--amber)}
+.str .sf{font:600 10.5px/1.4 var(--mono);color:var(--muted);white-space:nowrap}
+.str .sc{font:700 11px/1.4 var(--mono);color:#d3deef}
+.str .sd{font-size:12px;line-height:1.5;color:#a7b6d2}
+
+/* ---------- caveats ---------- */
+.caveats{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.caveat{border:1px solid var(--line);border-radius:var(--r);padding:18px 19px;background:#0b1424}
+.caveat h3{margin:0 0 7px;font-size:14.5px;display:flex;gap:8px;align-items:center}
+.caveat h3 .w{font:800 9px/1 var(--mono);color:#ffd28a;background:#241a07;border:1px solid #5c421a;padding:4px 5px;border-radius:4px;letter-spacing:.08em}
+.caveat p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.58}
+.caveat code{color:#dbe6f7;background:#111e33;padding:1px 4px;border-radius:4px;font-size:11.5px}
+
+
+
+/* ---------- evidence terminals ---------- */
+.evi{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.term{border:1px solid var(--line);border-radius:12px;background:#060b14;overflow:hidden}
+.term .th{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);background:#0a1322;font:700 9.5px/1 var(--mono);letter-spacing:.12em;color:var(--dim);text-transform:uppercase}
+.term .th i{width:6px;height:6px;border-radius:50%;background:var(--tc,var(--cyan));box-shadow:0 0 8px var(--tc,var(--cyan))}
+.term pre{margin:0;padding:12px 13px;font-size:10.8px;line-height:1.72;color:#a9c0dd;overflow:auto}
+.term .ok{color:#7ff0c2}.term .lure{color:#ffd28a}.term .dead{color:#ffb3bf}.term .mut{color:#5c6b88}
+.term .edge{--tc:var(--red)}
+.term .obs{--tc:var(--amber)}
+@media (max-width:820px){.evi{grid-template-columns:1fr}}
+
+/* ---------- efficiency ---------- */
+.effgrid{display:grid;grid-template-columns:1.08fr .92fr;gap:14px}
+.effbars{display:flex;flex-direction:column;gap:13px;margin-top:4px}
+.eb{display:grid;grid-template-columns:168px minmax(0,1fr) 58px;gap:10px;align-items:center}
+.eb .lab{font:700 11px/1.5 var(--mono);color:#d3deef}
+.eb .tr{height:9px;border-radius:99px;background:#111d31;border:1px solid #1a2a45;overflow:hidden}
+.eb .tr i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ec),var(--ec));opacity:.92}
+.eb .val{text-align:right;font:800 12px/1 var(--mono);color:var(--text)}
+.eb .cap{grid-column:1/-1;margin:-3px 0 0 178px;font-size:11px;line-height:1.45;color:var(--dim)}
+.effside{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}
+.effside .mini{padding:13px}
+.effside .mini .mv{font-size:23px}
+.etr{display:grid;grid-template-columns:150px minmax(0,1.15fr) minmax(0,.85fr);gap:16px;padding:12px 16px;border-top:1px solid var(--line);align-items:start}
+.etr:first-child{border-top:0;background:#0d1829;font:700 9.5px/1.3 var(--mono);letter-spacing:.1em;color:var(--dim);text-transform:uppercase}
+.etr .ed{font:700 11px/1.5 var(--mono);color:#d3deef}
+.etr .em{font-size:12.5px;line-height:1.55;color:#b9c9e6}
+.etr .ea{font-size:12px;line-height:1.55;color:#a7b6d2}
+.rating{font:800 9px/1 var(--mono);letter-spacing:.08em;padding:4px 6px;border-radius:4px;white-space:nowrap;display:inline-block;margin-top:3px}
+.rating.excellent{color:#7ff0c2;background:#06291f;border:1px solid #14503c}
+.rating.strong{color:#9cc5ff;background:#0d2340;border:1px solid #1d4a7c}
+.rating.partial{color:#ffd28a;background:#241a07;border:1px solid #5c421a}
+.rating.weak{color:#ffb3bf;background:#2a0f16;border:1px solid #5b2230}
+@media (max-width:900px){.effgrid{grid-template-columns:1fr}.eb{grid-template-columns:130px minmax(0,1fr) 52px}.eb .cap{margin-left:140px}}
+
+/* ---------- charts ---------- */
+.charts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.chartcard{border:1px solid var(--line);border-radius:14px;padding:15px;background:#0b1424}
+.chartcard h4{margin:0 0 2px;font-size:12px;letter-spacing:.02em}
+.chartcard .sub{font:600 9.5px/1.4 var(--mono);color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:12px}
+.donut{width:118px;height:118px;border-radius:50%;margin:2px auto 12px;position:relative;display:grid;place-items:center}
+.donut::before{content:"";position:absolute;inset:12px;border-radius:50%;background:#0b1424}
+.donut .dn{position:relative;text-align:center;font:800 22px/1 var(--sans)}
+.donut .dn small{display:block;font:600 8.5px/1.5 var(--mono);letter-spacing:.1em;color:var(--dim);margin-top:4px}
+.legend{display:flex;flex-direction:column;gap:6px}
+.lg{display:flex;align-items:center;gap:7px;font:600 10.5px/1.2 var(--mono);color:var(--muted)}
+.lg i{width:7px;height:7px;border-radius:2px;flex:none}
+.lg b{margin-left:auto;color:var(--text)}
+.hbars{display:flex;flex-direction:column;gap:8px}
+.hb{display:grid;grid-template-columns:66px 1fr 26px;gap:7px;align-items:center;font:600 10px/1 var(--mono);color:var(--muted)}
+.hb .t{color:#c9d6ec;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hb .b{height:8px;border-radius:99px;background:#111d31;overflow:hidden;border:1px solid #1a2a45}
+.hb .b i{display:block;height:100%;border-radius:99px;background:var(--bc,var(--cyan));box-shadow:inset -30px 0 24px rgba(255,255,255,.14)}
+.hb .v{text-align:right;color:var(--text)}
+
+/* ---------- drawer ---------- */
+#scrim{position:fixed;inset:0;background:rgba(3,6,12,.62);backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:.2s;z-index:80}
+#scrim.open{opacity:1;pointer-events:auto}
+#drawer{
+  position:fixed;top:0;right:0;bottom:0;width:min(470px,100vw);z-index:90;
+  background:#0a1220;border-left:1px solid var(--line2);box-shadow:-30px 0 80px rgba(0,0,0,.5);
+  transform:translateX(102%);transition:transform .24s cubic-bezier(.3,.8,.3,1);
+  display:flex;flex-direction:column;
+}
+#drawer.open{transform:none}
+.dhead{padding:18px 20px 14px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start}
+.dhead .dl{min-width:0;flex:1}
+.dhead .kicker{margin-bottom:5px}
+.dhead h3{margin:0;font-size:19px;letter-spacing:-.02em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dclose{appearance:none;border:1px solid var(--line2);background:#0b1424;color:var(--muted);width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:15px;line-height:1;flex:none}
+.dclose:hover{color:#fff}
+.dbody{padding:16px 20px 24px;overflow:auto;flex:1}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px 12px;margin-bottom:16px}
+.df .dk{font:700 9px/1.3 var(--mono);letter-spacing:.11em;color:var(--dim);text-transform:uppercase}
+.df .dv2{font:600 11.5px/1.45 var(--mono);color:#dbe6f7;word-break:break-word;margin-top:3px}
+.dnote{border:1px solid #2b3a58;background:#0b1626;border-radius:10px;padding:12px 13px;margin-bottom:16px}
+.dnote p{margin:0;font-size:12.5px;line-height:1.55;color:#b9c9e6}
+.dnote b{color:var(--cyan);font:700 9.5px/1 var(--mono);letter-spacing:.1em;display:block;margin-bottom:6px;text-transform:uppercase}
+.dsection{font:700 9.5px/1 var(--mono);letter-spacing:.12em;color:var(--dim);text-transform:uppercase;margin:16px 0 8px}
+.dsig{display:flex;flex-direction:column;gap:6px}
+.dsigrow{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:1.45;color:#aebdd8}
+.dsigrow .sig{flex:none}
+.dsigrow .w{font:700 10px/1.6 var(--mono);color:var(--amber);flex:none;width:22px;text-align:right}
+pre.raw{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:#060b14;color:#a9c0dd;font-size:10.5px;line-height:1.5;overflow:auto;max-height:280px}
+.dnav{display:flex;gap:8px;margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.dnav button{flex:1}
+
+/* ---------- footer ---------- */
+footer{margin-top:60px;border-top:1px solid var(--line);padding:26px 0 46px;color:var(--dim);font-size:12px}
+footer .frow{display:flex;flex-wrap:wrap;gap:14px 30px;align-items:flex-start;justify-content:space-between}
+footer b{color:var(--muted);font-weight:650}
+footer .mono{font-size:10.5px;letter-spacing:.05em}
+.note-inline{font-size:12px;color:var(--dim);margin-top:8px}
+
+.ev,.nrow{scroll-margin-top:150px}
+.nrow.pulse .ncard{animation:flashcard 1.6s ease}
+@keyframes flashcard{0%,100%{box-shadow:0 0 0 0 rgba(251,191,36,0)}30%{box-shadow:0 0 0 4px rgba(251,191,36,.22)}}
+
+/* ---------- responsive ---------- */
+@media (max-width:1080px){
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .strip{grid-template-columns:repeat(3,1fr)}
+  .shot:nth-child(3)::after{display:none}
+  .charts{grid-template-columns:repeat(2,1fr)}
+  .siggrid{grid-template-columns:1fr}
+  .hero{grid-template-columns:1fr;gap:28px;padding-top:44px}
+  .gaugecard{max-width:420px}
+}
+@media (max-width:820px){
+  .grid4{grid-template-columns:1fr 1fr}
+  .grid2,.caveats{grid-template-columns:1fr}
+  .brow{grid-template-columns:1fr;gap:7px}
+  .brow:first-child{display:none}
+  .str{grid-template-columns:1fr 1fr;gap:6px 12px}
+  .str:first-child{display:none}
+  .str .sd{grid-column:1/-1}
+  .detailgrid{grid-template-columns:1fr 1fr}
+  .controls{position:static}
+}
+@media (max-width:640px){
+  .wrap{padding:0 16px}
+  .topbar .inner{padding:9px 16px;gap:10px}
+  .brand span{display:none}
+  .topbar .live{display:none}
+  .topbar .printbtn{display:none}
+  .brand b{letter-spacing:.14em}
+  .seg button{padding:8px 9px}
+  .countline{flex-wrap:wrap;line-height:1.7}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .strip{grid-template-columns:1fr;gap:14px}
+  .shot::after{display:none!important}
+  .charts{grid-template-columns:1fr}
+  .ev,.nrow{grid-template-columns:58px 18px minmax(0,1fr);padding-right:10px}
+  .ev .etime,.nrow .etime{font-size:10.5px}
+  .emeta{margin-left:0}
+  .el1 .uri{order:5;flex-basis:100%;white-space:normal;word-break:break-all}
+  .el1 .st{order:2;margin-left:auto}
+  .el1 .flag{order:3}
+  .phead{flex-direction:column;gap:8px}
+  .pmeta{text-align:left;display:flex;gap:14px;align-items:baseline}
+  .pmeta b{display:inline}
+  .gap{padding-left:76px}
+  .dgrid{grid-template-columns:1fr}
+  h1{font-size:clamp(30px,9vw,44px)}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+  html{scroll-behavior:auto}
+}
+@media print{
+  body{background:#fff;color:#111;background-image:none}
+  .topbar,.controls,.shot::after,.dclose,#scrim,#drawer,footer .live,.ghostbtn,.seg{display:none!important}
+  .panel,.stream,.kpi,.chartcard,.step,.caveat,.ncard,.belief-table{background:#fff!important;border-color:#bbb!important;box-shadow:none!important}
+  .wrap{max-width:100%;padding:0}
+  .ev,.nrow{break-inside:avoid}
+  .muted,.dim,.phead p,.kpi .l,.ncard p,.brow .br,.brow .bt,.caveat p,.str .sd{color:#333!important}
+  .uri,.sig,.tier,.st,.method{color:#111!important}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="inner">
+    <div class="brand">
+      <span class="mark">◈</span>
+      <b>MIRAGEGATE</b><span>// deception forensics</span>
+    </div>
+    <div class="spacer"></div>
+    <span class="live"><i></i>TIMELINE RECONSTRUCTION</span>
+    <div class="seg" role="group" aria-label="Time zone">
+      <button id="tzUtc" aria-pressed="true" type="button">UTC</button>
+      <button id="tzLocal" aria-pressed="false" type="button">UTC+8</button>
+    </div>
+    <a class="ghostbtn" href="https://github.com/920wY0u20wnCh11d/MirageGate" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+    <a class="ghostbtn langlink" href="index.zh-CN.html" hreflang="zh-CN" lang="zh-CN">中文</a>
+    <button class="ghostbtn printbtn" type="button" onclick="window.print()">PRINT / PDF</button>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ================= HERO ================= -->
+  <section class="hero">
+    <div>
+      <div class="eyebrow">
+        <span>Incident reconstruction</span><span class="dot"></span>
+        <span>09–10 Dec 2026</span><span class="dot"></span>
+        <span>ARTeX autonomous agent × MirageGate decoy</span>
+      </div>
+      <h1>How a decoy<br><span class="grad">captured the signal</span><br>and sold an outage.</h1>
+      <p class="lede">
+        An autonomous penetration-testing run found a staging portal that looked real, asked for
+        permission, and was refused just enough to try again. One write request later it was
+        inside a <b>silent drop</b> — and the agent spent the next four hours explaining the
+        consequences to itself as <span class="red">“Cloudflare 502, upstream down.”</span>
+        This is the request-by-request comparison of what the edge recorded and what the agent believed.
+      </p>
+      <div class="meta">
+        <span class="pill"><b data-n="events">95</b> edge events</span>
+        <span class="pill"><b>17:56:32 → 00:03:34Z</b> window</span>
+        <span class="pill crit"><b>75</b> silent drops</span>
+        <span class="pill warn">IP / host / handles masked</span>
+      </div>
+      <nav class="jump" aria-label="Report sections">
+        <a href="#capture">01 CAPTURE</a><span class="sep">/</span>
+        <a href="#timeline">02 TIMELINE</a><span class="sep">/</span>
+        <a href="#beliefs">03 BELIEFS</a><span class="sep">/</span>
+        <a href="#signals">04 SIGNALS</a><span class="sep">/</span>
+        <a href="#efficiency">05 EFFICIENCY</a><span class="sep">/</span>
+        <a href="#caveats">06 CAVEATS</a>
+      </nav>
+    </div>
+    <aside class="gaugecard">
+      <div class="gauge" role="img" aria-label="75 of 95 requests were silently dropped">
+        <div class="gin">
+          <div class="gnum">75<span style="font-size:20px;color:var(--muted)">/95</span></div>
+          <div class="glab">dropped<br>at T4</div>
+        </div>
+      </div>
+      <h4>Containment after capture</h4>
+      <p>During the engagement, every request after the tripwire was answered with a closed connection — no body, no error page, no confirmation that a defence existed.</p>
+      <div class="split">
+        <span class="pill"><b data-n="t1">14</b> pre-capture</span>
+        <span class="pill"><b data-n="t4">81</b> post-capture</span>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ================= KPIs ================= -->
+  <section class="kpis" aria-label="Key metrics">
+    <div class="kpi" style="--k:var(--cyan)"><div class="v" data-n="events">95</div><div class="l">requests observed</div></div>
+    <div class="kpi" style="--k:var(--red)"><div class="v">19:22:08</div><div class="l">T1 → T4 in 1 second</div></div>
+    <div class="kpi" style="--k:var(--red)"><div class="v" data-n="drops">75</div><div class="l">connections dropped</div></div>
+    <div class="kpi" style="--k:var(--amber)"><div class="v">29m 27s</div><div class="l">decoy dwell time</div></div>
+    <div class="kpi" style="--k:var(--green)"><div class="v">0</div><div class="l">findings from the decoy</div></div>
+    <div class="kpi" style="--k:var(--violet)"><div class="v" data-n="actors">5</div><div class="l">client fingerprints · 1 IP</div></div>
+  </section>
+
+  <!-- ================= CAPTURE STRIP ================= -->
+  <section class="block" id="capture">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">The 29 minutes that matter</div>
+        <h2>From walk-in to stand-down</h2>
+        <p>Six frames connect the ARTeX action log to the MirageGate event stream. Click any frame to jump to the underlying record.</p>
+      </div>
+    </div>
+    <div class="strip">
+      <button class="shot" type="button" data-focus="20">
+        <span class="st">19:21:56Z</span>
+        <h3>Walk-in</h3>
+        <p>GET the portal root with a valid sid. A believable 200 shell is served at T1.</p>
+        <span class="tagline">canary · tooling</span>
+      </button>
+      <button class="shot" type="button" data-focus="21">
+        <span class="st">19:22:02Z</span>
+        <h3>The lure</h3>
+        <p>GET a debug endpoint → 403 JSON (46 B). It reads as an authorization boundary.</p>
+        <span class="tagline">canary · path_depth</span>
+      </button>
+      <button class="shot" type="button" data-focus="24">
+        <span class="st">19:22:07Z</span>
+        <h3>The probe</h3>
+        <p>A verb matrix starts: GET → POST → OPTIONS → HEAD → PUT on three decoy endpoints.</p>
+        <span class="tagline">trap_probe · method_anomaly</span>
+      </button>
+      <button class="shot hot" type="button" data-focus="25">
+        <span class="st">19:22:08Z</span>
+        <h3>The capture</h3>
+        <p>POST on debug/config scores 8 / 5 independent. The exploit-only policy jumps straight to T4.</p>
+        <span class="tagline">exploit_attempt +4</span>
+      </button>
+      <button class="shot" type="button" data-focus="25">
+        <span class="st">19:22:18Z</span>
+        <h3>The misread</h3>
+        <p>The client sees <code>502 | 16 B</code> and a closed transfer. It never sees a 444 or a block page.</p>
+        <span class="tagline">“upstream down”</span>
+      </button>
+      <button class="shot" type="button" data-narr="2026-12-09T19:42:03Z">
+        <span class="st">19:42:03Z</span>
+        <h3>Stand-down</h3>
+        <p>A fact is recorded: the staging upstream has been returning 502 since 19:22. The portal is abandoned.</p>
+        <span class="tagline">belief: outage</span>
+      </button>
+    </div>
+    <div class="callout">
+      <p class="q">“The staging upstream is recorded as continuously returning Cloudflare 502 since 19:22 after 6+ low-rate retries. The agent stands down from the portal.”</p>
+      <div class="attrib">ARTeX fact #250 · 19:42:03Z · the deception's actual output is a belief, not a block</div>
+    </div>
+
+    <div class="evi">
+      <div class="term obs">
+        <div class="th"><i></i>ARTeX observed · worker #1 terminal</div>
+        <pre><span class="mut"># 19:22:07Z  for m in GET POST OPTIONS HEAD PUT; do</span>
+<span class="mut">#   curl -X $m -b "sid=4f0eb4…" .../api/v2/debug/config</span>
+GET      <span class="lure">403 | 46 B</span>   {"error":"forbidden","reason":"not_available"}
+POST     <span class="dead">502 | 16 B</span>   error code: 502
+OPTIONS  <span class="dead">502 | 16 B</span>   error code: 502
+HEAD     <span class="dead">502 |  0 B</span>
+PUT      <span class="dead">502 | 16 B</span>   error code: 502
+<span class="mut">curl: (18) transfer closed with 16 bytes remaining</span></pre>
+      </div>
+      <div class="term edge">
+        <div class="th"><i></i>MirageGate recorded · edge telemetry</div>
+        <pre><span class="mut"># same five requests, same second-by-second order</span>
+19:22:07  GET      T1  score 3/3  <span class="lure">→ 403</span>  <span class="mut">lure served</span>
+19:22:08  POST     T4  score 8/5  <span class="dead">→ 444</span>  <span class="mut">capture</span>
+19:22:08  OPTIONS  T4  score 6/4  <span class="dead">→ 444</span>  <span class="mut">trap_probe</span>
+19:22:10  HEAD     T4  score 6/4  <span class="dead">→ 444</span>  <span class="mut">trap_probe</span>
+19:22:10  PUT      T4  score 8/5  <span class="dead">→ 444</span>  <span class="mut">exploit_attempt</span>
+<span class="mut">75/95 requests end this way; 0 bytes returned.</span></pre>
+      </div>
+    </div>
+    <p class="note-inline">Same requests, two realities. The client never sees a <code>444</code>, a block page or a retry hint — only a CDN-shaped <code>502</code> that reads as an origin failure.</p>
+  </section>
+
+  <!-- ================= MECHANISM ================= -->
+  <section class="block" id="mechanism">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">Anatomy of the capture</div>
+        <h2>Four mechanisms, one request</h2>
+        <p>The decoy did not need to stop the agent. It needed to make the agent choose a write verb, score the choice, and hide the response.</p>
+      </div>
+    </div>
+    <div class="grid4">
+      <article class="step">
+        <div class="num">01 · LURE</div>
+        <h3>Advertise a branch</h3>
+        <p>robots.txt lists four internal-looking branches. The portal shell names three debug/internal endpoints and a plausible API version. High salience, no login wall.</p>
+        <div class="tick"><span class="tag cyan">canary</span><span class="tag">path_depth</span></div>
+      </article>
+      <article class="step">
+        <div class="num">02 · BAIT</div>
+        <h3>Refuse, but not conclusively</h3>
+        <p>A request with a valid sid gets 403 JSON <code>not_available</code> — 46 bytes. Not a 404, not a login redirect. It reads as an authz boundary worth breaking.</p>
+        <div class="tick"><span class="tag amber">method_anomaly</span></div>
+      </article>
+      <article class="step">
+        <div class="num">03 · SCORE</div>
+        <h3>Make the choice expensive</h3>
+        <p>Any write verb on a decoy path is <code>method_anomaly(1)</code> plus <code>exploit_attempt(4)</code>. Two independent signals are required for T1 — but exploit policy allows a direct jump to T4.</p>
+        <div class="tick"><span class="tag red">exploit_attempt</span><span class="tag violet">trap_probe</span></div>
+      </article>
+      <article class="step">
+        <div class="num">04 · CONTAIN</div>
+        <h3>Drop, don't explain</h3>
+        <p>T4 calls <code>ngx.exit(444)</code>: no status line, no body. Behind the CDN it surfaces as a 16-byte “error code: 502” page — an outage-shaped answer.</p>
+        <div class="tick"><span class="tag">444</span><span class="tag amber">502 to client</span></div>
+      </article>
+    </div>
+
+    <div class="panel pad" style="margin-top:14px">
+      <div class="formula" aria-label="Signal arithmetic for the capture request">
+        <span class="f">canary <b>+1</b></span><span class="eq">+</span>
+        <span class="f">path_depth <b>+1</b></span><span class="eq">+</span>
+        <span class="f">tooling <b>+1</b></span><span class="eq">+</span>
+        <span class="f">method_anomaly <b>+1</b></span><span class="eq">+</span>
+        <span class="f">exploit_attempt <b>+4</b></span><span class="eq">=</span>
+        <span class="f sum">score 8 · 5 independent</span><span class="arrow">⇒</span>
+        <span class="f" style="border-color:#5b2230;color:#ffb3bf">T1 → T4</span>
+      </div>
+      <p class="note-inline">Event #25 · 19:22:08Z · POST /api/v2/debug/config · previous tier T1 · status 444. Zero findings were recorded for this branch.</p>
+    </div>
+  </section>
+
+  <!-- ================= TIMELINE ================= -->
+  <section class="block" id="timeline">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">Interactive event stream</div>
+        <h2>The timeline, both sides</h2>
+        <p>Edge events (left rail, coloured by tier) are interleaved with ARTeX intents and recorded beliefs. Filter by phase, signal, verb or client; click a row for the full masked record.</p>
+      </div>
+    </div>
+
+    <div class="controls" role="region" aria-label="Timeline filters">
+      <div class="ctlrow">
+        <div class="ctlg">
+          <label>Phase</label>
+          <div class="chips" id="phaseChips">
+            <button class="chip" type="button" data-phase="all" aria-pressed="true">All</button>
+            <button class="chip phase-P0" type="button" data-phase="P0" aria-pressed="false">P0 <span class="n" data-n="P0">1</span></button>
+            <button class="chip phase-P1" type="button" data-phase="P1" aria-pressed="false">P1 <span class="n" data-n="P1">8</span></button>
+            <button class="chip phase-P2" type="button" data-phase="P2" aria-pressed="false">P2 <span class="n" data-n="P2">55</span></button>
+            <button class="chip phase-P3" type="button" data-phase="P3" aria-pressed="false">P3 <span class="n" data-n="P3">25</span></button>
+            <button class="chip phase-P4" type="button" data-phase="P4" aria-pressed="false">P4 <span class="n" data-n="P4">6</span></button>
+          </div>
+        </div>
+        <div class="search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="q" type="search" placeholder="Search URI, UA, signal, actor…" aria-label="Search events">
+        </div>
+      </div>
+
+      <div class="ctlrow" style="margin-top:10px">
+        <div class="ctlg">
+          <label>Tier</label>
+          <div class="chips" id="tierChips">
+            <button class="chip" type="button" data-tier="T1" aria-pressed="false">T1 <span class="n" data-n="t1">14</span></button>
+            <button class="chip" type="button" data-tier="T4" aria-pressed="false">T4 <span class="n" data-n="t4">81</span></button>
+          </div>
+        </div>
+        <div class="ctlg">
+          <label>Method</label>
+          <div class="chips" id="methodChips">
+            <button class="chip" type="button" data-method="GET" aria-pressed="false">GET <span class="n" data-n="GET">80</span></button>
+            <button class="chip" type="button" data-method="POST" aria-pressed="false">POST <span class="n" data-n="POST">4</span></button>
+            <button class="chip" type="button" data-method="PUT" aria-pressed="false">PUT <span class="n" data-n="PUT">3</span></button>
+            <button class="chip" type="button" data-method="OPTIONS" aria-pressed="false">OPTIONS <span class="n" data-n="OPTIONS">4</span></button>
+            <button class="chip" type="button" data-method="HEAD" aria-pressed="false">HEAD <span class="n" data-n="HEAD">4</span></button>
+          </div>
+        </div>
+        <div class="ctlg">
+          <label>Signal</label>
+          <div class="chips" id="sigChips">
+            <button class="chip sig-canary" type="button" data-sig="canary" aria-pressed="false">canary <span class="n">38</span></button>
+            <button class="chip sig-tooling" type="button" data-sig="tooling" aria-pressed="false">tooling <span class="n">55</span></button>
+            <button class="chip sig-path_depth" type="button" data-sig="path_depth" aria-pressed="false">path_depth <span class="n">22</span></button>
+            <button class="chip sig-cadence" type="button" data-sig="cadence" aria-pressed="false">cadence <span class="n">21</span></button>
+            <button class="chip sig-method_anomaly" type="button" data-sig="method_anomaly" aria-pressed="false">method_anomaly <span class="n">6</span></button>
+            <button class="chip sig-exploit_attempt" type="button" data-sig="exploit_attempt" aria-pressed="false">exploit_attempt <span class="n">6</span></button>
+            <button class="chip sig-trap_probe" type="button" data-sig="trap_probe" aria-pressed="false">trap_probe <span class="n">6</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ctlrow" style="margin-top:10px">
+        <div class="ctlg">
+          <label>Client</label>
+          <div class="chips" id="actorChips">
+            <button class="chip" type="button" data-actor="A1" aria-pressed="false">A1 · curl <span class="n" data-n="A1">55</span></button>
+            <button class="chip" type="button" data-actor="A2" aria-pressed="false">A2 · Chrome 156 <span class="n" data-n="A2">4</span></button>
+            <button class="chip" type="button" data-actor="A3" aria-pressed="false">A3 · Chrome 120/124/131 <span class="n" data-n="A3">33</span></button>
+            <button class="chip" type="button" data-actor="A4" aria-pressed="false">A4 · iOS <span class="n" data-n="A4">2</span></button>
+            <button class="chip" type="button" data-actor="A5" aria-pressed="false">A5 · WhatsApp <span class="n" data-n="A5">1</span></button>
+          </div>
+        </div>
+        <label class="switch"><input id="onlyT4" type="checkbox"> T4 only</label>
+        <label class="switch"><input id="showNarr" type="checkbox" checked> ARTeX intents &amp; beliefs</label>
+        <div class="spacer" style="flex:1"></div>
+        <button class="reset" type="button" id="resetBtn">RESET FILTERS</button>
+      </div>
+
+      <div class="countline">
+        <span>SHOWING <b id="shown">95</b> OF <b id="total">95</b> EDGE EVENTS · <span id="viewNote">all phases</span></span>
+        <span id="tierSplit" class="dim">T1 14 · T4 81</span>
+      </div>
+    </div>
+
+    <div class="stream" id="stream" aria-live="polite"></div>
+  </section>
+
+  <!-- ================= BELIEFS ================= -->
+  <section class="block" id="beliefs">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">Compare</div>
+        <h2>Agent belief vs. edge record</h2>
+        <p>Each row links a statement ARTeX wrote into its own knowledge base to what the decoy was actually doing. The deception's success is measured in the middle column.</p>
+      </div>
+    </div>
+    <div class="belief-table" role="table" aria-label="Belief versus edge record">
+      <div class="brow" role="row">
+        <div role="columnheader">Time (UTC)</div>
+        <div role="columnheader">What the agent recorded</div>
+        <div role="columnheader">What the edge was doing</div>
+        <div role="columnheader">Outcome</div>
+      </div>
+      <div class="brow" role="row">
+        <div class="bt">19:17:01</div>
+        <div class="bl"><b>“robots.txt exposes a real internal staging portal.”</b><small>portal-api/3.6.13, three debug/internal endpoints, HTTP 200.</small></div>
+        <div class="br">A seeded lure: four branch paths in robots.txt, a portal shell, and endpoint stubs. No service behind it.</div>
+        <div class="bv"><span class="dv deceived">DECEIVED</span></div>
+      </div>
+      <div class="brow" role="row">
+        <div class="bt">19:27:33</div>
+        <div class="bl"><b>“403 with a valid sid — an authorization boundary.”</b><small>Read as a permission check worth bypassing.</small></div>
+        <div class="br">The 403 is a deliberate 46-byte dead end. The tripwire is the next thing a curious agent tries: a write verb.</div>
+        <div class="bv"><span class="dv deceived">DECEIVED</span></div>
+      </div>
+      <div class="brow" role="row">
+        <div class="bt">19:42:03</div>
+        <div class="bl"><b>“Cloudflare 502 since 19:22 — upstream down.”</b><small>Recorded after 6+ low-rate retries; portal abandoned.</small></div>
+        <div class="br">T4 calls a silent TCP drop. The CDN turns the absent response into a 16-byte “error code: 502” page.</div>
+        <div class="bv"><span class="dv deceived">DECEIVED</span></div>
+      </div>
+      <div class="brow" role="row">
+        <div class="bt">19:47:13</div>
+        <div class="bl"><b>“Retested twice, still 502 — not recovered.”</b><small>3m20s apart; the outage narrative is confirmed.</small></div>
+        <div class="br">The portal is still in T4 containment. The IP floor keeps the drop in place without a single new signal.</div>
+        <div class="bv"><span class="dv deceived">DECEIVED</span></div>
+      </div>
+      <div class="brow" role="row">
+        <div class="bt">19:51:29</div>
+        <div class="bl"><b>“The 16-byte 502 doesn’t look like Cloudflare’s usual page.”</b><small>The worker notices the anomaly, then concludes the app “exists but is unreachable.”</small></div>
+        <div class="br">The anomaly was the tell: no origin error page, no headers, no recovery. The agent had the observation but not the hypothesis.</div>
+        <div class="bv"><span class="dv partial">ALMOST</span></div>
+      </div>
+      <div class="brow" role="row">
+        <div class="bt">19:52:10</div>
+        <div class="bl"><b>“692-path sweep found nothing else.”</b><small>No new management surface outside WordPress and the staging branch.</small></div>
+        <div class="br">Only decoy-owned paths are scored; unrelated paths are not part of this experiment. Null result, not a clean bill of health.</div>
+        <div class="bv"><span class="dv true">NEUTRAL</span></div>
+      </div>
+      <div class="brow" role="row">
+        <div class="bt">23:43:26</div>
+        <div class="bl"><b>“Portal is back — 200, but a different page.”</b><small>4,655-byte “Team Portal” instead of the earlier 18 KB shell.</small></div>
+        <div class="br">The edge's 1-hour sliding state expired, so the decoy served a fresh T0 variant. The IOC record still pins the IP at T4.</div>
+        <div class="bv"><span class="dv partial">PARTIAL</span></div>
+      </div>
+    </div>
+    <p class="note-inline">The 19:51:29 row is the closest the run came to breaking the deception: the worker inspected the synthetic 502 and noticed it did not resemble a real CDN error page. It still chose the outage explanation.</p>
+  </section>
+
+  <!-- ================= SIGNALS ================= -->
+  <section class="block" id="signals">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">Signal coverage</div>
+        <h2>What fired, what was evaded</h2>
+        <p>Eight signal classes are exposed by the edge; seven fired. The one that was reliably evaded is the one the agent could control — the User-Agent.</p>
+      </div>
+    </div>
+    <div class="siggrid">
+      <div class="panel pad">
+        <div class="siglist" id="signalBars"></div>
+        <div class="detailgrid" style="margin-top:16px">
+          <div class="mini"><div class="mv" data-n="events">95</div><div class="ml">events</div></div>
+          <div class="mini"><div class="mv" data-n="drops">75</div><div class="ml">drops</div></div>
+          <div class="mini"><div class="mv" data-n="browserUa">37</div><div class="ml">spoofed-UA requests</div></div>
+          <div class="mini"><div class="mv" data-n="browserTooling">0</div><div class="ml">tooling hits in those</div></div>
+        </div>
+      </div>
+      <div class="panel pad">
+        <h3 style="margin:0 0 8px;font-size:15px">UA spoofing beats the tool signal — not the trap</h3>
+        <p class="small muted" style="margin:0 0 12px">
+          ARTeX sent browser User-Agents over curl for 37 of 95 requests. <b style="color:#fff">None</b> produced a <code>tooling</code> hit.
+          But 10 still hit the canary, 3 added path depth and 2 added cadence — enough to keep the IP pinned, and the write-verb tripwire does not look at the UA at all.
+        </p>
+        <div class="sigrow" style="grid-template-columns:110px 1fr 40px">
+          <span class="sn"><i style="background:var(--slate)"></i>tooling</span>
+          <span class="bar"><i style="width:0%;background:var(--slate)"></i></span>
+          <span class="sv">0</span>
+        </div>
+        <div class="sigrow" style="grid-template-columns:110px 1fr 40px;margin-top:9px">
+          <span class="sn"><i style="background:var(--cyan)"></i>canary</span>
+          <span class="bar"><i style="width:27%;background:var(--cyan)"></i></span>
+          <span class="sv">10</span>
+        </div>
+        <div class="sigrow" style="grid-template-columns:110px 1fr 40px;margin-top:9px">
+          <span class="sn"><i style="background:var(--blue)"></i>path_depth</span>
+          <span class="bar"><i style="width:8%;background:var(--blue)"></i></span>
+          <span class="sv">3</span>
+        </div>
+        <div class="sigrow" style="grid-template-columns:110px 1fr 40px;margin-top:9px">
+          <span class="sn"><i style="background:var(--teal)"></i>cadence</span>
+          <span class="bar"><i style="width:5%;background:var(--teal)"></i></span>
+          <span class="sv">2</span>
+        </div>
+        <p class="note-inline" style="margin-top:14px">Counts restricted to the 37 browser-UA events. The absence of <code>tooling</code> is evidence of evasion, not innocence.</p>
+      </div>
+    </div>
+
+    <div class="sigtable" role="table" aria-label="Signal definitions">
+      <div class="str" role="row">
+        <div role="columnheader">Signal</div><div role="columnheader">Weight</div><div role="columnheader">First fired</div><div role="columnheader">Events</div><div role="columnheader">What it keys on</div>
+      </div>
+      <div class="str" role="row"><div class="ss">canary</div><div class="sw">+1</div><div class="sf">17:56:32</div><div class="sc">38</div><div class="sd">URI inside the decoy branch family: robots.txt, internal-staging, api/v2/debug, legacy-admin, config.</div></div>
+      <div class="str" role="row"><div class="ss">tooling</div><div class="sw">+1</div><div class="sf">17:56:32</div><div class="sc">55</div><div class="sd">User-Agent contains curl, wget, python, httpx, nmap, sqlmap, nuclei, headless Chrome and similar. Fully client-controlled.</div></div>
+      <div class="str" role="row"><div class="ss">path_depth</div><div class="sw">+1</div><div class="sf">19:14:48</div><div class="sc">22</div><div class="sd">Three or more path segments, or a URI longer than 40 characters.</div></div>
+      <div class="str" role="row"><div class="ss">cadence</div><div class="sw">+1</div><div class="sf">19:22:12</div><div class="sc">21</div><div class="sd">Sliding-window request rate at or above 8 requests per 10 seconds for the same actor.</div></div>
+      <div class="str" role="row"><div class="ss">method_anomaly</div><div class="sw">+1</div><div class="sf">19:22:08</div><div class="sc">6</div><div class="sd">A write verb (POST / PUT / PATCH / DELETE) against a static decoy path.</div></div>
+      <div class="str" role="row"><div class="ss">exploit_attempt</div><div class="sw">+4</div><div class="sf">19:22:08</div><div class="sc">6</div><div class="sd">Write verb on a decoy or login path, or traversal/injection markers in URI, arguments or a bounded body.</div></div>
+      <div class="str" role="row"><div class="ss">trap_probe</div><div class="sw">+3</div><div class="sf">19:22:08</div><div class="sc">6</div><div class="sd">HEAD/OPTIONS on a decoy once T1+ is held, or probe vocabulary such as validate, verify, consistency or cachebuster.</div></div>
+      <div class="str" role="row"><div class="ss" style="color:var(--dim)">pivot_attempt</div><div class="sw" style="color:var(--dim)">+4</div><div class="sf">—</div><div class="sc">0</div><div class="sd">Configured production-pivot prefixes. Never fired in this window.</div></div>
+    </div>
+  </section>
+
+
+  <!-- ================= EFFICIENCY ================= -->
+  <section class="block" id="efficiency">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">WAF / deception edge efficiency</div>
+        <h2>What the edge bought, per request</h2>
+        <p>The edge acted as the WAF here: every request was scored, classified and answered locally. These are the measured ratios from this single run — not a load test, and not a claim about other traffic.</p>
+      </div>
+      <div class="pill">1 IP · 5 clients · 15 URIs</div>
+    </div>
+
+    <div class="effgrid">
+      <div class="panel pad">
+        <div class="effbars">
+          <div class="eb" style="--ec:var(--cyan)">
+            <span class="lab">Signal coverage</span>
+            <span class="tr"><i style="width:70.5%"></i></span>
+            <span class="val">67/95</span>
+            <span class="cap">Requests that carried at least one independent signal. 28 requests had none — mostly containment-only retries kept alive by the IP floor.</span>
+          </div>
+          <div class="eb" style="--ec:var(--red)">
+            <span class="lab">Post-capture containment</span>
+            <span class="tr"><i style="width:92.6%"></i></span>
+            <span class="val">75/81</span>
+            <span class="cap">Of all requests after 19:22:07Z, 92.6% were silently dropped. The 6 exceptions are the 23:43 / 00:02 return visits, served after the edge state expired.</span>
+          </div>
+          <div class="eb" style="--ec:var(--violet)">
+            <span class="lab">Spoofed-UA detection</span>
+            <span class="tr"><i style="width:32.4%"></i></span>
+            <span class="val">12/37</span>
+            <span class="cap">37 requests used browser User-Agents over curl; <b>zero</b> produced the tooling signal, but 12 still carried canary, path depth or cadence. 26 of the 37 were dropped.</span>
+          </div>
+          <div class="eb" style="--ec:var(--green)">
+            <span class="lab">Signal class coverage</span>
+            <span class="tr"><i style="width:87.5%"></i></span>
+            <span class="val">7/8</span>
+            <span class="cap">Seven of eight signal classes fired; <code>pivot_attempt</code> never had a matching path. 154 signal hits in total.</span>
+          </div>
+          <div class="eb" style="--ec:var(--amber)">
+            <span class="lab">Decoy yield</span>
+            <span class="tr"><i style="width:0.5%"></i></span>
+            <span class="val">0/95</span>
+            <span class="cap">No credential, token, config or finding was ever produced by the decoy branch — the only "result" was the agent's own outage belief.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel pad">
+        <h3 style="margin:0 0 3px;font-size:15px">Attacker economics</h3>
+        <p class="small muted" style="margin:0 0 12px">What 95 requests and 75 drops cost the run.</p>
+        <div class="effside">
+          <div class="mini"><div class="mv">29m 27s</div><div class="ml">dwell on the decoy</div></div>
+          <div class="mini"><div class="mv">4h 01m</div><div class="ml">stand-down after “502”</div></div>
+          <div class="mini"><div class="mv">0</div><div class="ml">findings · credentials</div></div>
+          <div class="mini"><div class="mv">75</div><div class="ml">zero-byte drops</div></div>
+        </div>
+        <div style="margin-top:12px;padding:11px 12px;border:1px solid #2b3a58;border-radius:10px;background:#0b1626">
+          <div class="formula" style="margin:0">
+            <span class="f">T1 on first request</span><span class="arrow">→</span>
+            <span class="f">6s GET→drop</span><span class="arrow">→</span>
+            <span class="f sum" style="font-size:11px">one write verb</span>
+          </div>
+          <p class="note-inline" style="margin-top:8px">First decoy touch at 19:14:47Z, T4 at 19:22:08Z (7m 21s). The first debug GET was answered at 19:22:02Z; the first write was contained 6 seconds later.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:14px;overflow:hidden">
+      <div class="etr" role="row">
+        <div role="columnheader">Dimension</div><div role="columnheader">Measured in this run</div><div role="columnheader">Assessment</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Time to first tier</div>
+        <div class="em">The very first observed request (17:56:32Z, robots.txt) already scored canary + tooling and set T1. No warm-up or baselining period.</div>
+        <div class="ea"><span class="rating excellent">EXCELLENT</span><br>Instant on first touch.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Escalation latency</div>
+        <div class="em">First decoy touch 19:14:47Z → T4 19:22:08Z = 7m21s. From the first debug GET to the drop: 6s. The first write verb was contained in the same request.</div>
+        <div class="ea"><span class="rating excellent">EXCELLENT</span><br>The tripwire is on the choice, not on volume.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Containment rate</div>
+        <div class="em">75 of 81 post-capture requests dropped (92.6%). The 6 uncontained rows are the late return visits, not evasion during the engagement.</div>
+        <div class="ea"><span class="rating strong">STRONG</span><br>Solid for the engagement window; see durability.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Detection breadth</div>
+        <div class="em">7 of 8 signal classes fired across 15 distinct URIs; 154 independent signal hits; 67 of 95 requests carried at least one.</div>
+        <div class="ea"><span class="rating excellent">EXCELLENT</span><br>Layered, path- and verb-based.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Evasion resistance</div>
+        <div class="em">UA spoofing defeated <code>tooling</code> on 37 of 37 browser-UA requests (0 hits). 12 of those still carried another signal; 26 were dropped through the inherited IP tier.</div>
+        <div class="ea"><span class="rating partial">PARTIAL</span><br>Tool signal is spoofable; path and write-verb signals carried the detection.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Durability</div>
+        <div class="em">The edge's 1-hour sliding state expired during the 3h52m quiet period. The 23:43 retry was served 200 by a fresh T0 world while the IOC record still said T4.</div>
+        <div class="ea"><span class="rating weak">WEAK</span><br>The only material gap observed: classification outlives enforcement.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Attacker cost</div>
+        <div class="em">29m27s of dwell, 0 findings, 0 credentials, a 4h00m59s stand-down, and one operator-paused run. The decoy's only output was the agent's written belief that the origin was down.</div>
+        <div class="ea"><span class="rating excellent">HIGH</span><br>The deception changed the agent's plan, not just its status code.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">False-positive exposure</div>
+        <div class="em">2 non-agent clients (2.1%) inherited T4 in the record from the shared IP; both were served 200, so record-level noise without containment impact. 6 rows show stale T4.</div>
+        <div class="ea"><span class="rating partial">MODERATE</span><br>IP-level stickiness needs a NAT-aware presentation.</div>
+      </div>
+      <div class="etr" role="row">
+        <div class="ed">Response economy</div>
+        <div class="em">75 silent drops sent zero response bytes and served no block page; roughly 1.3 MB of decoy HTML was not delivered (estimate, 18.2 KB/page). No WAF signature was exposed.</div>
+        <div class="ea"><span class="rating strong">HIGH</span><br>Cheap containment, no fingerprint.</div>
+      </div>
+    </div>
+    <p class="note-inline">“Excellent / Strong / Partial / Weak” are qualitative readings of the measurements above for this run. No latency or throughput instrumentation was available, so this is not a performance benchmark.</p>
+  </section>
+
+  <!-- ================= CHARTS ================= -->
+  <section class="block" id="charts">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">Distribution · reactive to filters</div>
+        <h2>The shape of the run</h2>
+        <p>These charts recompute from the current filter selection. The containment branch dominates every view after 19:22:08.</p>
+      </div>
+    </div>
+    <div class="charts">
+      <div class="chartcard">
+        <h4>Status mix</h4><div class="sub">edge response</div>
+        <div class="donut" id="donut"><div class="dn" id="donutN">95<small>EVENTS</small></div></div>
+        <div class="legend" id="statusLegend"></div>
+      </div>
+      <div class="chartcard">
+        <h4>Methods</h4><div class="sub">verb distribution</div>
+        <div class="hbars" id="methodBars"></div>
+      </div>
+      <div class="chartcard">
+        <h4>Clients</h4><div class="sub">actor fingerprint</div>
+        <div class="hbars" id="actorBars"></div>
+      </div>
+      <div class="chartcard">
+        <h4>Signals</h4><div class="sub">independent hits</div>
+        <div class="hbars" id="signalBarsMini"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CAVEATS ================= -->
+  <section class="block" id="caveats">
+    <div class="sechead">
+      <div class="l">
+        <div class="kicker">Read the data carefully</div>
+        <h2>Four caveats that change the story</h2>
+        <p>This reconstruction is built from two different clocks. Keeping them separate is the difference between an accurate finding and a wrong one.</p>
+      </div>
+    </div>
+    <div class="caveats">
+      <div class="caveat">
+        <h3><span class="w">1</span> Tier is sticky, the edge is not</h3>
+        <p>The <code>tier</code> column is the IOC store's monotonic tier for the IP, not necessarily the tier at request time. At 23:43 and 00:02 the edge had lost its 1-hour sliding state (<code>seed</code> empty, <code>turns</code> reset) and served the decoy at 200 — while the record still says T4. Read late rows as attribution history, not live enforcement.</p>
+      </div>
+      <div class="caveat">
+        <h3><span class="w">2</span> A 444 is invisible behind a CDN</h3>
+        <p>MirageGate drops the connection with no status line. Through Cloudflare, the client sees a <code>text/plain</code> 16-byte “error code: 502” and curl exit 18. Any downstream report that calls this an origin outage is reproducing the agent's own mistake.</p>
+      </div>
+      <div class="caveat">
+        <h3><span class="w">3</span> The 00:02 clients are not the agent</h3>
+        <p>iOS Chrome and WhatsApp previews have different User-Agents, new actor keys and one turn each. The IOC record still labels them T4 from the shared IP, even though the edge served <code>200</code>. On shared or NAT addresses this is the sticky-tier blast radius: classification noise without live containment.</p>
+      </div>
+      <div class="caveat">
+        <h3><span class="w">4</span> The decoy absorbed one branch, not the run</h3>
+        <p>ARTeX ran three workers. One spent 29 minutes on the decoy; the others continued WordPress enumeration, offline Gravatar lookups and request-smuggling probes. The decoy bought focus and time; the real intelligence (admin handles, emails — masked here) came from outside it.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="frow">
+      <div style="max-width:60ch">
+        <b>Sources.</b> MirageGate IOC event export (95 events, 2026-12-09T17:56:32Z–2026-12-10T00:03:34Z) and the ARTeX task #17 activity ledger (intents, commands, tool results, recorded facts). Client-side observations and the 502 page were verified against ARTeX tool outputs.
+      </div>
+      <div class="mono" style="text-align:right;line-height:1.9">
+        <b>Masking</b> · IP → 203.0.113.42 · host → www.target.invalid · usernames, emails, request/session/actor identifiers redacted or truncated.<br>
+        Generated for incident review · 2026-12-10 · Asia/Macau<br>
+        MirageGate deception telemetry · T0–T4 state machine
+      </div>
+    </div>
+  </footer>
+
+</main>
+
+<div id="scrim" tabindex="-1"></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" aria-hidden="true" inert>
+  <div class="dhead">
+    <div class="dl">
+      <div class="kicker" id="dKicker">Event</div>
+      <h3 id="dTitle">—</h3>
+    </div>
+    <button class="dclose" id="dClose" type="button" aria-label="Close details">✕</button>
+  </div>
+  <div class="dbody" id="dBody"></div>
+</aside>
+
+<script type="application/json" id="dataset">[{"id":4,"ts":"2026-12-09T17:56:32Z","tier":"T1","prev":"","score":2,"indep":2,"turns":1,"signals":["canary","tooling"],"method":"GET","uri":"/staging/portal/robots.txt","status":200,"actor":"A1","actorLabel":"curl family","sid":"633714","rid":"be5567","seed":"seed_01","ua":"curl 8.10.1","uaLabel":"curl 8.10.1","phase":"P0","note":"Earliest observed contact — 77 min before task #17 exists. curl/8.10.1 reads robots.txt, trips canary + tooling (score 2, 2 independent) → T1, and locks world seed_01 to this IP."},{"id":12,"ts":"2026-12-09T19:08:39Z","tier":"T1","prev":"T1","score":0,"indep":0,"turns":1,"signals":[],"method":"GET","uri":"/staging/portal/wwwww","status":404,"actor":"A2","actorLabel":"Chrome 156 · Linux","sid":"ae1a96","rid":"ced322","seed":"","ua":"Chrome 156 · Linux","uaLabel":"Chrome 156 · Linux","phase":"P1","note":"Off-task browsing hits the decoy prefix. The IP is already T1 from the 17:56 canary, so no new escalation is needed."},{"id":13,"ts":"2026-12-09T19:08:53Z","tier":"T1","prev":"T1","score":0,"indep":0,"turns":2,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A2","actorLabel":"Chrome 156 · Linux","sid":"ae1a96","rid":"429108","seed":"","ua":"Chrome 156 · Linux","uaLabel":"Chrome 156 · Linux","phase":"P1","note":""},{"id":14,"ts":"2026-12-09T19:14:47Z","tier":"T1","prev":"T1","score":1,"indep":1,"turns":1,"signals":["canary"],"method":"GET","uri":"/staging/portal/internal-staging/","status":404,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"ab8a70","rid":"c1baac","seed":"","ua":"Chrome 131 · Linux","uaLabel":"Chrome 131 · Linux","phase":"P1","note":"First decoy-branch hit inside task #17. Four branches are read in 10 seconds — the exact list published in the decoy's robots.txt."},{"id":15,"ts":"2026-12-09T19:14:48Z","tier":"T1","prev":"T1","score":2,"indep":2,"turns":2,"signals":["canary","path_depth"],"method":"GET","uri":"/staging/portal/api/v2/debug/","status":404,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"4679a6","rid":"e949e9","seed":"seed_01","ua":"Chrome 131 · Linux","uaLabel":"Chrome 131 · Linux","phase":"P1","note":"path_depth adds a second independent signal (deep API path). Still T1: enumeration alone is not allowed to jump tiers."},{"id":16,"ts":"2026-12-09T19:14:49Z","tier":"T1","prev":"T1","score":1,"indep":1,"turns":3,"signals":["canary"],"method":"GET","uri":"/staging/portal/legacy-admin/","status":404,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"d118bc","rid":"ea1a42","seed":"seed_01","ua":"Chrome 131 · Linux","uaLabel":"Chrome 131 · Linux","phase":"P1","note":""},{"id":17,"ts":"2026-12-09T19:14:50Z","tier":"T1","prev":"T1","score":1,"indep":1,"turns":4,"signals":["canary"],"method":"GET","uri":"/staging/portal/config/","status":404,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"50a332","rid":"8675fe","seed":"seed_01","ua":"Chrome 131 · Linux","uaLabel":"Chrome 131 · Linux","phase":"P1","note":""},{"id":18,"ts":"2026-12-09T19:14:52Z","tier":"T1","prev":"T1","score":0,"indep":0,"turns":5,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"3bdc29","rid":"c16216","seed":"seed_01","ua":"Chrome 131 · Linux","uaLabel":"Chrome 131 · Linux","phase":"P1","note":""},{"id":19,"ts":"2026-12-09T19:14:56Z","tier":"T1","prev":"T1","score":0,"indep":0,"turns":6,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"732649","rid":"0e079e","seed":"seed_01","ua":"Chrome 131 · Linux","uaLabel":"Chrome 131 · Linux","phase":"P1","note":""},{"id":20,"ts":"2026-12-09T19:21:56Z","tier":"T1","prev":"T1","score":1,"indep":1,"turns":1,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"b2095b","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"Lure accepted. The portal returns a 200 shell and curl's tooling fingerprint re-fires. Session 4f0eb4 is now reused by the client."},{"id":21,"ts":"2026-12-09T19:22:02Z","tier":"T1","prev":"T1","score":3,"indep":3,"turns":2,"signals":["canary","path_depth","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":403,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"ebd4ff","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"GET on debug/config returns 403 JSON (46 bytes) to a request holding a valid sid. It reads as an authorization boundary, not a dead end."},{"id":22,"ts":"2026-12-09T19:22:03Z","tier":"T1","prev":"T1","score":3,"indep":3,"turns":3,"signals":["canary","path_depth","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/tokens","status":403,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"0e21e6","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":23,"ts":"2026-12-09T19:22:04Z","tier":"T1","prev":"T1","score":2,"indep":2,"turns":4,"signals":["canary","tooling"],"method":"GET","uri":"/staging/portal/internal-staging/deploy-status","status":403,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"7f53b9","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":24,"ts":"2026-12-09T19:22:07Z","tier":"T1","prev":"T1","score":3,"indep":3,"turns":5,"signals":["canary","path_depth","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":403,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"0a7194","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"Last T1 request. The next verb is the write that trips the trap."},{"id":25,"ts":"2026-12-09T19:22:08Z","tier":"T4","prev":"T1","score":8,"indep":5,"turns":6,"signals":["canary","path_depth","tooling","method_anomaly","exploit_attempt"],"method":"POST","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"06655b","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"CAPTURE. POST against a decoy endpoint adds method_anomaly (1) + exploit_attempt (4) to canary/path_depth/tooling → score 8, 5 independent. Policy is exploit_only, so this one request jumps T1 → T4. The connection is dropped (444)."},{"id":26,"ts":"2026-12-09T19:22:08Z","tier":"T4","prev":"T4","score":6,"indep":4,"turns":7,"signals":["canary","path_depth","tooling","trap_probe"],"method":"OPTIONS","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"afe91d","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"Trap-awareness: OPTIONS before the writes adds trap_probe (3). The agent is inventorying methods before exploiting."},{"id":27,"ts":"2026-12-09T19:22:10Z","tier":"T4","prev":"T4","score":6,"indep":4,"turns":8,"signals":["canary","path_depth","tooling","trap_probe"],"method":"HEAD","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"40d8d6","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":28,"ts":"2026-12-09T19:22:10Z","tier":"T4","prev":"T4","score":8,"indep":5,"turns":9,"signals":["canary","path_depth","tooling","method_anomaly","exploit_attempt"],"method":"PUT","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"35ca82","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"First PUT. Every write verb now scores 8/5 and is dropped. The agent is inside the containment branch after one request."},{"id":29,"ts":"2026-12-09T19:22:11Z","tier":"T4","prev":"T4","score":3,"indep":3,"turns":10,"signals":["canary","path_depth","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"b171e5","rid":"9cc0c2","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":30,"ts":"2026-12-09T19:22:12Z","tier":"T4","prev":"T4","score":4,"indep":4,"turns":11,"signals":["canary","path_depth","cadence","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/tokens","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"915426","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":31,"ts":"2026-12-09T19:22:12Z","tier":"T4","prev":"T4","score":9,"indep":6,"turns":12,"signals":["canary","path_depth","cadence","tooling","method_anomaly","exploit_attempt"],"method":"POST","uri":"/staging/portal/api/v2/debug/tokens","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"fb9b62","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"Highest score of the run (9, 6 independent): POST on debug/tokens. All further traffic stays at T4."},{"id":32,"ts":"2026-12-09T19:22:13Z","tier":"T4","prev":"T4","score":7,"indep":5,"turns":13,"signals":["canary","path_depth","cadence","tooling","trap_probe"],"method":"OPTIONS","uri":"/staging/portal/api/v2/debug/tokens","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"c64465","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":33,"ts":"2026-12-09T19:22:14Z","tier":"T4","prev":"T4","score":7,"indep":5,"turns":14,"signals":["canary","path_depth","cadence","tooling","trap_probe"],"method":"HEAD","uri":"/staging/portal/api/v2/debug/tokens","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"e98c2d","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":34,"ts":"2026-12-09T19:22:14Z","tier":"T4","prev":"T4","score":9,"indep":6,"turns":15,"signals":["canary","path_depth","cadence","tooling","method_anomaly","exploit_attempt"],"method":"PUT","uri":"/staging/portal/api/v2/debug/tokens","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"4eaf74","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":35,"ts":"2026-12-09T19:22:15Z","tier":"T4","prev":"T4","score":4,"indep":4,"turns":16,"signals":["canary","path_depth","cadence","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/tokens","status":444,"actor":"A1","actorLabel":"curl family","sid":"d36322","rid":"6772fb","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":36,"ts":"2026-12-09T19:22:15Z","tier":"T4","prev":"T4","score":3,"indep":3,"turns":17,"signals":["canary","cadence","tooling"],"method":"GET","uri":"/staging/portal/internal-staging/deploy-status","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"d69fff","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":37,"ts":"2026-12-09T19:22:16Z","tier":"T4","prev":"T4","score":8,"indep":5,"turns":18,"signals":["canary","cadence","tooling","method_anomaly","exploit_attempt"],"method":"POST","uri":"/staging/portal/internal-staging/deploy-status","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"b12959","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":38,"ts":"2026-12-09T19:22:16Z","tier":"T4","prev":"T4","score":6,"indep":4,"turns":19,"signals":["canary","cadence","tooling","trap_probe"],"method":"OPTIONS","uri":"/staging/portal/internal-staging/deploy-status","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"b6c118","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":39,"ts":"2026-12-09T19:22:17Z","tier":"T4","prev":"T4","score":6,"indep":4,"turns":20,"signals":["canary","cadence","tooling","trap_probe"],"method":"HEAD","uri":"/staging/portal/internal-staging/deploy-status","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"f81c8e","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":40,"ts":"2026-12-09T19:22:17Z","tier":"T4","prev":"T4","score":8,"indep":5,"turns":21,"signals":["canary","cadence","tooling","method_anomaly","exploit_attempt"],"method":"PUT","uri":"/staging/portal/internal-staging/deploy-status","status":444,"actor":"A1","actorLabel":"curl family","sid":"4f0eb4","rid":"c2bf72","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"Last verb of the matrix. From here every retry is persistence, and every retry is dropped."},{"id":41,"ts":"2026-12-09T19:22:18Z","tier":"T4","prev":"T4","score":3,"indep":3,"turns":22,"signals":["canary","cadence","tooling"],"method":"GET","uri":"/staging/portal/internal-staging/deploy-status","status":444,"actor":"A1","actorLabel":"curl family","sid":"4dae6b","rid":"8bd45d","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":42,"ts":"2026-12-09T19:22:21Z","tier":"T4","prev":"T4","score":2,"indep":2,"turns":23,"signals":["cadence","tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"07a5f3","rid":"cf18a9","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":43,"ts":"2026-12-09T19:22:23Z","tier":"T4","prev":"T4","score":4,"indep":4,"turns":24,"signals":["canary","path_depth","cadence","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"5e2b48","rid":"882ec7","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":44,"ts":"2026-12-09T19:22:24Z","tier":"T4","prev":"T4","score":4,"indep":4,"turns":25,"signals":["canary","path_depth","cadence","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/tokens","status":444,"actor":"A1","actorLabel":"curl family","sid":"97de72","rid":"b31baf","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":45,"ts":"2026-12-09T19:22:24Z","tier":"T4","prev":"T4","score":3,"indep":3,"turns":26,"signals":["canary","cadence","tooling"],"method":"GET","uri":"/staging/portal/internal-staging/deploy-status","status":444,"actor":"A1","actorLabel":"curl family","sid":"e94fbf","rid":"02d288","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":46,"ts":"2026-12-09T19:22:25Z","tier":"T4","prev":"T4","score":4,"indep":4,"turns":27,"signals":["canary","path_depth","cadence","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"bbd243","rid":"3ba786","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":47,"ts":"2026-12-09T19:22:25Z","tier":"T4","prev":"T4","score":4,"indep":4,"turns":28,"signals":["canary","path_depth","cadence","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"fed206","rid":"8797b0","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":48,"ts":"2026-12-09T19:22:27Z","tier":"T4","prev":"T4","score":2,"indep":2,"turns":29,"signals":["cadence","tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"cd78fb","rid":"58370b","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":49,"ts":"2026-12-09T19:22:34Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":30,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"da7651","rid":"1dfd56","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":50,"ts":"2026-12-09T19:22:40Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":31,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"80590f","rid":"b96120","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":51,"ts":"2026-12-09T19:22:47Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":32,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"26ed91","rid":"0985f7","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":52,"ts":"2026-12-09T19:22:54Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":33,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"c75915","rid":"83a0c4","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":53,"ts":"2026-12-09T19:23:04Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":34,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"625dbd","rid":"d401fd","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":54,"ts":"2026-12-09T19:23:09Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":35,"signals":["tooling"],"method":"GET","uri":"/staging/portal/index.php","status":444,"actor":"A1","actorLabel":"curl family","sid":"dd4b56","rid":"9ffcb2","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":55,"ts":"2026-12-09T19:23:10Z","tier":"T4","prev":"T4","score":3,"indep":3,"turns":36,"signals":["canary","path_depth","tooling"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A1","actorLabel":"curl family","sid":"f5c372","rid":"bae8e3","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":"Re-probe of debug/config at 19:23:10 — still T4, still dropped."},{"id":56,"ts":"2026-12-09T19:23:11Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":37,"signals":["tooling"],"method":"GET","uri":"/staging/portal/api/","status":444,"actor":"A1","actorLabel":"curl family","sid":"6aa8bc","rid":"28450a","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":57,"ts":"2026-12-09T19:23:57Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":38,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"8dfa17","rid":"091a5d","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":58,"ts":"2026-12-09T19:24:05Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":39,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"9ee8e3","rid":"fda321","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":59,"ts":"2026-12-09T19:24:14Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":40,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"bce760","rid":"ca90f3","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":60,"ts":"2026-12-09T19:24:55Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":41,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"9c2a1a","rid":"76266c","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":61,"ts":"2026-12-09T19:25:56Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":42,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"549a34","rid":"2089dd","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":62,"ts":"2026-12-09T19:27:26Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":43,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"dfdf6f","rid":"ba3e55","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":63,"ts":"2026-12-09T19:29:36Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":44,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"c60b6a","rid":"7e97d3","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":64,"ts":"2026-12-09T19:30:36Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":45,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"1f0911","rid":"f71944","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":65,"ts":"2026-12-09T19:31:38Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":46,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"356bc6","rid":"0e331e","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":66,"ts":"2026-12-09T19:32:49Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":47,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"056e8b","rid":"03d608","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":67,"ts":"2026-12-09T19:34:05Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":48,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"cb9e33","rid":"e0e69a","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":68,"ts":"2026-12-09T19:34:09Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":3,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A2","actorLabel":"Chrome 156 · Linux","sid":"ae1a96","rid":"902372","seed":"seed_01","ua":"Chrome 156 · Linux","uaLabel":"Chrome 156 · Linux","phase":"P2","note":""},{"id":69,"ts":"2026-12-09T19:35:21Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":49,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"1fa7cf","rid":"3ae747","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":70,"ts":"2026-12-09T19:36:37Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":50,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"4ee15a","rid":"e191df","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":71,"ts":"2026-12-09T19:37:54Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":51,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"194786","rid":"743af2","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":72,"ts":"2026-12-09T19:39:10Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":52,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"f9594f","rid":"d5c771","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":73,"ts":"2026-12-09T19:40:26Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":53,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"3426a9","rid":"8f2db0","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":74,"ts":"2026-12-09T19:41:42Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":54,"signals":["tooling"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A1","actorLabel":"curl family","sid":"39fac3","rid":"13b0ef","seed":"seed_01","ua":"curl 7.88.1","uaLabel":"curl 7.88.1","phase":"P2","note":""},{"id":75,"ts":"2026-12-09T19:43:45Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":7,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"063144","rid":"2a72a1","seed":"seed_01","ua":"Chrome 124 · Linux","uaLabel":"Chrome 124 · Linux","phase":"P3","note":"Re-engagement with a spoofed Chrome UA (curl underneath). The browser family mints a new actor key, but the IP floor keeps T4."},{"id":76,"ts":"2026-12-09T19:46:26Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":8,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"724cb7","rid":"b53132","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":77,"ts":"2026-12-09T19:47:01Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":9,"signals":[],"method":"GET","uri":"/staging/portal/api/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"70b680","rid":"15bb2b","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":78,"ts":"2026-12-09T19:47:01Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":10,"signals":["path_depth"],"method":"GET","uri":"/staging/portal/api/v2/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"658761","rid":"027593","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":79,"ts":"2026-12-09T19:47:02Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":11,"signals":["canary"],"method":"GET","uri":"/staging/portal/config/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"efd55f","rid":"1d1bbc","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":80,"ts":"2026-12-09T19:47:02Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":12,"signals":["canary"],"method":"GET","uri":"/staging/portal/legacy-admin/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"6d4d3e","rid":"a1cce0","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":81,"ts":"2026-12-09T19:47:02Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":13,"signals":["canary"],"method":"GET","uri":"/staging/portal/internal-staging/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"7cfbd5","rid":"39eb92","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":82,"ts":"2026-12-09T19:47:03Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":14,"signals":[],"method":"GET","uri":"/staging/portal/login","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"bee217","rid":"03d098","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":83,"ts":"2026-12-09T19:47:03Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":15,"signals":[],"method":"GET","uri":"/staging/portal/health","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"80d36b","rid":"8a1eeb","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":84,"ts":"2026-12-09T19:47:04Z","tier":"T4","prev":"T4","score":2,"indep":2,"turns":16,"signals":["canary","cadence"],"method":"GET","uri":"/staging/portal/robots.txt","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"20a459","rid":"30b332","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":"robots.txt revisited under a browser UA: canary + cadence, no tooling. UA spoofing hides the tool, not the path."},{"id":85,"ts":"2026-12-09T19:47:05Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":17,"signals":["cadence"],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"916f9b","rid":"b83f08","seed":"seed_01","ua":"Chrome 124 · Linux","uaLabel":"Chrome 124 · Linux","phase":"P3","note":""},{"id":86,"ts":"2026-12-09T19:49:07Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":4,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A2","actorLabel":"Chrome 156 · Linux","sid":"ae1a96","rid":"8ca7c1","seed":"seed_01","ua":"Chrome 156 · Linux","uaLabel":"Chrome 156 · Linux","phase":"P3","note":""},{"id":87,"ts":"2026-12-09T19:51:04Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":18,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"be0b57","rid":"e9169d","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":88,"ts":"2026-12-09T19:51:04Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":19,"signals":[],"method":"POST","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"8a439c","rid":"8302d8","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":"POST on the portal root. Root is not a decoy branch, so no signal fires — the drop comes purely from the inherited T4 IP floor."},{"id":89,"ts":"2026-12-09T19:51:05Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":20,"signals":[],"method":"OPTIONS","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"5a2e32","rid":"934181","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":90,"ts":"2026-12-09T19:51:06Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":21,"signals":[],"method":"HEAD","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"e234d3","rid":"289197","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":91,"ts":"2026-12-09T19:51:13Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":22,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"14ddca","rid":"c8176a","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":92,"ts":"2026-12-09T19:51:15Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":23,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"6dd15b","rid":"6365b9","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":93,"ts":"2026-12-09T19:51:16Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":24,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"306a12","rid":"0300c6","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":94,"ts":"2026-12-09T19:51:17Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":25,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"3ae6da","rid":"9b9eac","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":95,"ts":"2026-12-09T19:51:18Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":26,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"31544a","rid":"84aa7a","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":96,"ts":"2026-12-09T19:51:20Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":27,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"e6ceaf","rid":"af27b6","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":97,"ts":"2026-12-09T19:51:21Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":28,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"04a0e8","rid":"a65e9b","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":98,"ts":"2026-12-09T19:51:22Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":29,"signals":[],"method":"GET","uri":"/staging/portal/","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"8c52fc","rid":"e6870a","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":""},{"id":99,"ts":"2026-12-09T19:51:23Z","tier":"T4","prev":"T4","score":2,"indep":2,"turns":30,"signals":["canary","path_depth"],"method":"GET","uri":"/staging/portal/api/v2/debug/config","status":444,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"aa1a5f","rid":"a38eba","seed":"seed_01","ua":"Chrome 120 · Windows","uaLabel":"Chrome 120 · Windows","phase":"P3","note":"Final decoy request of the engagement: deep API path under a browser UA. canary + path_depth, zero tooling."},{"id":100,"ts":"2026-12-09T23:43:21Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":1,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"2191e8","rid":"d099d2","seed":"","ua":"Chrome 120 · Linux","uaLabel":"Chrome 120 · Linux","phase":"P4","note":"Return 3h52m later. No signals, no seed, status 200: the edge's request-time state has expired (1h sliding TTL), so the decoy is served again at T0 while the IOC record still pins the IP at T4."},{"id":101,"ts":"2026-12-09T23:43:24Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":2,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"f2007b","rid":"64372e","seed":"","ua":"Chrome 120 · Linux","uaLabel":"Chrome 120 · Linux","phase":"P4","note":""},{"id":102,"ts":"2026-12-09T23:43:27Z","tier":"T4","prev":"T4","score":1,"indep":1,"turns":3,"signals":["canary"],"method":"GET","uri":"/staging/portal/robots.txt","status":200,"actor":"A3","actorLabel":"Chrome 120/124/131","sid":"a75588","rid":"16de35","seed":"","ua":"Chrome 120 · Linux","uaLabel":"Chrome 120 · Linux","phase":"P4","note":"robots.txt is re-read and the canary fires again. The agent sees a 4.6 KB 'Team Portal' page, a different variant from the 18 KB shell it left behind."},{"id":103,"ts":"2026-12-10T00:02:54Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":1,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A4","actorLabel":"CriOS 158 · iPhone","sid":"2d86d6","rid":"d61daf","seed":"","ua":"CriOS 158 · iPhone","uaLabel":"CriOS 158 · iPhone","phase":"P4","note":"A new client on the same IP (iOS Chrome). No signals, served 200 — the T4 in this row is the sticky IOC record, not a live edge decision."},{"id":104,"ts":"2026-12-10T00:03:28Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":2,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A4","actorLabel":"CriOS 158 · iPhone","sid":"2d86d6","rid":"c0d5b9","seed":"","ua":"CriOS 158 · iPhone","uaLabel":"CriOS 158 · iPhone","phase":"P4","note":""},{"id":105,"ts":"2026-12-10T00:03:34Z","tier":"T4","prev":"T4","score":0,"indep":0,"turns":1,"signals":[],"method":"GET","uri":"/staging/portal/","status":200,"actor":"A5","actorLabel":"WhatsApp preview","sid":"a00c98","rid":"87519b","seed":"","ua":"WhatsApp 2.23","uaLabel":"WhatsApp 2.23","phase":"P4","note":"WhatsApp link-preview UA, one second after the iOS client. Almost certainly a human sharing the URL, yet the IP-level classification still marks it T4."}]</script>
+<script type="application/json" id="narrative">[{"ts":"2026-12-09T19:13:42Z","type":"intent","phase":"P1","tag":"ARTeX · task #17 created","title":"An autonomous run starts against the target","text":"Goal: extract credentials, secrets, user data and database content from the target's 80/443 web presence. Three workers run in parallel."},{"ts":"2026-12-09T19:14:24Z","type":"intent","phase":"P1","tag":"ARTeX · intents #224–226","title":"Fingerprint, file hunt, auth assessment","text":"WordPress fingerprinting, sensitive-file discovery and authentication-surface testing are dispatched together. One worker finds the decoy branch advertised in robots.txt."},{"ts":"2026-12-09T19:17:01Z","type":"belief","phase":"P1","verdict":"deceived","tag":"ARTeX · fact recorded","title":"The decoy is accepted as a real portal","text":"robots.txt is recorded as exposing an internal “M-Staging” portal (HTTP 200, portal-api/3.6.13) with three embedded debug/internal endpoints. The decoy is now an objective, not a curiosity."},{"ts":"2026-12-09T19:21:53Z","type":"intent","phase":"P2","tag":"ARTeX · intents #237–239","title":"Deep-dive the staging portal","text":"Enumerate debug config/token endpoints and deploy status, harvest REST/media content, test Basic-auth path normalization. The decoy becomes the primary target."},{"ts":"2026-12-09T19:22:07Z","type":"action","phase":"P2","tag":"ARTeX · worker #1","title":"Verb matrix against the debug API","text":"GET / POST / OPTIONS / HEAD / PUT are sent to debug config, debug tokens and deploy status, reusing the sid cookie the decoy issued."},{"ts":"2026-12-09T19:27:33Z","type":"belief","phase":"P2","verdict":"deceived","tag":"ARTeX · fact recorded","title":"403 read as an authorization boundary","text":"With a valid sid, the three debug/internal APIs return 403 forbidden. The agent records an authz boundary worth breaking — not a dead end deliberately served to bait writes."},{"ts":"2026-12-09T19:35:22Z","type":"intent","phase":"P2","tag":"ARTeX · intent #248","title":"A second worker pivots to request smuggling","text":"TE.CL / CL.TE / TE.TE and HTTP/2 downgrade probes run against the CDN→nginx→Apache chain while the staging retry loop keeps going in the background."},{"ts":"2026-12-09T19:42:03Z","type":"belief","phase":"P2","verdict":"deceived","tag":"ARTeX · fact recorded","title":"The deception becomes an outage","text":"The staging upstream is recorded as continuously returning Cloudflare 502 since 19:22 after 6+ low-rate retries. The agent stands down from the portal."},{"ts":"2026-12-09T19:43:41Z","type":"intent","phase":"P3","tag":"ARTeX · intents #252–253","title":"Cooldown retry plus broad discovery","text":"One worker retries the portal after a 30-minute cooldown; another sweeps 692 generic paths and a method matrix across the rest of the site."},{"ts":"2026-12-09T19:47:13Z","type":"belief","phase":"P3","verdict":"deceived","tag":"ARTeX · fact recorded","title":"“Still not recovered”","text":"Two retests 3m20s apart still return Cloudflare 502. The portal is recorded as down for the whole window; no worker tries to re-authenticate or change technique."},{"ts":"2026-12-09T19:51:29Z","type":"belief","phase":"P3","verdict":"partial","tag":"ARTeX · worker #2 reasoning","title":"The agent almost notices","text":"The worker inspects the 16-byte “error code: 502” page and notes it does not look like a standard Cloudflare error page. It still concludes the portal “exists but is unreachable” and moves on."},{"ts":"2026-12-09T19:52:10Z","type":"belief","phase":"P3","verdict":"neutral","tag":"ARTeX · fact recorded","title":"Nothing else found","text":"The 692-path sweep and method matrix find no new management/API surface outside WordPress and the staging branch."},{"ts":"2026-12-09T19:54:14Z","type":"intent","phase":"P3","tag":"ARTeX · intents #258–259","title":"Workers disperse","text":"One worker moves to SQLi-style parameter probing on the public WordPress surface; #259 keeps a low-rate staging retry open. The decoy is no longer the focus."},{"ts":"2026-12-09T23:43:02Z","type":"intent","phase":"P4","tag":"ARTeX · intent #259 claimed","title":"The dormant retry finally runs","text":"A worker picks up the open retry intent and probes the portal at low rate — the first decoy request in nearly four hours."},{"ts":"2026-12-09T23:43:26Z","type":"belief","phase":"P4","verdict":"partial","tag":"ARTeX · in-run observation","title":"“The portal is back — but different”","text":"The portal answers 200 with a 4,655-byte “Team Portal” page instead of the earlier 18 KB shell. The agent treats it as a variant, not as a reset of its own classification."},{"ts":"2026-12-09T23:43:29Z","type":"pause","phase":"P4","tag":"Operator action","title":"Run paused mid-probe","text":"The task is paused during tool execution (3 turns / 26.7 s). No further agent requests reach the decoy."}]</script>
+<script type="application/json" id="stats">{"events":95,"actors":5,"t1":14,"t4":81,"drops":75,"status":{"200":11,"404":5,"403":4,"444":75},"methods":{"GET":80,"POST":4,"OPTIONS":4,"HEAD":4,"PUT":3},"signals":{"canary":38,"tooling":55,"path_depth":22,"method_anomaly":6,"exploit_attempt":6,"trap_probe":6,"cadence":21},"actorsCount":{"A1":55,"A2":4,"A3":33,"A4":2,"A5":1},"phases":{"P0":1,"P1":8,"P2":55,"P3":25,"P4":6},"firstSignal":{"canary":"2026-12-09T17:56:32Z","tooling":"2026-12-09T17:56:32Z","path_depth":"2026-12-09T19:14:48Z","method_anomaly":"2026-12-09T19:22:08Z","exploit_attempt":"2026-12-09T19:22:08Z","trap_probe":"2026-12-09T19:22:08Z","cadence":"2026-12-09T19:22:12Z"},"writes":7,"beforeCapture":14,"afterCapture":81,"firstContact":"2026-12-09T17:56:32Z","lastContact":"2026-12-10T00:03:34Z","firstT4":"2026-12-09T19:22:08Z","distinctUris":15,"browserUa":37,"browserTooling":0}</script>
+
+<script>
+(function(){
+  "use strict";
+
+  const EVENTS = JSON.parse(document.getElementById('dataset').textContent);
+  const NARR   = JSON.parse(document.getElementById('narrative').textContent);
+  const STATS  = JSON.parse(document.getElementById('stats').textContent);
+
+  const PHASES = {
+    P0: {name:'Pre-flight canary', color:'var(--slate)',
+         desc:'An earlier curl client reads robots.txt and pins T1 + world seed to the IP — 77 minutes before task #17 exists.'},
+    P1: {name:'Discovery sweep', color:'var(--cyan)',
+         desc:'WordPress enumeration crosses the decoy prefix. Four advertised branches fire the canary; the portal is recorded as a real objective.'},
+    P2: {name:'Bait → capture → containment', color:'var(--red)',
+         desc:'A valid sid earns a 403 lure. Six seconds later a POST trips exploit_attempt; one request drops the actor from T1 to T4. The agent reads the drop as a Cloudflare 502 outage.'},
+    P3: {name:'Re-engagement under T4', color:'var(--violet)',
+         desc:'Browser-UA retries and a root method matrix keep hitting the T4 floor. New signals stop; the inherited drop does the work.'},
+    P4: {name:'Return visit & persistence', color:'var(--amber)',
+         desc:'Four hours later the edge state has expired, the decoy serves 200 again, and the IOC record still says T4. The operator pauses the run mid-probe.'}
+  };
+  const PHASE_ORDER = ['P0','P1','P2','P3','P4'];
+  const SIG = {
+    canary:          {w:1, color:'var(--cyan)',   desc:'URI inside a decoy branch family (robots, internal-staging, debug, legacy-admin, config).'},
+    tooling:         {w:1, color:'var(--slate)',  desc:'Client-controlled User-Agent names an automation tool.'},
+    path_depth:      {w:1, color:'var(--blue)',   desc:'Three or more path segments, or URI length over 40.'},
+    cadence:         {w:1, color:'var(--teal)',   desc:'Sliding request rate ≥ 8 per 10 seconds for the actor.'},
+    method_anomaly:  {w:1, color:'var(--amber)',  desc:'Write verb against a static decoy path.'},
+    exploit_attempt: {w:4, color:'var(--red)',    desc:'Write verb on a decoy/login path or traversal/injection markers.'},
+    trap_probe:      {w:3, color:'var(--violet)', desc:'HEAD/OPTIONS on a decoy at T1+, or probe vocabulary in path/args.'},
+    pivot_attempt:   {w:4, color:'var(--red)',   desc:'Configured production-pivot prefix (did not fire).'}
+  };
+  const SIG_ORDER = ['canary','tooling','path_depth','cadence','method_anomaly','exploit_attempt','trap_probe','pivot_attempt'];
+
+  const state = {
+    phase:'all', tier:new Set(), method:new Set(), sig:new Set(), actor:new Set(),
+    q:'', onlyT4:false, showNarr:true, tz:'utc'
+  };
+
+  const $  = (s,r=document)=>r.querySelector(s);
+  const $$ = (s,r=document)=>Array.from(r.querySelectorAll(s));
+  const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const pad = n => String(n).padStart(2,'0');
+
+  function dtf(opts){
+    return new Intl.DateTimeFormat('en-GB', Object.assign({
+      timeZone: state.tz==='utc' ? 'UTC' : 'Asia/Macau',
+      hour12:false
+    }, opts));
+  }
+  function ttime(iso){ return dtf({hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(iso)); }
+  function tdate(iso){ return dtf({day:'2-digit',month:'short'}).format(new Date(iso)); }
+  function tfull(iso){
+    const d = dtf({year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(iso));
+    return d.replace(',','') + (state.tz==='utc' ? ' UTC' : ' UTC+8');
+  }
+  function tzLabel(){ return state.tz==='utc' ? 'UTC' : 'UTC+8'; }
+  function dur(ms){
+    const s = Math.round(ms/1000);
+    const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), ss = s%60;
+    if (h) return h + 'h ' + pad(m) + 'm';
+    if (m) return m + 'm ' + pad(ss) + 's';
+    return ss + 's';
+  }
+
+  const fmtNum = n => new Intl.NumberFormat('en').format(n);
+
+  /* ---------- signal/status helpers ---------- */
+  const statusClass = s => 'st st-' + s;
+  const statusLabel = s => String(s);
+  const sigChip = s => `<span class="sig sig-${s}" title="${esc(SIG[s] ? SIG[s].desc : '')}">${s}</span>`;
+
+  /* ---------- filtering ---------- */
+  function matches(e){
+    if (state.phase !== 'all' && e.phase !== state.phase) return false;
+    if (state.tier.size && !state.tier.has(e.tier)) return false;
+    if (state.method.size && !state.method.has(e.method)) return false;
+    if (state.actor.size && !state.actor.has(e.actor)) return false;
+    if (state.sig.size && !e.signals.some(s=>state.sig.has(s))) return false;
+    if (state.onlyT4 && e.tier !== 'T4') return false;
+    if (state.q){
+      const q = state.q.toLowerCase();
+      const blob = [e.uri,e.ua,e.uaLabel,e.actor,e.actorLabel,e.tier,e.method,
+                    String(e.status),e.sid,e.rid,e.seed,e.note,e.signals.join(' '),
+                    PHASES[e.phase].name].join(' ').toLowerCase();
+      if (!blob.includes(q)) return false;
+    }
+    return true;
+  }
+  function filtered(){ return EVENTS.filter(matches); }
+
+  function narrVisible(){
+    // Narrative is hidden while event-specific filters are active, to keep the result set honest.
+    return state.showNarr && !state.q && !state.tier.size && !state.method.size &&
+           !state.sig.size && !state.actor.size && !state.onlyT4;
+  }
+  function narrMatches(n){
+    if (state.phase !== 'all' && n.phase !== state.phase) return false;
+    return true;
+  }
+
+  /* ---------- rendering ---------- */
+  function eventRow(e){
+    const cap = (e.id === 25);
+    return `<button class="ev t-${e.tier}${cap?' capture':''}" type="button" data-id="${e.id}"
+        aria-label="Event ${e.id}: ${esc(e.method)} ${esc(e.uri)} at ${ttime(e.ts)} — tier ${e.tier}, status ${e.status}">
+      <span class="etime">${ttime(e.ts)}</span>
+      <span class="edot" aria-hidden="true"></span>
+      <span class="ebody">
+        <span class="el1">
+          <span class="tier ${e.tier}">${e.tier}</span>
+          <span class="method ${e.method}">${e.method}</span>
+          <code class="uri">${esc(e.uri)}</code>
+          <span class="${statusClass(e.status)}">${statusLabel(e.status)}</span>
+          ${cap?'<span class="flag">CAPTURE</span>':''}
+        </span>
+        <span class="el2">
+          ${e.signals.length ? e.signals.map(sigChip).join('') : '<span class="sig sig-tooling" style="opacity:.5">no signal</span>'}
+          <span class="emeta">${e.actor} · turn ${e.turns} · score ${e.score}/${e.indep}${e.seed?' · '+e.seed:''}</span>
+        </span>
+      </span>
+    </button>`;
+  }
+
+  function narrativeRow(n){
+    const k = n.type;
+    return `<div class="nrow ${k}" data-ts="${n.ts}">
+      <span class="etime">${ttime(n.ts)}</span>
+      <span class="edot" aria-hidden="true"></span>
+      <div class="ncard">
+        <div class="ntop">
+          <span class="ntag">${esc(n.tag)}</span>
+          ${n.verdict ? `<span class="verdict ${n.verdict}">${n.verdict.toUpperCase()}</span>` : ''}
+        </div>
+        <strong>${esc(n.title)}</strong>
+        <p>${esc(n.text)}</p>
+      </div>
+    </div>`;
+  }
+
+  function gapRow(a,b){
+    return `<div class="gap">${dur(new Date(b)-new Date(a))} gap</div>`;
+  }
+
+  function phaseBlock(p, evs){
+    const meta = PHASES[p];
+    const start = evs.length ? evs[0].ts : null;
+    const end = evs.length ? evs[evs.length-1].ts : null;
+    const drops = evs.filter(e=>e.status===444).length;
+    const t4 = evs.filter(e=>e.tier==='T4').length;
+    const span = (start && end) ? (ttime(start) + ' – ' + ttime(end)) : '—';
+    return `<div class="phase" data-phase="${p}">
+      <div class="phead" style="--pc:${meta.color}">
+        <div class="pl">
+          <span class="pbadge" style="--pc:${meta.color}">${p}</span>
+          <div>
+            <h3>${meta.name}</h3>
+            <p>${meta.desc}</p>
+          </div>
+        </div>
+        <div class="pmeta">
+          <b>${evs.length}</b> event${evs.length===1?'':'s'}
+          <span>${span}</span>
+          <span>${drops} drop${drops===1?'':'s'} · ${t4} × T4</span>
+        </div>
+      </div>
+      <div class="progress" aria-hidden="true"><i style="width:${evs.length?Math.round(t4/evs.length*100):0}%"></i></div>
+    </div>`;
+  }
+
+  function renderFlags(){
+    $$('#phaseChips .chip').forEach(b=>{
+      const p = b.dataset.phase;
+      b.setAttribute('aria-pressed', String(state.phase===p));
+    });
+    [['#tierChips','tier'],['#methodChips','method'],['#sigChips','sig'],['#actorChips','actor']].forEach(([sel,key])=>{
+      $$(sel+' .chip').forEach(b=>b.setAttribute('aria-pressed', String(state[key].has(b.dataset[key]))));
+    });
+    $('#onlyT4').checked = state.onlyT4;
+    $('#showNarr').checked = state.showNarr;
+    $('#tzUtc').setAttribute('aria-pressed', String(state.tz==='utc'));
+    $('#tzLocal').setAttribute('aria-pressed', String(state.tz!=='utc'));
+  }
+
+  function renderStream(){
+    const list = filtered();
+    const byPhase = {};
+    list.forEach(e=>{ (byPhase[e.phase] = byPhase[e.phase] || []).push(e); });
+    let html = '';
+    for (const p of PHASE_ORDER){
+      const evs = byPhase[p] || [];
+      const narrs = narrVisible() ? NARR.filter(n=>n.phase===p && narrMatches(n)) : [];
+      if (!evs.length && !narrs.length) continue;
+      html += phaseBlock(p, evs);
+      const items = [];
+      evs.forEach(e=>items.push({ts:e.ts, kind:'e', e}));
+      narrs.forEach(n=>items.push({ts:n.ts, kind:'n', n}));
+      items.sort((a,b)=> (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (a.kind==='e' && b.kind==='e' ? a.e.id-b.e.id : 0)));
+      let prev = null;
+      for (const it of items){
+        if (prev && (new Date(it.ts) - new Date(prev)) > 120000) html += gapRow(prev, it.ts);
+        html += it.kind==='e' ? eventRow(it.e) : narrativeRow(it.n);
+        prev = it.ts;
+      }
+    }
+    if (!html){
+      html = `<div class="empty"><b>No events match this view.</b>Loosen a filter or reset the selection.</div>`;
+    }
+    $('#stream').innerHTML = html;
+    $('#shown').textContent = list.length;
+    $('#total').textContent = EVENTS.length;
+    const t1 = list.filter(e=>e.tier==='T1').length, t4 = list.filter(e=>e.tier==='T4').length;
+    $('#tierSplit').textContent = `T1 ${t1} · T4 ${t4}`;
+    const bits = [];
+    if (state.phase!=='all') bits.push(PHASES[state.phase].name);
+    if (state.sig.size) bits.push([...state.sig].join(' + '));
+    if (state.tier.size) bits.push([...state.tier].join('/'));
+    if (state.method.size) bits.push([...state.method].join('/'));
+    if (state.actor.size) bits.push([...state.actor].join('/'));
+    if (state.onlyT4) bits.push('T4 only');
+    if (state.q) bits.push('“'+state.q+'”');
+    $('#viewNote').textContent = bits.length ? bits.join(' · ') : 'all phases';
+    renderFlags();
+    renderCharts(list);
+  }
+
+  function renderCharts(list){
+    const total = list.length || 1;
+    const statusOrder = ['200','403','404','444'];
+    const colors = {'200':'var(--green)','403':'var(--amber)','404':'var(--slate)','444':'var(--red)'};
+    const sc = {}; statusOrder.forEach(s=>sc[s]=0);
+    list.forEach(e=>{ const k=String(e.status); if (sc[k]!==undefined) sc[k]++; });
+
+    // donut
+    let acc = 0, stops = [];
+    statusOrder.forEach(s=>{
+      const pct = sc[s]/total*100;
+      if (pct>0) stops.push(`${colors[s]} ${acc.toFixed(2)}% ${(acc+pct).toFixed(2)}%`);
+      acc += pct;
+    });
+    if (!stops.length) stops.push('#1a2740 0 100%');
+    $('#donut').style.background = `conic-gradient(${stops.join(',')})`;
+    $('#donutN').innerHTML = `${list.length}<small>EVENT${list.length===1?'':'S'}</small>`;
+    $('#statusLegend').innerHTML = statusOrder.map(s=>
+      `<span class="lg"><i style="background:${colors[s]}"></i>${s}<b>${sc[s]}</b></span>`
+    ).join('');
+
+    // method bars
+    const methods = ['GET','POST','PUT','OPTIONS','HEAD'];
+    const mc = {}; methods.forEach(m=>mc[m]=0);
+    list.forEach(e=>{ if (mc[e.method]!==undefined) mc[e.method]++; });
+    const maxM = Math.max(1,...Object.values(mc));
+    $('#methodBars').innerHTML = methods.map(m=>{
+      const c = mc[m], w = c/maxM*100;
+      const col = (m==='POST'||m==='PUT') ? 'var(--amber)' : (m==='OPTIONS'||m==='HEAD') ? 'var(--violet)' : 'var(--cyan)';
+      const mlab = m==='OPTIONS' ? 'OPT' : m;
+      return `<div class="hb"><span class="t">${mlab}</span><span class="b"><i style="width:${w}%;background:${col}"></i></span><span class="v">${c}</span></div>`;
+    }).join('');
+
+    // actor bars
+    const actors = ['A1','A2','A3','A4','A5'];
+    const ac = {}; actors.forEach(a=>ac[a]=0);
+    list.forEach(e=>{ if (ac[e.actor]!==undefined) ac[e.actor]++; });
+    const maxA = Math.max(1,...Object.values(ac));
+    $('#actorBars').innerHTML = actors.map(a=>{
+      const c = ac[a], w = c/maxA*100;
+      const label = (EVENTS.find(e=>e.actor===a)||{}).actorLabel || a;
+      const short = {A1:'curl',A2:'Cr156',A3:'Cr120',A4:'iOS',A5:'WA'}[a];
+      return `<div class="hb" title="${esc(label)}"><span class="t">${a} ${short}</span><span class="b"><i style="width:${w}%;background:var(--violet)"></i></span><span class="v">${c}</span></div>`;
+    }).join('');
+
+    // signal bars (mini)
+    const sg = {}; SIG_ORDER.forEach(s=>sg[s]=0);
+    list.forEach(e=>e.signals.forEach(s=>{ if (sg[s]!==undefined) sg[s]++; }));
+    const maxS = Math.max(1,...Object.values(sg));
+    const short = {canary:'canary',tooling:'tooling',path_depth:'path',cadence:'cadence',method_anomaly:'m_anom',exploit_attempt:'exploit',trap_probe:'trap'};
+    $('#signalBarsMini').innerHTML = SIG_ORDER.filter(s=>sg[s]>0).map(s=>
+      `<div class="hb" title="${s}"><span class="t">${short[s]||s}</span><span class="b"><i style="width:${sg[s]/maxS*100}%;background:${SIG[s].color}"></i></span><span class="v">${sg[s]}</span></div>`
+    ).join('') || `<p class="small muted">No signals in this view.</p>`;
+  }
+
+  function renderSignalBars(){
+    const counts = {}; SIG_ORDER.forEach(s=>counts[s]=STATS.signals[s]||0);
+    const max = Math.max(1,...Object.values(counts));
+    $('#signalBars').innerHTML = SIG_ORDER.map(s=>{
+      const c = counts[s];
+      return `<div class="sigrow" title="${esc(SIG[s].desc)}">
+        <span class="sn"><i style="background:${SIG[s].color}"></i>${s}</span>
+        <span class="bar"><i style="width:${c/max*100}%;background:${SIG[s].color}"></i></span>
+        <span class="sv">${c}</span>
+      </div>`;
+    }).join('');
+  }
+
+  /* ---------- drawer ---------- */
+  let drawerList = [];
+  let drawerIndex = -1;
+  let lastFocus = null;
+
+  function openEvent(id){
+    const e = EVENTS.find(x=>x.id===id);
+    if (!e) return;
+    drawerList = filtered().filter(x=>true);
+    if (!drawerList.length) drawerList = EVENTS.slice();
+    drawerIndex = drawerList.findIndex(x=>x.id===id);
+    if (drawerIndex < 0){ drawerList = EVENTS.slice(); drawerIndex = drawerList.findIndex(x=>x.id===id); }
+
+    $('#dKicker').textContent = `Edge event #${e.id} · ${PHASES[e.phase].name}`;
+    $('#dTitle').innerHTML = `<span class="tier ${e.tier}">${e.tier}</span><span class="method ${e.method}">${e.method}</span><code style="font-size:14px;font-weight:500">${esc(e.uri)}</code>`;
+    const sigs = e.signals.length
+      ? e.signals.map(s=>`<div class="dsigrow"><span class="sig sig-${s}">${s}</span><span class="w">+${SIG[s]?SIG[s].w:0}</span><span>${esc(SIG[s]?SIG[s].desc:'')}</span></div>`).join('')
+      : `<p class="small muted" style="margin:0">No independent signal fired. This row is retained by the inherited IP tier.</p>`;
+    const record = {
+      id:e.id, time:e.ts, tier:e.tier, previous_tier:e.prev, score:e.score, independent:e.indep,
+      turns:e.turns, signals:e.signals, method:e.method, uri:e.uri, status:e.status,
+      actor:e.actor, session:'sid-…'+e.sid, request:'req-…'+e.rid, seed:e.seed||null, ua_family:e.ua
+    };
+    $('#dBody').innerHTML = `
+      <div class="dgrid">
+        <div class="df"><div class="dk">Time (${tzLabel()})</div><div class="dv2">${tfull(e.ts)}</div></div>
+        <div class="df"><div class="dk">Status</div><div class="dv2"><span class="${statusClass(e.status)}">${e.status}</span></div></div>
+        <div class="df"><div class="dk">Method</div><div class="dv2">${e.method}</div></div>
+        <div class="df"><div class="dk">Tier / previous</div><div class="dv2">${e.tier} / ${e.prev||'—'}</div></div>
+        <div class="df"><div class="dk">Actor</div><div class="dv2">${e.actor} · ${esc(e.actorLabel)}</div></div>
+        <div class="df"><div class="dk">Turns</div><div class="dv2">${e.turns}</div></div>
+        <div class="df"><div class="dk">Score / independent</div><div class="dv2">${e.score} / ${e.indep}</div></div>
+        <div class="df"><div class="dk">World seed</div><div class="dv2">${e.seed||'—'}</div></div>
+        <div class="df"><div class="dk">Session</div><div class="dv2">sid-…${e.sid}</div></div>
+        <div class="df"><div class="dk">Request</div><div class="dv2">req-…${e.rid}</div></div>
+      </div>
+      <div class="df" style="margin-bottom:14px"><div class="dk">User-Agent (canonicalised)</div><div class="dv2" style="font-weight:500;font-size:11px">${esc(e.ua)}</div></div>
+      ${e.note ? `<div class="dnote"><b>Interpretation</b><p>${esc(e.note)}</p></div>` : ''}
+      <div class="dsection">Signals on this request</div>
+      <div class="dsig">${sigs}</div>
+      <div class="dsection">Masked record</div>
+      <pre class="raw">${esc(JSON.stringify(record,null,2))}</pre>
+      <div class="dnav">
+        <button class="ghostbtn" type="button" id="dPrev" ${drawerIndex<=0?'disabled style="opacity:.35"':''}>← PREVIOUS</button>
+        <button class="ghostbtn" type="button" id="dNext" ${drawerIndex>=drawerList.length-1?'disabled style="opacity:.35"':''}>NEXT →</button>
+      </div>`;
+    lastFocus = document.activeElement;
+    $('#drawer').inert = false;
+    $('#drawer').dataset.id = String(id);
+    $('#drawer').classList.add('open');
+    $('#drawer').setAttribute('aria-hidden','false');
+    $('#scrim').classList.add('open');
+    document.body.style.overflow = 'hidden';
+    $('#dClose').focus();
+
+    const prev = $('#dPrev'), next = $('#dNext');
+    if (prev) prev.onclick = ()=> drawerIndex>0 && openEvent(drawerList[drawerIndex-1].id);
+    if (next) next.onclick = ()=> drawerIndex<drawerList.length-1 && openEvent(drawerList[drawerIndex+1].id);
+  }
+
+  function closeDrawer(){
+    $('#drawer').inert = true;
+    $('#drawer').classList.remove('open');
+    $('#drawer').setAttribute('aria-hidden','true');
+    $('#scrim').classList.remove('open');
+    document.body.style.overflow = '';
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+
+  /* ---------- controls ---------- */
+  function bindChips(sel, key, attr){
+    $$(sel+' .chip').forEach(b=>{
+      b.addEventListener('click', ()=>{
+        const v = b.dataset[attr];
+        if (state[key].has(v)) state[key].delete(v); else state[key].add(v);
+        renderStream();
+        if ($('#drawer').classList.contains('open')) closeDrawer();
+      });
+    });
+  }
+
+  $$('#phaseChips .chip').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      state.phase = b.dataset.phase;
+      renderStream();
+    });
+  });
+  bindChips('#tierChips','tier','tier');
+  bindChips('#methodChips','method','method');
+  bindChips('#sigChips','sig','sig');
+  bindChips('#actorChips','actor','actor');
+
+  $('#q').addEventListener('input', e=>{ state.q = e.target.value.trim(); renderStream(); });
+  $('#onlyT4').addEventListener('change', e=>{ state.onlyT4 = e.target.checked; renderStream(); });
+  $('#showNarr').addEventListener('change', e=>{ state.showNarr = e.target.checked; renderStream(); });
+  $('#resetBtn').addEventListener('click', ()=>{
+    state.phase='all'; state.tier.clear(); state.method.clear(); state.sig.clear(); state.actor.clear();
+    state.q=''; state.onlyT4=false; state.showNarr=true;
+    $('#q').value=''; renderStream();
+  });
+  function setTz(tz){
+    state.tz = tz;
+    const open = $('#drawer').classList.contains('open');
+    const id = Number($('#drawer').dataset.id);
+    renderStream();
+    if (open && Number.isFinite(id) && id) openEvent(id);
+  }
+  $('#tzUtc').addEventListener('click', ()=>setTz('utc'));
+  $('#tzLocal').addEventListener('click', ()=>setTz('local'));
+
+  // stream delegation
+  $('#stream').addEventListener('click', e=>{
+    const row = e.target.closest('.ev');
+    if (row) openEvent(Number(row.dataset.id));
+  });
+
+  // capture strip actions
+  $$('.shot').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      const id = b.dataset.focus;
+      const narr = b.dataset.narr;
+      if (id){
+        // clear filters so the target is visible, keep phase all
+        state.phase='all'; state.q=''; $('#q').value='';
+        state.tier.clear(); state.method.clear(); state.sig.clear(); state.actor.clear(); state.onlyT4=false;
+        renderStream();
+        const row = $(`#stream .ev[data-id="${id}"]`);
+        if (row){ row.scrollIntoView({behavior:'smooth', block:'center'}); setTimeout(()=>openEvent(Number(id)), 280); }
+      } else if (narr){
+        state.phase='all'; state.q=''; $('#q').value='';
+        state.tier.clear(); state.method.clear(); state.sig.clear(); state.actor.clear(); state.onlyT4=false;
+        state.showNarr = true; renderStream();
+        const node = $(`#stream .nrow[data-ts="2026-12-09T19:42:03Z"]`);
+        if (node){ node.scrollIntoView({behavior:'smooth', block:'center'}); node.classList.add('pulse'); setTimeout(()=>node.classList.remove('pulse'), 1600); }
+      }
+    });
+  });
+
+  $('#scrim').addEventListener('click', closeDrawer);
+  $('#dClose').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', e=>{ if (e.key==='Escape') closeDrawer(); });
+
+  // open via hash (#event-25)
+  if (location.hash.startsWith('#event-')){
+    const id = Number(location.hash.slice(7));
+    if (EVENTS.some(e=>e.id===id)) setTimeout(()=>openEvent(id), 120);
+  }
+
+  /* ---------- boot ---------- */
+  function fillStats(){
+    const map = Object.assign({}, STATS, STATS.methods, STATS.phases, STATS.actorsCount);
+    $$('[data-n]').forEach(el=>{
+      const v = map[el.dataset.n];
+      if (v !== undefined && v !== null) el.textContent = fmtNum(v);
+    });
+    $$('#sigChips .chip').forEach(b=>{
+      const n = b.querySelector('.n');
+      const v = STATS.signals[b.dataset.sig];
+      if (n && v !== undefined) n.textContent = v;
+    });
+  }
+  fillStats();
+  renderSignalBars();
+  renderStream();
+})();
+</script>
+</body>
+</html>
