@@ -1,4 +1,6 @@
 .env
+# Local Docker ports and ARTEX network
+/compose.override.yaml
 configs/valkey.acl
 configs/edge-config.json
 configs/edge-config.basepath.json
